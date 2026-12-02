@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Generated paper sessions and local controls
+/output/
+/paper_session/
+state.sqlite3
+state.sqlite3-*
+/PAUSE_ENTRIES

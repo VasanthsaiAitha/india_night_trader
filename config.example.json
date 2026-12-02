@@ -1,0 +1,27 @@
+{
+  "mode": "paper",
+  "currency": "INR",
+  "data_label": "synthetic",
+  "starting_cash_inr": 100000,
+  "max_position_inr": 10000,
+  "risk_per_entry_inr": 200,
+  "daily_loss_inr": 500,
+  "max_entries_per_day": 2,
+  "max_quote_age_seconds": 60,
+  "max_spread_bps": 50,
+  "fee_bps": 10,
+  "fixed_fee_inr": 0,
+  "slippage_bps": 5,
+  "sessions": {
+    "2026-12-02": {
+      "open": "09:15",
+      "entries_until": "14:45",
+      "exit_after": "15:10",
+      "close": "15:15"
+    }
+  },
+  "rules": {
+    "DEMO_A": {"buy_limit": 100, "stop": 97, "target": 104},
+    "DEMO_B": {"buy_limit": 200, "stop": 195, "target": 207}
+  }
+}
