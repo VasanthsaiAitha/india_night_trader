@@ -1,8 +1,12 @@
 # India Night Trader — paper prototype
 
-A small, runnable first step toward managing Indian-market activity during US nighttime. It evaluates explicit buy, stop and target rules, simulates fills and costs, persists decisions across restarts, and creates a morning report.
+## Project goal
 
-**This version cannot place real trades.** It has no broker connector, API keys, network access, or live-trading switch. The included prices and symbols are synthetic. It is an execution simulator, not a validated investment strategy. The sample rupee amounts are demonstration settings, not recommendations for your capital.
+India Night Trader should monitor the Indian market while you sleep in the US, act on your rules, and give you a morning report.
+
+For the first usable version, acting on your rules means using real Kotak quotes to simulate entries and exits within your watchlist and risk limits, pausing simulated fills when the feed is unusable, and recording fills, open positions, P&L, and feed interruptions for review. The paper engine runs with the browser closed. Real-money trading stays disabled.
+
+The overnight workflow has been verified with synthetic quotes. Kotak portfolio access and WebSocket authentication have been verified separately. See the [roadmap](docs/architecture/roadmap.md) and [progress tracker](docs/architecture/progress.md) for the remaining work.
 
 ## Try it
 
@@ -18,7 +22,7 @@ python night_trader.py replay --input data/demo_quotes.jsonl --output output
 
 On a system where Python is called `python3` or `py`, use that command instead.
 
-4. Open `output/report.html` in your browser. The report includes a timezone selector, a paper-trade journal, open positions, a value chart and blocked-action logs. A generated example is included in `example_report.html`.
+4. Open `output/report.html` in your browser. The report includes a timezone selector, a paper-trade journal, open positions, a value chart and blocked-action logs.
 
 Running the replay a second time with the same output directory does not buy the same shares again: snapshot IDs and state persist in SQLite. If you change the configuration, choose a new output directory so experiments cannot silently reset or mix their limits.
 
@@ -88,6 +92,10 @@ python -m unittest discover -s tests -v
 
 Tests cover restart deduplication, stale/future/naive timestamps, missing data, wide spreads, configuration changes, price limits, partial fills, zero liquidity, gap losses, daily loss latching, pause behavior and safe report rendering.
 
+Install `requirements.txt` to include the backend HTTP test. It starts FastAPI
+on a temporary local port, runs the bundled paper replay, and checks report
+availability, lock recovery, and read-only behavior.
+
 ## Limits of this version
 
 It does not scan the entire exchange, interpret news, track IPO/bonus dates, send notifications, authenticate to Kotak, or submit/modify/cancel live orders. It does not model exchange queue position, circuit limits, market impact or actual settlement. Simulated top-of-book fills are optimistic about queue availability even with slippage and size caps. A feed outage prevents simulated exits too. Account value may use the last accepted, now-stale quote; inspect feed health and timestamps.
@@ -113,3 +121,71 @@ Kotak's published rules require a whitelisted static IP for order APIs and a ses
 - RBI Master Direction — Deposits and Accounts, Part II paragraph 6.10: https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=10198
 
 RBI's cited paragraph concerns resident bank accounts becoming NRO accounts when residential status changes. NSE's FAQ separately addresses the trading-account category. Ask the broker/bank to assess your particular situation.
+
+## Serve the paper report locally
+
+Run the replay above to create `output/report.json`, then start the API:
+
+```sh
+python -m pip install -r requirements.txt
+python -m uvicorn report_api:app --host 127.0.0.1 --port 8000
+```
+
+Open [the paper report endpoint](http://127.0.0.1:8000/api/report).
+It returns HTTP 503 until the first report exists. If the engine uses a
+different output directory, set `NIGHT_TRADER_REPORT` to that directory's
+`report.json` before starting the API.
+
+## Open the React dashboard
+
+With the paper API running on port 8000, open a second terminal:
+
+```sh
+cd dashboard
+npm ci
+npm run dev
+```
+
+Open the local URL Vite prints. The dashboard refreshes every five seconds and shows the last accepted snapshot in New York time.
+
+## Run a synthetic overnight session
+
+On an awake host, run the command below with the intended session date in India:
+
+```sh
+python overnight_demo.py YYYY-MM-DD
+```
+
+The runner uses the bundled synthetic quotes at their scheduled India times and
+writes the report to `output/overnight-YYYY-MM-DD/report.html`. Redirect standard
+output to a log file if running in the background. Use a fresh run directory for
+each attempt.
+
+If the host wakes too late to process a scheduled snapshot, the runner records
+it in the report and log, marks the session incomplete, and exits with status 1.
+
+### Set up a paper session in the dashboard
+
+Open **Paper Session Setup** to enter an India session date, session times, risk
+limits, and watchlist prices. Choose the quote source and download the JSON
+config. Pass its path to the engine with `--config` and use a fresh output
+directory for the new session.
+
+The settings form exports a config for one session date. Start the session from
+the terminal with the matching quote input.
+
+### Browser end-to-end test
+
+With the Python API dependencies installed, run from the dashboard directory:
+
+```sh
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+On Windows, set `$env:PLAYWRIGHT_CHANNEL='msedge'` before running the test to
+use an existing Edge install. The test starts isolated FastAPI and Vite
+servers, runs the synthetic Python replay, and checks the dashboard through
+the real API, including report availability and recovery. Set `E2E_PYTHON`
+if you use a Python executable outside the project's `.venv`.

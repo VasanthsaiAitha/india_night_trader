@@ -9,3 +9,13 @@ __pycache__/
 state.sqlite3
 state.sqlite3-*
 /PAUSE_ENTRIES
+
+/dashboard/node_modules/
+/dashboard/dist/
+
+/.env
+
+/dashboard/test-results/
+/dashboard/playwright-report/
+
+/logs/

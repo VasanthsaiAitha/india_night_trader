@@ -1,0 +1,18 @@
+.ui-button, .ui-input {
+  color: inherit;
+  background: #101827;
+  border: 1px solid #64768f;
+  border-radius: .35rem;
+  padding: .45rem .6rem;
+  font: inherit;
+}
+.ui-button { cursor: pointer; }
+.ui-button:disabled { cursor: default; opacity: .55; }
+.ui-button[aria-pressed="true"], .ui-button[type="submit"] {
+  background: #88e1bd;
+  color: #101827;
+  border-color: #88e1bd;
+}
+.ui-input-field { display: grid; gap: .25rem; align-content: start; }
+.ui-input { min-width: 0; width: 100%; color-scheme: dark; }
+.ui-field-group { margin: 1rem 0; border: 1px solid #64768f; border-radius: .35rem; }

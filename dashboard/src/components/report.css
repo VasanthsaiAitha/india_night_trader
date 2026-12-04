@@ -1,0 +1,11 @@
+.ui-card, .ui-metric {
+  padding: 1rem;
+  background: #192638ed;
+  border: 1px solid #35445c;
+  border-radius: .6rem;
+}
+.ui-metric dt { color: #bdccdf; }
+.ui-metric dd { margin: 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.ui-data-table { width: 100%; border-collapse: collapse; text-align: left; }
+.ui-data-table th, .ui-data-table td { padding: .55rem .35rem; border-bottom: 1px solid #35445c; }
+.ui-card { margin-top: 1rem; overflow-x: auto; }

@@ -1,0 +1,47 @@
+.dashboard-select {
+  min-height: 2.6rem;
+  min-inline-size: 7.5rem;
+  max-inline-size: 100%;
+  padding: .5rem .75rem;
+  color: #edf3fa;
+  color-scheme: dark;
+  background: #111e2e;
+  border: 1px solid #4a607b;
+  border-radius: .55rem;
+  font: inherit;
+  cursor: pointer;
+}
+.dashboard-select:hover { border-color: #7c9db0; }
+.dashboard-select:focus-visible { outline: 2px solid #88e1bd; outline-offset: 2px; }
+.dashboard-select:disabled { cursor: default; opacity: .6; }
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .dashboard-select,
+  .dashboard-select::picker(select) { appearance: base-select; }
+  .dashboard-select { align-items: center; gap: .8rem; }
+  .dashboard-select:open { border-color: #88e1bd; }
+  .dashboard-select::picker-icon {
+    color: #88e1bd;
+    transition: rotate .15s ease-out;
+  }
+  .dashboard-select:open::picker-icon { rotate: 180deg; }
+  .dashboard-select::picker(select) {
+    margin-block-start: .35rem;
+    padding: .3rem;
+    color: #edf3fa;
+    background: #142236;
+    border: 1px solid #526781;
+    border-radius: .7rem;
+    box-shadow: 0 12px 28px #03081399;
+  }
+  .dashboard-select option {
+    min-height: 2.25rem;
+    padding: .45rem .6rem;
+    border-radius: .4rem;
+    gap: .55rem;
+  }
+  .dashboard-select option:checked { color: #a7f1d2; background: #234438; }
+  .dashboard-select option:hover,
+  .dashboard-select option:focus-visible { background: #2b3e54; }
+  .dashboard-select option::checkmark { color: #88e1bd; }
+}

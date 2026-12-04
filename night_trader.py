@@ -11,6 +11,7 @@ import hashlib
 import json
 import sqlite3
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -146,6 +147,19 @@ class PaperEngine:
             self.event(now, "BLOCK", message)
             self.db.execute("UPDATE state SET body=? WHERE id=1", (canonical(state),))
 
+    def record_disconnect(self, at, now):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.state()
+            marker = max(timestamp(state["feed_down_at"]), at) if state.get("feed_down_at") else at
+            marker = marker.isoformat()
+            if state.get("feed_down_at") == marker:
+                return
+            state["feed_down_at"] = marker
+            state["last_health"] = f"Feed disconnected at {marker}. Positions await valid quotes."
+            self.event(now, "BLOCK", state["last_health"])
+            self.db.execute("UPDATE state SET body=? WHERE id=1", (canonical(state),))
+
     def fee(self, notional):
         return (notional * self.config["fee_bps"] + 9999) // 10000 + paise(self.config["fixed_fee_inr"])
 
@@ -189,6 +203,9 @@ class PaperEngine:
             if not 0 < bid <= ask:
                 raise ValueError(f"{symbol}: invalid bid/ask")
             quote_at = timestamp(quote["timestamp"])
+            received_at = timestamp(quote["received_at"]) if "received_at" in quote else None
+            if received_at is not None and received_at > observed:
+                raise ValueError(f"{symbol}: receipt timestamp is ahead of snapshot")
             if quote_at > observed + timedelta(seconds=2):
                 raise ValueError(f"{symbol}: quote timestamp is ahead of snapshot")
             quote_age = (now - quote_at).total_seconds()
@@ -202,6 +219,8 @@ class PaperEngine:
                 sizes.append(size)
             quotes[symbol] = {"bid": bid, "ask": ask, "bid_size": sizes[0],
                               "ask_size": sizes[1], "timestamp": quote_at.isoformat()}
+            if received_at is not None:
+                quotes[symbol]["received_at"] = received_at.isoformat()
         if set(quotes) != set(self.config["rules"]):
             raise ValueError("Incomplete watchlist snapshot; no fills simulated")
         return observed, quotes
@@ -212,6 +231,14 @@ class PaperEngine:
             raise ValueError("Engine clock must be timezone-aware")
         now = now.astimezone(UTC)
         try:
+            if not isinstance(snapshot, dict):
+                raise ValueError("Expected a feed object")
+            feed_status = snapshot.get("feed_status", "ready")
+            if feed_status == "disconnected":
+                self.record_disconnect(timestamp(snapshot["observed_at"]), now)
+                return "blocked"
+            if feed_status != "ready":
+                raise ValueError("Unknown feed status")
             observed, quotes = self.validate_snapshot(snapshot, now)
             digest = hashlib.sha256(canonical(snapshot).encode()).hexdigest()
         except (KeyError, ValueError, TypeError) as exc:
@@ -226,6 +253,16 @@ class PaperEngine:
                     return "blocked"
                 return "duplicate"
             state = self.state()
+            if state.get("feed_down_at"):
+                disconnected_at = timestamp(state["feed_down_at"])
+                if snapshot.get("feed_status") != "ready" or observed <= disconnected_at or any(
+                    timestamp(quote["timestamp"]) <= disconnected_at
+                    or quote.get("received_at") is None
+                    or timestamp(quote["received_at"]) <= disconnected_at
+                    for quote in quotes.values()
+                ):
+                    self.event(now, "BLOCK", "Waiting for fresh quotes after disconnect")
+                    return "blocked"
             if state["last_at"] and observed <= timestamp(state["last_at"]):
                 self.event(now, "BLOCK", "Out-of-order snapshot")
                 return "blocked"
@@ -329,6 +366,9 @@ class PaperEngine:
                 self.event(now, "PAUSE", "New entries paused; exit rules still evaluated")
             state["last_at"] = observed.isoformat()
             state["last_health"] = "Valid complete snapshot processed"
+            if state.pop("feed_down_at", None):
+                state["last_health"] = f"Feed recovered at {now.isoformat()}"
+                self.event(now, "FEED", state["last_health"])
             self.db.execute("INSERT INTO snapshots VALUES(?,?)", (snapshot["id"], digest))
             self.db.execute("INSERT OR REPLACE INTO equity VALUES(?,?)", (now.isoformat(), self.equity(state)))
             self.db.execute("UPDATE state SET body=? WHERE id=1", (canonical(state),))
@@ -354,6 +394,29 @@ class PaperEngine:
             del state["positions"][symbol]
         self.fill(now, symbol, "SELL", qty, price, fee, pnl, reason)
 
+    def set_watch_outcome(self, now, *, poll_seconds, reached_close=False, running=False):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.state()
+            if running:
+                status, detail = "running", "Waiting for or processing paper quotes."
+            elif not state["last_at"]:
+                status, detail = "incomplete", "No valid watchlist snapshot was accepted."
+            elif not reached_close:
+                status, detail = "incomplete", "The watcher stopped before the configured close."
+            else:
+                local = now.astimezone(IST)
+                date = local.date().isoformat()
+                close = datetime.combine(local.date(), clock(self.config["sessions"][date]["close"]), IST)
+                latest = min(timestamp(quote["timestamp"]) for quote in state["quotes"].values())
+                allowance = self.config["max_quote_age_seconds"] + poll_seconds
+                if (close - latest).total_seconds() > allowance:
+                    status, detail = "incomplete", "Fresh quotes stopped before the configured close."
+                else:
+                    status, detail = "complete", "Reached the configured close with recent watchlist quotes."
+            state["session_outcome"] = {"status": status, "detail": detail}
+            self.db.execute("UPDATE state SET body=? WHERE id=1", (canonical(state),))
+
     def report_data(self):
         state = self.state()
         def rows(table, fields):
@@ -376,10 +439,34 @@ class PaperEngine:
         return data
 
 
+def retry_windows_file_access(operation):
+    # A Windows file handle may briefly deny access or replacement.
+    retry_delays = (0.01, 0.02, 0.04, 0.08, 0.16, 0.25)
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            return operation()
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == len(retry_delays):
+                raise
+            time.sleep(retry_delays[attempt])
+
+
 def atomic_write(path, contents):
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(contents, encoding="utf-8")
-    temporary.replace(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(contents)
+        retry_windows_file_access(lambda: temporary.replace(path))
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                # Preserve the publication error if the temporary file is also locked.
+                pass
 
 
 def main(argv=None):
@@ -398,6 +485,7 @@ def main(argv=None):
         parser.error("--input is required; no market feed is bundled")
     config = json.loads(args.config.read_text(encoding="utf-8"))
     engine = PaperEngine(config, args.output / "state.sqlite3")
+    reached_close = False
     try:
         if args.command == "replay":
             with args.input.open(encoding="utf-8") as stream:
@@ -408,6 +496,7 @@ def main(argv=None):
                     engine.process(snapshot, timestamp(snapshot["observed_at"]), args.pause_file.exists())
         elif args.command == "watch":
             print("PAPER ONLY. Waiting for externally supplied snapshots; no broker connection.", flush=True)
+            engine.set_watch_outcome(datetime.now(UTC), poll_seconds=args.poll_seconds, running=True)
             deadline = time.monotonic() + args.duration_seconds
             while time.monotonic() < deadline:
                 now = datetime.now(UTC)
@@ -418,6 +507,7 @@ def main(argv=None):
                     break
                 local_clock = now.astimezone(IST).time()
                 if local_clock >= clock(session["close"]):
+                    reached_close = True
                     break
                 if local_clock >= clock(session["open"]):
                     try:
@@ -425,15 +515,28 @@ def main(argv=None):
                         engine.process(snapshot, now, args.pause_file.exists())
                     except (OSError, ValueError, KeyError, TypeError) as exc:
                         engine.record_problem(f"Feed unavailable: {type(exc).__name__}", now)
-                    engine.report(args.output)
+                    try:
+                        engine.report(args.output)
+                    except OSError as exc:
+                        print(f"Paper state saved, but report refresh failed: {exc}", file=sys.stderr, flush=True)
                 time.sleep(min(args.poll_seconds, max(0, deadline - time.monotonic())))
     except KeyboardInterrupt:
         print("Stopped by user. Any remaining paper positions will stay visible in the report.")
     finally:
-        report = engine.report(args.output)
-        engine.close()
+        try:
+            if args.command == "watch":
+                engine.set_watch_outcome(
+                    now if reached_close else datetime.now(UTC), poll_seconds=args.poll_seconds,
+                    reached_close=reached_close,
+                )
+            report = engine.report(args.output)
+        finally:
+            engine.close()
     print(f"Paper report: {(args.output / 'report.html').resolve()}")
     print(f"Simulated fills: {len(report['fills'])}; open positions: {len(report['state']['positions'])}")
+    outcome = report["state"].get("session_outcome")
+    if outcome:
+        print(f"Session {outcome['status']}: {outcome['detail']}")
     print("All results are simulated. No real orders were submitted.")
     return 0
 
