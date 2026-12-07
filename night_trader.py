@@ -225,7 +225,7 @@ class PaperEngine:
             raise ValueError("Incomplete watchlist snapshot; no fills simulated")
         return observed, quotes
 
-    def process(self, snapshot, now=None, pause_entries=False):
+    def process(self, snapshot, now=None, pause_entries=False, *, entry_symbols=None):
         now = now or datetime.now(UTC)
         if now.tzinfo is None:
             raise ValueError("Engine clock must be timezone-aware")
@@ -315,6 +315,8 @@ class PaperEngine:
             check_loss()
             if not pause_entries and not daily["halted"] and local.time() < clock(session["entries_until"]):
                 for symbol, rule in self.config["rules"].items():
+                    if entry_symbols is not None and symbol not in entry_symbols:
+                        continue
                     if symbol in state["positions"] or symbol in daily["entered_symbols"]:
                         continue
                     if daily["entries"] >= self.config["max_entries_per_day"]:

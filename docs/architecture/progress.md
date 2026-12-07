@@ -21,3 +21,31 @@ New York time. Verified the event order and paper totals in Edge with mock data.
 
 Paper Session Setup exports an engine-compatible config. Edge verification
 covered price validation and a two-stock config that produced five demo fills.
+
+On `opening-range-paper`, the offline opening-range replay now generates
+paper rules from synthetic candles and applies them through the existing
+engine. Verified a confirmed breakout with an exit, two skipped candidates,
+and a tighter price cap that produces no fills. Run comparison and watchlist
+scanning are planned separately.
+
+The first fixed historical batch used 20 complete shared Kotak NSE candle
+sessions from September 22 to December 2, 2026. It produced 12 closed
+simulated trades and 48 skipped symbol-sessions. The INR 200 starting balance
+ended at INR 192.49 after modeled costs, with an INR 15.18 maximum drawdown.
+The report lists 29 candidate dates excluded for missing or invalid candles.
+December 4 onward is reserved for holdout evaluation.
+
+The coverage audit found 50 candidate dates, 21 complete and 29 excluded.
+September 21 was complete and older than the 20-session baseline. All 30
+invalid OHLC candles were at the 09:15 open. The 21 missing candles were
+later in the session. No duplicate timestamps were found. The audit
+reselected the same 20 baseline dates, and the holdout remains untouched.
+
+Re-fetching the October 28 opening candle for all three symbols reproduced
+raw open prices above the corresponding raw highs. Timestamp parsing and
+paise conversion preserved the inconsistency. An HCC candle at 13:57 IST
+on November 12 was absent again, with valid candles on either side.
+December 2 returned all 360 required valid minutes for each symbol.
+The local trace report links the seven successful raw HTTP bodies.
+No replacement candle was recovered, and the baseline selection and
+holdout remain unchanged.
