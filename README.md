@@ -209,3 +209,42 @@ session state remains in SQLite.
 Start the quote source separately. Kotak credentials and TOTP stay in the
 local terminal. Stopping the paper watcher leaves a separately launched
 feed running until its own stop or timeout.
+
+## Replay automatic opening-range rules
+
+```powershell
+python opening_range.py --cash 200 --price-cap 25 --output output/opening-range-demo
+```
+
+The bundled one-minute candles are synthetic examples labeled TRIDENT, YESBANK,
+and HCC. The replay uses the first 15 opening candles to set the range.
+Two consecutive closes above the range confirm a breakout. The simulator
+considers an entry at the next candle's open, subject to the opening-range
+price limit and a strict simulated fill price below the user cap. The
+opening-range low is the stop. The target is the entry limit plus twice the
+distance from the limit to the stop. The paper engine sizes the position with
+its existing cash, risk, fees, and liquidity checks.
+
+The replay evaluates fills and exits at supplied candle opens with a modeled
+one-paise spread and 100 displayed shares per side. The sample covers selected
+minutes and skips intrabar execution. Review the **Strategy decisions** filter
+in the generated HTML report to see why each symbol entered or was skipped.
+
+### Run the fixed 20-session historical study
+
+Save Kotak's one-minute candle arrays as `TRIDENT.json`, `YESBANK.json`, and
+`HCC.json` in a local output folder. Pass that folder to the study:
+
+```powershell
+python historical_opening_range.py --source output/opening-range-history/raw --output output/opening-range-history/study
+```
+
+The study uses the latest 20 sessions through December 3, 2026 with a valid
+candle for every watchlist symbol and minute in the configured 09:15–15:15
+IST session. It carries the initial ₹200 forward and retains the strict ₹25
+entry cap. The report lists omitted dates and marks all fills as estimates.
+Reserve December 4 onward for holdout evaluation.
+
+For a data-quality report without replaying trades, pass `--coverage-only`
+with the same candle input folder and an output directory. The coverage report
+shows the affected symbol, issue category, and exact time or time range in IST.
