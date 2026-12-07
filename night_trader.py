@@ -469,7 +469,7 @@ def atomic_write(path, contents):
                 pass
 
 
-def main(argv=None):
+def main(argv=None, *, stop_event=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["replay", "watch", "report"])
     parser.add_argument("--config", type=Path, default=ROOT / "config.example.json")
@@ -498,7 +498,7 @@ def main(argv=None):
             print("PAPER ONLY. Waiting for externally supplied snapshots; no broker connection.", flush=True)
             engine.set_watch_outcome(datetime.now(UTC), poll_seconds=args.poll_seconds, running=True)
             deadline = time.monotonic() + args.duration_seconds
-            while time.monotonic() < deadline:
+            while time.monotonic() < deadline and (stop_event is None or not stop_event.is_set()):
                 now = datetime.now(UTC)
                 day = now.astimezone(IST).date().isoformat()
                 session = config["sessions"].get(day)
@@ -519,7 +519,11 @@ def main(argv=None):
                         engine.report(args.output)
                     except OSError as exc:
                         print(f"Paper state saved, but report refresh failed: {exc}", file=sys.stderr, flush=True)
-                time.sleep(min(args.poll_seconds, max(0, deadline - time.monotonic())))
+                delay = min(args.poll_seconds, max(0, deadline - time.monotonic()))
+                if stop_event is None:
+                    time.sleep(delay)
+                else:
+                    stop_event.wait(delay)
     except KeyboardInterrupt:
         print("Stopped by user. Any remaining paper positions will stay visible in the report.")
     finally:

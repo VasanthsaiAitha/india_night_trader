@@ -107,3 +107,5 @@ form [role="status"] { margin-top: .5rem; }
   margin: .2rem 0 .6rem;
   color: #bdccdf;
 }
+
+.session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }

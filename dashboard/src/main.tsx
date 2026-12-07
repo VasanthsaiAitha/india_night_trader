@@ -7,6 +7,7 @@ import { NewYorkTime } from './components/NewYorkTime';
 import { Select } from './components/Select';
 import { createRoot } from 'react-dom/client';
 import { isPaperReport, type Report } from './report';
+import { PaperSessionControls } from './PaperSessionControls';
 import { PaperSessionSetup } from './PaperSessionSetup';
 import './style.css';
 
@@ -124,6 +125,7 @@ function App() {
       </nav>
       <div hidden={!setup}><PaperSessionSetup /></div>
       <div hidden={setup}>
+      <PaperSessionControls />
       {error && <p role="alert">{error}{report && ' Showing the last loaded report.'}</p>}
       {!report && !error && <p role="status">Loading paper report…</p>}
       {report && <>

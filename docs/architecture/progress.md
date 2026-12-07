@@ -21,3 +21,8 @@ New York time. Verified the event order and paper totals in Edge with mock data.
 
 Paper Session Setup exports an engine-compatible config. Edge verification
 covered price validation and a two-stock config that produced five demo fills.
+
+Dashboard watcher controls are being developed on `paper-session-controls`.
+The controls reuse the existing paper watcher and a separately started quote
+source. Offline tests verify duplicate Start rejection, exits while paused,
+resuming entries, and a graceful stop that preserves open paper positions.

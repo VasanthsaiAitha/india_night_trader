@@ -189,3 +189,23 @@ use an existing Edge install. The test starts isolated FastAPI and Vite
 servers, runs the synthetic Python replay, and checks the dashboard through
 the real API, including report availability and recovery. Set `E2E_PYTHON`
 if you use a Python executable outside the project's `.venv`.
+
+### Enable the local paper watcher controls
+
+Set these three variables before starting one local FastAPI process:
+
+```powershell
+$env:NIGHT_TRADER_SESSION_CONFIG = 'C:\path\to\paper-session.json'
+$env:NIGHT_TRADER_SESSION_FEED = 'C:\path\to\latest-quotes.json'
+$env:NIGHT_TRADER_SESSION_OUTPUT = 'C:\path\to\session-output'
+python -m uvicorn report_api:app --host 127.0.0.1 --port 8000
+```
+
+The dashboard can start or stop the paper watcher and pause or resume new
+entries. Paused sessions still evaluate exits. Stop waits for the watcher to
+write its report and leaves any open paper positions visible. Existing
+session state remains in SQLite.
+
+Start the quote source separately. Kotak credentials and TOTP stay in the
+local terminal. Stopping the paper watcher leaves a separately launched
+feed running until its own stop or timeout.

@@ -38,6 +38,33 @@ class FeedInterruptionTests(unittest.TestCase):
             self.assertEqual(path.read_text(), "original")
             self.assertEqual(list(Path(temp).iterdir()), [path])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows file replacement semantics")
+    def test_locked_feed_preserves_last_snapshot_and_retry_cannot_duplicate_fill(self):
+        config = json.loads((ROOT / "config.example.json").read_text())
+        demo = json.loads((ROOT / "data" / "demo_quotes.jsonl").read_text().splitlines()[1])
+        now = timestamp(demo["observed_at"])
+        instruments = {symbol: symbol for symbol in config["rules"]}
+        messages = [dict(quote, instrument_id=quote["symbol"]) for quote in demo["quotes"]]
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            path = folder / "latest.json"
+            initial = publish_snapshot(messages, instruments, path, observed_at=now)
+            engine = PaperEngine(config, folder / "state.sqlite3")
+            self.addCleanup(engine.close)
+            try:
+                self.assertEqual(engine.process(initial, now), "processed")
+                with path.open(), patch("night_trader.time.sleep"):
+                    with self.assertRaises(PermissionError):
+                        publish_snapshot(messages, instruments, path, observed_at=now + timedelta(seconds=1))
+                self.assertEqual(json.loads(path.read_bytes()), initial)
+                retried = publish_snapshot(messages, instruments, path, observed_at=now + timedelta(seconds=1))
+                self.assertNotEqual(retried["id"], initial["id"])
+                self.assertEqual(engine.process(retried, now + timedelta(seconds=1)), "blocked")
+                self.assertEqual(len(engine.report_data()["fills"]), 1)
+            finally:
+                engine.close()
+
     def test_watch_keeps_paper_state_when_report_refresh_fails(self):
         configuration = json.loads((ROOT / "config.example.json").read_text())
         snapshot = json.loads((ROOT / "data" / "demo_quotes.jsonl").read_text().splitlines()[1])
