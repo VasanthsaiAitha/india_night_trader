@@ -1,0 +1,28 @@
+# SQLite storage
+
+## Paper state
+
+Each paper run owns a separate `state.sqlite3` under its output directory. Dashboard-managed runs use `output/dashboard/session-<revision>/`. A saved change creates a new revision. A configuration fingerprint prevents an incompatible config from reusing an existing run's state.
+
+| Table | Contents and key |
+|---|---|
+| `state` | Singleton JSON row with configuration hash, cash, positions, quote history and session/risk counters. |
+| `snapshots` | Snapshot ID primary key and payload digest. |
+| `events` | Incrementing ID, timestamp, event kind, symbol and detail. |
+| `fills` | Incrementing ID, timestamp, symbol, side, quantity, price, fee, P&L and reason. All fills are simulated. |
+| `equity` | Timestamp primary key with equity value. |
+
+`output/dashboard/settings.sqlite3` uses the shared journal schema and stores the browser paper setup as a JSON settings entry with its revision number. Paper engine state and paper settings stay in separate databases.
+
+## Live journal
+
+`output/live-test/journal.sqlite3` is separate from paper state. Keep the original journal and any SQLite-aware local backups. The session lock uses another SQLite file and does not contain Kotak credentials.
+
+| Table | Contents and constraints |
+|---|---|
+| `settings` | JSON values by key. Includes account hash, instrument and baseline budget binding, date-keyed allocation, halt latch, funds, holdings, positions and sanitized Kotak session health. |
+| `orders` | Local order key primary key, unique correlation tag, unique side per journal and unique broker ID when known. Includes limit, submission and trading dates, state, broker state and cancellation intent. |
+| `fills` | Composite key `(order_key, fill_id)`. Includes executed quantity, execution price, timestamp and optional charges. Linked to an order. |
+| `actions` | Composite key `(order_key, action)`. Includes submission timestamp, action state and requested modification price. Linked to an order. |
+
+Live prices and charges use decimal text. Complete actual charges are not available from the documented trade book. Estimated and actual amounts are distinct. The journal stores broker identifiers locally. Do not publish the database, raw account snapshots, IP addresses, credentials or account identifiers. See [order lifecycle](live-execution.md).

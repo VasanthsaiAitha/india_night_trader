@@ -1,69 +1,43 @@
-# Supervised Kotak Neo execution test
+# Supervised Kotak CNC execution
 
-## Scope and isolation
+**PAPER is the default. LIVE_AUTO is disabled.** LIVE_TEST allows one real buy intent and one later covered sell intent per local journal. The December 8 YESBANK buy was live-verified. The sell, production modification and production cancellation are pending verification. The browser shows execution state and can flag local actions. Broker writes use the supervised terminal.
 
-The paper engine, replay data and holdout are separate from this test. `PAPER` is the default. `LIVE_AUTO` always exits disabled. The dashboard reads an isolated local SQLite journal. It can latch an emergency stop and flag an order for cancellation. The terminal is the only path to a broker write, and every placement, modification and cancellation requires a fresh typed challenge.
+## Before arming
 
-The test allows one buy intent and one later covered sell intent for one NSE cash EQ instrument per journal. Both use one share, CNC delivery, limit, DAY and regular market hours. The default budget is ₹200, including a configurable reserve for charges. The code checks the cash balance, broker margin, price bands and tick before submitting. Same-day exits, short selling, leverage, AMO and derivatives are outside this test. Keep other activity in the test symbol paused during the test.
+1. Confirm NSE CNC delivery eligibility and any account or residency restrictions with Kotak. Verify delivery authority such as DDPI or e-DIS before a sell. A read-only request or margin preview does not verify order permission.
+2. Use the approved static IPv4 and verify that the broker sees that address on the authenticated session. Disconnect the dashboard broker session before taking terminal ownership of the journal.
+3. Review whether a supported broker sandbox is available. Public retail sandbox credentials and onboarding were not verified. Automated tests use mocks. Production tests require explicit authorization.
+4. Prepare the Git-ignored `output/live-test/policy.json` from `config.live-test.example.json`. The example has disabled flags and invalid placeholder values. Set the reviewed NSE EQ symbol/token, tick, circuit bounds, positive charge reserve, baseline budget, static IPv4, reviewed India trading date and window. Verify the official market calendar. The app bounds the window to 09:15–15:15 IST on weekdays. Keep the baseline journal identity for both legs. Adjust a daily allocation through the dashboard if needed. Leave settlement false until independently verified.
 
-The funding check first requires a successful CNC margin preview and enough preview cash for the required margin and reserve. For a buy, it separately requires cash for the full limit value or margin, whichever is higher, plus the reserve. It uses the larger of reported cash and broker-reported same-day pay-ins (after any negative cash balance), minus reported payouts and used margin. It considers pay-ins only when both deduction fields are present. It caps the result by both broker availability figures and excludes collateral from the cash calculation. This is an app-level conservative check. Kotak does not document a universal ledger reconciliation formula. [Kotak Limits accounting issue](https://github.com/Kotak-Neo/kotak-neo-python/issues/51)
-
-## Broker checks before arming
-
-1. Confirm API order eligibility with Kotak for the account's residency and account type, NSE cash delivery access, and whether sell authorization such as DDPI or depository TPIN is required. Confirm any account restrictions that apply while you are in the US.
-2. Whitelist the public **static IPv4** in Kotak and authenticate from the same network. Kotak applies this to place, modify and cancel. Its `whatsmyip` endpoint reports the session's observed IP. It does not prove that Kotak accepted that address on the whitelist.
-3. Ask Kotak whether it offers a supported sandbox for this account and how to obtain credentials. The SDK's UAT setting is described as internal. A supported retail test endpoint and credentials were not verified. Automated verification uses mocks.
-4. Choose a regular NSE trading date and a supervised window between 09:15 and 15:15 IST. Review the holiday calendar and any special session notices for that date. Verify the symbol, token, tick, current circuit bounds and expected charges. Use a symbol with no existing holdings or open orders. Copy the disabled example to `output/live-test/policy.json` and fill in the reviewed values there. Keep the budget and symbol fixed for both legs. The example cannot arm a session.
-
-Sources: [Kotak static IP requirements](https://www.kotakneo.com/platform/kotak-neo-trade-api/static-ip-details/), [Kotak SDK function reference](https://github.com/Kotak-Neo/kotak-neo-python/tree/main/docs/functions), [Kotak SDK environment source](https://github.com/Kotak-Neo/kotak-neo-python/blob/main/neo_api_client/rest.py), [NSE account eligibility guidance](https://betanseapi.nseindia.com/static/trade/members-faqs-nri-trading-account) and [NSE continuous market guidance](https://betanseapi.nseindia.com/static/trade/continuous-markets-FAQs).
-
-## Procedure for the supervised session
-
-From the repository root, run the broker read-only check first. It verifies observed IP against the policy, funds and readable report endpoints. A successful check does not establish production order permissions.
-
-```powershell
-& .\.venv\Scripts\python.exe .\live_test.py --mode LIVE_TEST --config .\output\live-test\policy.json check
-```
-
-The consumer key, registered mobile, UCC and optional MPIN can come from the local ignored `.env`. Enter the current TOTP at the masked terminal prompt. If MPIN is absent, the terminal prompts for it too. The browser never receives these credentials. A standalone broker command starts its own session. Keep FastAPI and Vite bound to loopback and the journal in the ignored local output directory.
-
-For the separately authorized buy, set `NIGHT_TRADER_ENABLE_LIVE_TEST=YES` only in the supervised PowerShell process. Run the command with `buy --limit <reviewed-price>` in place of `check`, review the exact symbol, quantity and price in the terminal, and type its one-time challenge only if authorized. Use `sync` to refresh the dashboard and `order-status --order-id <id>` and `history --order-id <id>` to inspect specific orders. `funds`, `margin --side B --limit <price>`, `trade-book` and `positions` also expose sanitized broker data. Run `modify --order-id <id> --limit <price>` only for an eligible pending order, with its own challenge.
-
-The receipt is only acknowledgement. The journal confirms a fill using broker order and trade-book evidence. A sell is a separate authorized session on a later trading date after Kotak reports exactly one sellable share and positions agree. Verify settlement in Kotak Neo before setting `sell_settlement_confirmed` to true. A sellable quantity may not by itself establish settled delivery. Re-review the session and current tick/bands, update the local policy and use `sell --limit <reviewed-price>` with its own challenge. Remove the arming variable when finished. Kotak's trade book reports the day's executions and does not provide complete actual charges. Use the contract note for actual charges.
-
-## Read-only settlement verification
-
-Keep the same journal and instrument policy. Run the existing `sync` command from PowerShell. It reconciles the recorded buy, current positions and broker holdings without placing an order.
-
-```powershell
-& .\.venv\Scripts\python.exe -B .\live_test.py --mode LIVE_TEST --config .\output\live-test\policy.json sync
-```
-
-In the output, check that the recorded buy has one confirmed fill and `test_holding` shows one share held and one sellable. In Kotak Neo, verify the share has been credited to the demat account and check whether your account requires DDPI or e-DIS for delivery. Kotak may show a share in T1 Holdings before its demat credit. Leave the local settlement flag false until the delivery check is complete. [Kotak holdings timing](https://www.kotakneo.com/support/where-can-i-see-the-shares-i-have-purchased/) · [Kotak holdings API](https://github.com/Kotak-Neo/kotak-neo-python/blob/main/docs/functions/portfolio/holdings.md)
-
-## Trading session reuse
-
-Start the supervised terminal for repeated broker commands:
+## Read-only first
 
 ```powershell
 & .\.venv\Scripts\python.exe -B .\live_test.py --mode LIVE_TEST --config .\output\live-test\policy.json session
 ```
 
-Enter `check` to authenticate and verify the IPv4. Use `quote`, `funds`, `margin --side B --limit <price>`, `holdings`, `positions`, or `sync` in the same terminal. They reuse the SDK client, including the trade token, session ID and base URL, while Kotak accepts the session. Use `exit` to close the client and discard the in-memory session. The application allows one managed terminal per journal. Only health status and timestamps are stored and shown on the dashboard.
+In the supervised terminal, use `check`, `quote`, `funds`, `margin --side B --limit <price>`, `holdings`, `positions` and `sync`. A standalone command can replace `session` at launch. Use `order-status --order-id <id>` and `history --order-id <id>` for a known test order. Use `trade-book` for test fills. See [authentication and IPv4](../guides/kotak-authentication.md) and [session management](session-management.md).
 
-If Kotak rejects the session, use `sync` to log in again and reconcile broker records before placing or modifying an order. The application never replays a failed request automatically. Manual arming and per-order authorization still apply. [Kotak authentication and expiry guidance](https://github.com/Kotak-Neo/Kotak-Neo/blob/main/docs/troubleshooting.md) · [Kotak static IP rules](https://www.kotakneo.com/platform/kotak-neo-trade-api/static-ip-details/)
+## BUY workflow
 
-## Browser-managed sessions
+For a new test only, verify that no test buy intent exists and that the instrument has no holdings, position or outstanding order. Check the quote, price limit, cash and margin. Present the exact symbol, side, one-share quantity, CNC DAY limit, estimated charges and total against the budget before asking for explicit authorization. The budget includes a charge reserve. The contract note and cash ledger determine actual charges.
 
-Use the loopback dashboard and open **Live Execution Test**. Enter one current TOTP for **Sign in to Kotak**. The backend reads the existing local application credentials and MPIN from `.env`, verifies the registered IPv4, and uses one in-memory broker session for reads. **Refresh broker data** reads funds, order and trade books, positions, and holdings with the same session. The dashboard shows the last successful API request and a broker-token expiry when available. Reconnect with a fresh TOTP after expiry or backend restart. Logging and frontend responses omit session credentials.
+After consent, exit any read-only terminal and set `$env:NIGHT_TRADER_ENABLE_LIVE_TEST = 'YES'` only in the PowerShell process that starts the supervised terminal. Enter `buy --limit <reviewed-price>` and type the fresh terminal challenge only for the authorized order. Use `sync` afterward. When finished, exit the terminal flow and run `Remove-Item Env:NIGHT_TRADER_ENABLE_LIVE_TEST` in that PowerShell process. Do not place another buy for the existing YESBANK test.
 
-The live-test budget is stored by India trading date in the execution journal. A new allocation must cover committed capital and its unused portion must be supported by fresh cash excluding collateral. Pending buy commitments reserve capital. A confirmed buy tracks fill cost until a confirmed sell closes it. The actual broker fees come from the contract note. For the supervised sell, disconnect the dashboard broker session before using the existing manual terminal workflow. There is no dashboard order submission route.
+## SELL workflow
 
-In **Paper Session Setup**, save the virtual starting balance, times, and watchlist. Use **Start Paper Session**, **Pause New Entries**, and **Stop Session** from the website. Settings are saved in SQLite and the local backend owns the watcher and quote worker. Synthetic quotes require no sign-in. For external paper quotes the quote worker reads NSE Cash depth from the authenticated Kotak session. Loss of that session publishes a disconnected marker until you reconnect. Closing the browser leaves the backend running. Restarting the backend preserves settings and reports but stops workers and requires a fresh broker sign-in.
+Use read-only `sync` to verify the existing one-share buy and its fill, holdings and positions. For YESBANK, the last verified evidence was one position and zero sellable shares. Wait for a later eligible day and confirmed demat credit. Verify the correct instrument with exactly one share held and sellable, no conflicting order or position, and any DDPI or e-DIS requirement. T1 visibility alone does not establish demat credit. Set `sell_settlement_confirmed` only after this review. [Kotak holdings timing](https://www.kotakneo.com/support/where-can-i-see-the-shares-i-have-purchased/)
+
+Review the new trading date, current band and tick, fresh quote, sell-side margin and estimated sale charges including any applicable depository fee. Show the exact sell order and request separate authorization. With explicit arming, use `sell --limit <reviewed-price>` and its own challenge. Reconcile the order book, trade book and actual holdings after execution, and use the contract note and ledger for charges and proceeds.
+
+## Order lifecycle and duplicate protection
+
+- Before dispatch, SQLite commits the local `SUBMITTING` intent and unique tag. One buy and one sell intent are permitted per journal. A concurrent or repeated request cannot reserve another intent for the same side.
+- `RECEIVED` means the broker returned an order ID. `PENDING` and `PARTIAL` reflect broker evidence. A fill requires a matching trade-book record. The journal deduplicates broker fill IDs and checks instrument, side and quantity. `COMPLETE`, `REJECTED` and `CANCELLED` are terminal outcomes when evidence agrees.
+- `UNKNOWN` or `RECONCILE` requires investigation. A timeout, ambiguous result or restart never justifies resubmission. Correlation tags are not broker-enforced idempotency keys. Keep the journal and compare saved tag and order ID against broker records. Kotak's trade book is day-scoped, so keep local reconciled fills for later settlement checks.
+- An eligible pending test order may be modified with `modify --order-id <id> --limit <price>`, or cancelled with `cancel --order-id <id>`. Both use their own confirmation. The journal permits at most one intent per action type per order and records acknowledgement separately from outcome.
 
 ## Emergency stop and manual recovery
 
-- Latch **Emergency Stop** in the dashboard or run `live_test.py --mode LIVE_TEST halt`. This blocks new placements and modifications. An order already sent can still fill. The stop stays latched for this journal.
-- Open Kotak Neo and inspect order book, trade book, history, positions and holdings. For a reconciled open order, the dashboard can flag cancellation. The armed terminal `cancel --order-id <id>` requires a separate confirmation. If the terminal path is unavailable, use Kotak Neo or contact Kotak. Verify the resulting order status and fills.
-- If placement or amendment times out, retain the journal and use the saved tag, known broker ID and Kotak records. Never retry an ambiguous submission or delete the journal to bypass the guard. The tag is for correlation, not a broker-enforced idempotency key. An acknowledgement of cancellation does not undo a fill.
-- If a position remains, verify its actual quantity and delivery eligibility in Kotak Neo before manually closing it through Kotak or with broker support. Check both trade book and contract note afterward. A broker outage, expired session or loss of the whitelisted IP may require broker-assisted recovery.
+Latch **Emergency Stop** or run `live_test.py --mode LIVE_TEST halt`. The journal latch blocks new placements and modification. Already dispatched orders can still fill. An eligible order can be flagged for cancellation from the dashboard. The terminal cancellation still requires its challenge and broker verification. If the API session or whitelisted network is unavailable, check Kotak Neo directly or contact Kotak support. A cancellation does not erase an existing fill. Recheck positions, trade book and charges before any recovery sell. Preserve the journal and never reset it to bypass an order guard.
+
+See [funding and budget safeguards](risk-management.md), [journal schema](database-schema.md) and the [Kotak API reference](https://github.com/Kotak-Neo/kotak-neo-python/tree/main/docs/functions).

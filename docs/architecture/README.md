@@ -1,19 +1,10 @@
-# India Night Trader architecture
+# Architecture index
 
-```mermaid
-flowchart LR
-    Feed["Synthetic replay or quote file"] --> Engine["Python paper engine"]
-    Engine --> DB[("SQLite")]
-    Engine --> Report["Published report.json"]
-    Engine --> HTML["Offline HTML report"]
-    Report --> API["Local FastAPI read-only API"]
-    API --> UI["React + TypeScript dashboard"]
-```
+Start with the [system overview and API map](system-overview.md). See the [documentation index](../README.md) for operational guides, status and testing.
 
-The engine, database, and offline reports exist today. The API and dashboard are planned. Running sessions are independent of the browser. All trades are simulated.
-
-- [Decisions](decisions.md)
-- [Build plan](roadmap.md)
-- [Build progress](progress.md)
-- [Read-only market-data plan](market-data.md)
-- [Supervised Kotak execution test](live-execution.md)
+- [Decisions and history](decisions.md)
+- [Broker session management](session-management.md)
+- [Market data](market-data.md)
+- [SQLite storage and journal](database-schema.md)
+- [Risk and recovery](risk-management.md)
+- [Supervised live execution runbook](live-execution.md)

@@ -1,11 +1,13 @@
 # Architecture decisions
 
-| Decision | Reason |
+| Decision | Rationale and evolution |
 |---|---|
-| Python-only backend with FastAPI | Reuse the tested paper engine and one backend language. |
-| React + TypeScript + Vite | Build a dashboard with typed report data, filters, and refresh. |
-| SQLite with the engine as sole writer | Keep session state local and preserve existing transaction behavior. |
-| API reads published report.json | The dashboard can read a complete report independently of the engine. |
-| Paper-only operation | Demo and overnight runs use simulated fills. |
-| India time for scheduling, New York time for display | US daylight saving does not shift the Indian market schedule. |
-| Future Kotak access is read-only | Confirm account and API eligibility before connecting a market data feed for paper sessions. |
+| Python, FastAPI, React, TypeScript and Vite | Retain one backend language and reuse the tested paper engine. Keep the dashboard typed. |
+| Local SQLite and atomic snapshot/report publishing | Separate paper simulation, dashboard settings and live order evidence. Use transactions for state and durable live intents. |
+| Timezone separation | Schedule in India time. Dashboard and reports support US-time review independently of US daylight saving. |
+| Simulate first | Synthetic and external-quote paper runs established the workflow. Early Kotak integrations were read-only. The later isolated LIVE_TEST path supports manually authorized CNC orders. |
+| Backend-owned browser workflows | The browser sets paper configuration and views state. Backend workers and Kotak sessions outlive browser tabs. |
+| Local credentials and a single supervised broker session owner | Keep trade credentials in memory, maintain IPv4 binding, and preserve terminal authorization for order writes. |
+| Preserve research comparability | Keep a fixed 20-session baseline and a later holdout. Missing or invalid candles exclude a session instead of silently changing the signal. |
+
+See the [changelog](../CHANGELOG.md) for the order of delivery and the [risk controls](risk-management.md) for current boundaries.
