@@ -54,3 +54,7 @@ December 2 returned all 360 required valid minutes for each symbol.
 The local trace report links the seven successful raw HTTP bodies.
 No replacement candle was recovered, and the baseline selection and
 holdout remain unchanged.
+
+## Supervised Kotak execution
+
+The isolated LIVE_TEST module and dashboard passed offline verification with mocked Kotak responses. PAPER is the default and LIVE_AUTO is disabled. Production order execution remains unverified. Before arming a session, confirm Kotak account eligibility and sandbox availability, then run the read-only check from the whitelisted static IPv4. See the [supervised execution runbook](live-execution.md).

@@ -7,6 +7,7 @@ type Session = {
   state: 'idle' | 'running' | 'stopping' | 'stopped' | 'complete' | 'incomplete' | 'failed';
   paused: boolean;
   error: string | null;
+  capital?: { allocated: number; reserved: number; deployed: number; remaining: number };
 };
 type Action = 'start' | 'pause' | 'resume' | 'stop';
 
@@ -19,6 +20,7 @@ const stateLabels: Record<Session['state'], string> = {
   incomplete: 'Session incomplete',
   failed: 'Watcher failed',
 };
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 export function PaperSessionControls() {
   const [session, setSession] = useState<Session>();
@@ -94,6 +96,7 @@ export function PaperSessionControls() {
       <p role="status">{stateLabels[session.state]}{session.paused && ' · New entries paused'}</p>
       {(actionError || statusError || session.error) &&
         <p role="alert">{actionError || statusError || session.error}</p>}
+      {session.capital && <p>Paper capital: {rupees.format(session.capital.allocated / 100)} allocated · {rupees.format(session.capital.reserved / 100)} reserved · {rupees.format(session.capital.deployed / 100)} deployed · {rupees.format(session.capital.remaining / 100)} remaining</p>}
       <div className="session-actions">
         <Button disabled={busy || running || stopping} onClick={() => void apply('start')}>Start Paper Session</Button>
         <Button disabled={busy || !running} onClick={() => void apply(session.paused ? 'resume' : 'pause')}>

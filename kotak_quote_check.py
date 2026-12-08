@@ -26,12 +26,14 @@ def secret(prompt):
     return value
 
 
-def local_credential(key, prompt, path=Path(__file__).resolve().with_name(".env")):
+def local_credential(key, prompt, path=Path(__file__).resolve().with_name(".env"), *, allow_prompt=True):
     if path.is_file():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             name, _, value = line.partition("=")
             if name.strip() == key and value.strip():
                 return value.strip()
+    if not allow_prompt:
+        raise QuoteCheckError(f"Configure {key} in the local .env before connecting.")
     return secret(prompt)
 
 def check_rest_depth(client, instrument):

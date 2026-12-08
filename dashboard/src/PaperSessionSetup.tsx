@@ -1,10 +1,12 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from './components/Button';
 import { Card } from './components/Card';
 import { FieldGroup } from './components/FieldGroup';
 import { InputField } from './components/InputField';
 import { Select } from './components/Select';
 import { TimeField } from './components/TimeField';
+import { PaperSessionControls } from './PaperSessionControls';
+import { dashboardHeaders } from './KotakSessionPanel';
 import template from '../../config.example.json';
 
 const riskFields = [
@@ -29,17 +31,42 @@ const priceFields = [
 ] as const;
 
 const session = Object.values(template.sessions)[0];
+type Rule = Record<(typeof priceFields)[number][0], number>;
+type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
+  rules: Record<string, Rule>;
+  sessions: Record<string, typeof session>;
+};
 
 export function PaperSessionSetup() {
   const nextRow = useRef(2);
   const [rows, setRows] = useState([1]);
   const [error, setError] = useState('');
-  const [exported, setExported] = useState('');
+  const [message, setMessage] = useState('');
+  const [saved, setSaved] = useState<Saved>();
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
 
-  function download(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    const lifetime = new AbortController();
+    void fetch('/api/dashboard/paper', { headers: dashboardHeaders, signal: lifetime.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!result?.config || lifetime.signal.aborted) return;
+        const config: Saved = result.config;
+        const rowCount = Object.keys(config.rules).length;
+        setSaved(config);
+        setRows(Array.from({ length: rowCount }, (_, index) => index + 1));
+        nextRow.current = rowCount + 1;
+      })
+      .catch(() => {});
+    return () => lifetime.abort();
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
-    setExported('');
+    setMessage('');
+    const download = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'download';
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(name) ?? '').trim();
     const date = field('session_date');
@@ -72,6 +99,23 @@ export function PaperSessionSetup() {
       sessions: { [date]: Object.fromEntries(timeFields.map(([key]) => [key, field(key)])) },
       rules: Object.fromEntries(rules),
     };
+    if (!download) {
+      setSaving(true);
+      try {
+        const response = await fetch('/api/dashboard/paper', {
+          method: 'POST', headers: dashboardHeaders, body: JSON.stringify(config),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Could not save paper session.');
+        setRevision(previous => previous + 1);
+        setMessage('Paper session settings saved.');
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not save paper session.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2) + '\n'], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
@@ -80,22 +124,26 @@ export function PaperSessionSetup() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setExported(link.download);
+    setMessage('Downloaded ' + link.download);
   }
 
+  const savedSession = Object.entries(saved?.sessions ?? {})[0];
+  const savedRules = Object.entries(saved?.rules ?? {});
   return (
+    <>
     <Card title="Paper Session Setup">
-      <p>Configure one Indian market session. Downloading settings leaves the session ready to start from the terminal.</p>
-      <form onSubmit={download}>
+      <p>Save your paper budget and watchlist, then start below. External quotes require a Kotak sign-in.</p>
+      <form key={savedSession?.[0] ?? 'new'} onSubmit={submit}>
         <FieldGroup title="Session in India time">
           <div className="setup-grid">
-            <InputField label="Session date" name="session_date" type="date" required />
-            <label>Quote source<Select name="data_label" defaultValue="external">
+            <InputField label="Session date" name="session_date" type="date" required
+              defaultValue={savedSession?.[0] ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format()} />
+            <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'synthetic'}>
               <option value="external">External quotes</option>
               <option value="synthetic">Synthetic test</option>
             </Select></label>
             {timeFields.map(([key, label]) => (
-              <TimeField key={key} label={label} name={key} defaultValue={session[key]} />
+              <TimeField key={key} label={label} name={key} defaultValue={savedSession?.[1][key] ?? session[key]} />
             ))}
           </div>
         </FieldGroup>
@@ -106,17 +154,18 @@ export function PaperSessionSetup() {
               const whole = key === 'max_entries_per_day';
               return <InputField key={key} label={label} name={key} type="number" required
                 min={whole ? 1 : 0.01} max={whole ? Number.MAX_SAFE_INTEGER : 1_000_000_000}
-                step={whole ? 1 : 0.01} defaultValue={template[key]} />;
+                step={whole ? 1 : 0.01} defaultValue={saved?.[key] ?? template[key]} />;
             })}
           </div>
         </FieldGroup>
         <FieldGroup title="Watchlist prices in INR">
           {rows.map((row, index) => (
             <div className="setup-grid setup-row" key={row}>
-              <InputField label={`Stock ${index + 1} symbol`} name={`symbol-${row}`} maxLength={40} required />
+              <InputField label={`Stock ${index + 1} symbol`} name={`symbol-${row}`} maxLength={40} required
+                defaultValue={savedRules[index]?.[0]} />
               {priceFields.map(([key, label]) => (
                 <InputField key={key} label={label} name={`${key}-${row}`} type="number" required
-                  min="0.01" max="1000000000" step="0.01" />
+                  min="0.01" max="1000000000" step="0.01" defaultValue={savedRules[index]?.[1][key]} />
               ))}
               <Button type="button" disabled={rows.length === 1}
                 onClick={() => setRows(rows.filter(id => id !== row))}>Remove stock {index + 1}</Button>
@@ -126,9 +175,12 @@ export function PaperSessionSetup() {
             onClick={() => setRows([...rows, nextRow.current++])}>Add stock</Button>
         </FieldGroup>
         {error && <p role="alert">{error}</p>}
-        <Button type="submit">Download paper config</Button>
-        {exported && <p role="status">Downloaded {exported}</p>}
+        <Button type="submit" disabled={saving}>Save paper session</Button>
+        <Button type="submit" value="download" disabled={saving}>Download paper config</Button>
+        {message && <p role="status">{message}</p>}
       </form>
     </Card>
+    <PaperSessionControls key={revision} />
+    </>
   );
 }

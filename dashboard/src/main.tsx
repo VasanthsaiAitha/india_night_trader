@@ -7,6 +7,7 @@ import { NewYorkTime } from './components/NewYorkTime';
 import { Select } from './components/Select';
 import { createRoot } from 'react-dom/client';
 import { isPaperReport, type Report } from './report';
+import { LiveExecutionTest } from './LiveExecutionTest';
 import { PaperSessionControls } from './PaperSessionControls';
 import { PaperSessionSetup } from './PaperSessionSetup';
 import './style.css';
@@ -66,7 +67,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [side, setSide] = useState('all');
-  const [setup, setSetup] = useState(false);
+  const [view, setView] = useState<'report' | 'setup' | 'live'>('report');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -120,11 +121,13 @@ function App() {
         <p>Paper trading{report?.data_label === 'synthetic' && ' · Synthetic demo'}</p>
       </header>
       <nav aria-label="Dashboard views">
-        <Button type="button" aria-pressed={!setup} onClick={() => setSetup(false)}>Session report</Button>
-        <Button type="button" aria-pressed={setup} onClick={() => setSetup(true)}>Paper Session Setup</Button>
+        <Button type="button" aria-pressed={view === 'report'} onClick={() => setView('report')}>Session report</Button>
+        <Button type="button" aria-pressed={view === 'setup'} onClick={() => setView('setup')}>Paper Session Setup</Button>
+        <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
       </nav>
-      <div hidden={!setup}><PaperSessionSetup /></div>
-      <div hidden={setup}>
+      <div hidden={view !== 'setup'}><PaperSessionSetup /></div>
+      {view === 'live' && <LiveExecutionTest />}
+      <div hidden={view !== 'report'}>
       <PaperSessionControls />
       {error && <p role="alert">{error}{report && ' Showing the last loaded report.'}</p>}
       {!report && !error && <p role="status">Loading paper report…</p>}

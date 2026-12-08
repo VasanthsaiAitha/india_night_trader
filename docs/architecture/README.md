@@ -16,3 +16,4 @@ The engine, database, and offline reports exist today. The API and dashboard are
 - [Build plan](roadmap.md)
 - [Build progress](progress.md)
 - [Read-only market-data plan](market-data.md)
+- [Supervised Kotak execution test](live-execution.md)

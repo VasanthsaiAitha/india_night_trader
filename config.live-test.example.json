@@ -1,0 +1,18 @@
+{
+  "symbol": "EXAMPLE-EQ",
+  "instrument_token": "0",
+  "budget_inr": "200.00",
+  "fee_reserve_inr": "0.00",
+  "tick_size_inr": "0.00",
+  "lower_circuit_inr": "0.00",
+  "upper_circuit_inr": "0.00",
+  "whitelisted_ipv4": "0.0.0.0",
+  "session_date": "2000-01-01",
+  "open_ist": "09:15",
+  "close_ist": "15:15",
+  "account_eligibility_confirmed": false,
+  "static_ip_whitelist_confirmed": false,
+  "sandbox_reviewed": false,
+  "instrument_and_session_verified": false,
+  "sell_settlement_confirmed": false
+}

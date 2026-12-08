@@ -4,8 +4,9 @@ import json
 import logging
 from datetime import datetime
 from threading import Event, Lock, Thread
+from uuid import uuid4
 
-from night_trader import IST, atomic_write, clock, main, validate_config
+from night_trader import IST, UTC, atomic_write, clock, main, paise, validate_config
 
 
 log = logging.getLogger(__name__)
@@ -16,7 +17,7 @@ class SessionConflict(Exception):
 
 
 class PaperSession:
-    def __init__(self, config, feed, output):
+    def __init__(self, config, feed, output, *, browser_config=None, broker_quotes=None):
         self.config = config
         self.feed = feed
         self.output = output
@@ -32,14 +33,28 @@ class PaperSession:
         self.stop_event = Event()
         self.state = "idle"
         self.error = None
+        self.browser_config = browser_config
+        self.broker_quotes = broker_quotes
 
     def status(self):
         with self.lock:
             return self._status()
 
     def _status(self):
-        return {"enabled": True, "state": self.state, "paused": self.pause_file.exists(),
-                "error": self.error}
+        result = {"enabled": True, "state": self.state, "paused": self.pause_file.exists(),
+                  "error": self.error}
+        if self.browser_config:
+            allocated = paise(self.browser_config["starting_cash_inr"])
+            remaining, deployed = allocated, 0
+            try:
+                state = json.loads(self.report.read_bytes())["state"]
+                remaining = state["cash"]
+                deployed = sum(position["cost"] for position in state["positions"].values())
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            result["capital"] = {"allocated": allocated, "reserved": 0, "deployed": deployed,
+                                 "remaining": remaining}
+        return result
 
     def start(self):
         with self.lock:
@@ -86,7 +101,13 @@ class PaperSession:
     def _run(self):
         state = "stopped"
         error = None
+        stop_feed = Event()
+        feed_worker = None
         try:
+            if self.browser_config:
+                self._publish_feed([])
+                feed_worker = Thread(target=self._run_feed, args=(stop_feed,), name="paper-quotes", daemon=True)
+                feed_worker.start()
             main(["watch", "--config", str(self.config), "--input", str(self.feed),
                   "--output", str(self.output), "--pause-file", str(self.pause_file),
                   "--duration-seconds", "86400"], stop_event=self.stop_event)
@@ -99,5 +120,36 @@ class PaperSession:
             log.exception("Paper watcher failed")
             state, error = "failed", "Paper watcher failed. Check the API log."
         finally:
+            stop_feed.set()
+            if feed_worker is not None:
+                feed_worker.join()
             with self.lock:
                 self.state, self.error = state, error
+
+    def _publish_feed(self, quotes):
+        snapshot = {"id": uuid4().hex, "observed_at": datetime.now(UTC).isoformat(),
+                    "feed_status": "ready" if quotes else "disconnected", "quotes": quotes}
+        atomic_write(self.feed, json.dumps(snapshot))
+
+    def _run_feed(self, stop):
+        config = self.browser_config
+        while not stop.is_set():
+            try:
+                if config["data_label"] == "synthetic":
+                    at = datetime.now(UTC).isoformat()
+                    quotes = []
+                    for symbol, rule in config["rules"].items():
+                        price = paise(rule["buy_limit"])
+                        quotes.append({"symbol": symbol, "bid": max(1, price - 1) / 100,
+                                       "ask": price / 100, "timestamp": at, "bid_size": 100, "ask_size": 100})
+                else:
+                    quotes = self.broker_quotes(tuple(config["rules"]))
+                if not stop.is_set():
+                    self._publish_feed(quotes)
+            except Exception:
+                if not stop.is_set():
+                    try:
+                        self._publish_feed([])
+                    except OSError:
+                        log.warning("Could not mark the paper feed disconnected.")
+            stop.wait(5)

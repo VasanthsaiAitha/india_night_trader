@@ -1,0 +1,124 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Button } from './components/Button';
+import { Card } from './components/Card';
+import { InputField } from './components/InputField';
+
+type Status = {
+  available_cash: string | null;
+  net_funds: string | null;
+  funds_as_of: string | null;
+  session_date?: string;
+  capital: { allocated: string; reserved: string; deployed: string; remaining: string } | null;
+  connected_here: boolean;
+  session: { state: string; last_successful_request_at?: string; expires_at?: string | null;
+    successful_requests?: number } | null;
+};
+
+export const dashboardHeaders = { 'X-Night-Trader-Dashboard': '1', 'Content-Type': 'application/json' };
+
+function localTime(value: string) {
+  return new Date(value).toLocaleString();
+}
+
+export function KotakSessionPanel() {
+  const [status, setStatus] = useState<Status>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const active = status?.connected_here && status.session?.state === 'ACTIVE';
+
+  useEffect(() => {
+    const lifetime = new AbortController();
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const response = await fetch('/api/dashboard/kotak', { headers: dashboardHeaders, cache: 'no-store',
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]) });
+        if (!response.ok) throw new Error();
+        const value: Status = await response.json();
+        if (!lifetime.signal.aborted) setStatus(value);
+      } catch {
+        if (!lifetime.signal.aborted) setError('Could not read Kotak session status.');
+      } finally {
+        if (!lifetime.signal.aborted) timer = window.setTimeout(refresh, 3000);
+      }
+    }
+    void refresh();
+    return () => {
+      lifetime.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  async function apply(action: string, body?: Record<string, string>) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/dashboard/kotak/' + action, {
+        method: 'POST', headers: dashboardHeaders, body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(120000),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || 'Kotak request failed.');
+      setStatus(result);
+      setMessage(action === 'budget' ? 'Live-test budget saved.' : action === 'disconnect'
+        ? 'Disconnected. The terminal can now sign in for a supervised order.' : 'Kotak broker data refreshed.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Kotak request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const code = String(new FormData(form).get('totp') ?? '');
+    form.reset();
+    void apply('signin', { totp: code });
+  }
+
+  return <Card title="Kotak connection and live-test budget">
+    <p>Connection: {status?.session?.state.toLowerCase().replaceAll('_', ' ') ?? 'closed'}</p>
+    {status?.session?.last_successful_request_at &&
+      <p>Last successful API request: {localTime(status.session.last_successful_request_at)}</p>}
+    {active && <p>Session expires: {status?.session?.expires_at
+      ? localTime(status.session.expires_at) : 'Kotak has not reported an expiry time.'}</p>}
+    {active && status?.session?.successful_requests != null &&
+      <p>Successful requests on this session: {status.session.successful_requests}</p>}
+    {!active && <form onSubmit={signIn}>
+      <InputField name="totp" label="Current Kotak TOTP" type="password" autoComplete="off"
+        inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required />
+      <Button type="submit" disabled={busy}>Sign in to Kotak</Button>
+    </form>}
+    <div className="session-actions">
+      <Button type="button" disabled={busy || !active} onClick={() => void apply('refresh')}>Refresh broker data</Button>
+      <Button type="button" disabled={busy || !status?.connected_here}
+        onClick={() => void apply('disconnect')}>Disconnect Kotak</Button>
+    </div>
+    {status?.available_cash != null && <p>Verified cash ₹{status.available_cash} · Broker net ₹{status.net_funds}
+      {status.funds_as_of && ' · Checked ' + localTime(status.funds_as_of)}</p>}
+    {status?.capital && <>
+      <dl>
+        <dt>Allocated</dt><dd>₹{status.capital.allocated}</dd>
+        <dt>Reserved</dt><dd>₹{status.capital.reserved}</dd>
+        <dt>Deployed</dt><dd>₹{status.capital.deployed}</dd>
+        <dt>Remaining</dt><dd>₹{status.capital.remaining}</dd>
+      </dl>
+      <form key={status.capital.allocated} onSubmit={event => {
+        event.preventDefault();
+        const budget = String(new FormData(event.currentTarget).get('budget') ?? '');
+        void apply('budget', { budget });
+      }}>
+        <InputField name="budget" label="Daily live-test budget (₹)" type="number" min="0.01" step="0.01"
+          list="live-budget-presets" defaultValue={status.capital.allocated} required disabled={!active} />
+        <datalist id="live-budget-presets">{[100, 200, 500, 1000, 5000, 10000].map(value =>
+          <option key={value} value={value} />)}</datalist>
+        <Button type="submit" disabled={busy || !active}>Save live-test budget</Button>
+      </form>
+    </>}
+    {error && <p role="alert">{error}</p>}
+    {message && <p role="status">{message}</p>}
+  </Card>;
+}
