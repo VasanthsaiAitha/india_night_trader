@@ -14,5 +14,7 @@
   "static_ip_whitelist_confirmed": false,
   "sandbox_reviewed": false,
   "instrument_and_session_verified": false,
-  "sell_settlement_confirmed": false
+  "sell_settlement_confirmed": false,
+  "mis_eligibility_confirmed": false,
+  "mis_cutoff_confirmed": false
 }

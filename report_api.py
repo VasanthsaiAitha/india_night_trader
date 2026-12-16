@@ -1,6 +1,12 @@
 """Local API for paper report reads and optional watcher controls."""
 
 import asyncio
+import logging
+from contextlib import suppress
+from datetime import datetime
+
+import dashboard_orders
+from accounting import reconcile_cnc, reconcile_mis, record_statement_charges
 import json
 import os
 import re
@@ -17,14 +23,27 @@ from dashboard_backend import DashboardKotak, DashboardPaper
 from kotak_live import LiveCheckError
 from kotak_quote_check import QuoteCheckError
 from kotak_session import session_process_alive
-from live_execution import Journal
+from live_execution import IST, Journal, mis_risk
 from paper_session import PaperSession, SessionConflict
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_REPORT = ROOT / "output" / "report.json"
-CONTROL_ROOT = ROOT / "output" / "dashboard"
-LIVE_POLICY = ROOT / "output" / "live-test" / "policy.json"
+CONTROL_ROOT = Path(os.environ.get("NIGHT_TRADER_DASHBOARD_ROOT", ROOT / "output" / "dashboard"))
+LIVE_POLICY = Path(os.environ.get("NIGHT_TRADER_LIVE_ROOT", ROOT / "output" / "live-test")) / "policy.json"
+
+
+def live_journal():
+    return Journal(LIVE_POLICY.with_name("journal.sqlite3")) if "NIGHT_TRADER_LIVE_ROOT" in os.environ else Journal()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+async def monitor_orders(service):
+    while True:
+        await asyncio.sleep(20)
+        try:
+            await asyncio.to_thread(service.monitor)
+        except Exception:
+            logging.getLogger(__name__).error("Broker monitoring unavailable. Check open orders directly in Kotak.")
 
 
 @asynccontextmanager
@@ -33,12 +52,16 @@ async def lifespan(app):
     if any(values) and not all(values):
         raise ValueError("Set all three NIGHT_TRADER_SESSION paths to enable paper controls.")
     app.state.paper_session = PaperSession(*(Path(value).resolve() for value in values)) if all(values) else None
-    app.state.dashboard_kotak = DashboardKotak(Journal(), LIVE_POLICY)
+    app.state.dashboard_kotak = DashboardKotak(live_journal(), LIVE_POLICY)
     app.state.dashboard_paper = DashboardPaper(CONTROL_ROOT, Journal(CONTROL_ROOT / "settings.sqlite3"),
                                               app.state.dashboard_kotak.paper_quotes)
+    monitor = asyncio.create_task(monitor_orders(app.state.dashboard_kotak))
     try:
         yield
     finally:
+        monitor.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor
         if app.state.paper_session is not None:
             await asyncio.to_thread(app.state.paper_session.close)
         if app.state.dashboard_paper.controller is not None:
@@ -166,9 +189,14 @@ def dashboard_kotak_status(request: Request):
 
 
 @app.post("/api/dashboard/kotak/{action}")
-async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnect", "budget"], request: Request):
+async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnect", "budget", "quote", "cash-evidence"], request: Request):
     require_dashboard(request)
     service = request.app.state.dashboard_kotak
+    if action == "cash-evidence":
+        payload = await dashboard_json(request, limit=256)
+        return await asyncio.to_thread(dashboard_result, service.record_cash_evidence, payload)
+    if action == "quote":
+        return await asyncio.to_thread(dashboard_result, service.quote)
     if action == "signin":
         payload = await dashboard_json(request, limit=128)
         totp = payload.get("totp")
@@ -187,13 +215,37 @@ async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnec
     return await asyncio.to_thread(dashboard_result, service.refresh)
 
 
+@app.post("/api/dashboard/statements")
+async def reconcile_statements(request: Request):
+    require_dashboard(request)
+    data = await dashboard_json(request, limit=768)
+    fields = {"product", "trade_date", "buy_fill", "sell_fill", "buy_note", "sell_note", "ledger_extra", "ledger_net"}
+    if set(data) != fields or not all(isinstance(value, str) for value in data.values()):
+        raise HTTPException(status_code=422, detail="Provide both fill IDs and all statement amounts.")
+    try:
+        await asyncio.to_thread(record_statement_charges, request.app.state.dashboard_kotak.journal, **data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (OSError, sqlite3.Error):
+        raise HTTPException(status_code=503, detail="Journal unavailable. Check recorded charges before retrying.") from None
+    return {"message": "Matched the statement amounts to the recorded fills."}
+
+
+@app.post("/api/dashboard/orders/{action}")
+async def dashboard_order(action: Literal["preview", "confirm"], request: Request):
+    require_dashboard(request)
+    payload = await dashboard_json(request, limit=512)
+    operation = dashboard_orders.preview if action == "preview" else dashboard_orders.confirm
+    return await asyncio.to_thread(dashboard_result, operation, request.app.state.dashboard_kotak, payload)
+
+
 @app.get("/api/live-test")
 def live_test_status(request: Request):
     if (request.client is None or request.client.host not in LOCAL_HOSTS
             or request.url.hostname not in LOCAL_HOSTS):
         raise HTTPException(status_code=403, detail="Live test journal is local only.")
     try:
-        journal = Journal()
+        journal = live_journal()
         result = journal.view()
         session = result.get("session") or {"state": "CLOSED"}
         if session["state"] in {"ACTIVE", "AUTHENTICATING"} and not session_process_alive(journal.session_lock_path):
@@ -208,6 +260,16 @@ def live_test_status(request: Request):
             or any(order["state"] not in {"COMPLETE", "CANCELLED", "REJECTED"} for order in result["orders"])
         )
         result["session"] = session
+        result["inventory"] = reconcile_cnc(result)
+        result["mis_results"] = reconcile_mis(result)
+        risk = mis_risk(result, datetime.now(IST))
+        service = getattr(request.app.state, "dashboard_kotak", None)
+        connected = service is not None and service._session is not None and session["state"] == "ACTIVE"
+        result["writes_enabled"] = dashboard_orders.writes_enabled() and connected
+        result["sync_failed"] = bool(getattr(service, "sync_failed", False))
+        if risk["level"] != "clear" and (broker_attention or result["sync_failed"] or not connected):
+            risk = dict(risk, level="urgent", message="MIS sync unavailable. Check Kotak and resolve exposure now.")
+        result["mis_risk"] = risk
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
     except (OSError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Live test journal temporarily unavailable.")
@@ -217,7 +279,7 @@ def live_test_status(request: Request):
 def live_test_halt(request: Request):
     require_local_control(request, header="x-live-test-control")
     try:
-        Journal().halt()
+        live_journal().halt()
         return {"halted": True}
     except (OSError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Unable to latch emergency stop. Stop the local terminal and check Kotak.")
@@ -227,9 +289,34 @@ def live_test_halt(request: Request):
 def live_test_request_cancel(order_id: str, request: Request):
     require_local_control(request, header="x-live-test-control")
     try:
-        Journal().request_cancel(order_id)
+        live_journal().request_cancel(order_id)
         return {"requested": True}
     except LiveCheckError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (OSError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Unable to record cancellation request. Check Kotak manually.")
+
+@app.post("/api/dashboard/discovery")
+async def discover_paper(request: Request):
+    require_dashboard(request)
+    from discovery import discovery
+    payload = await dashboard_json(request, limit=256)
+    try:
+        return await asyncio.to_thread(discovery.scan, payload["budget"], payload["cap"])
+    except Exception:
+        raise HTTPException(503, "Discovery unavailable. No selection. " + str(discovery.health)) from None
+
+@app.post("/api/dashboard/mis-margin")
+async def mis_margin(request: Request):
+    require_dashboard(request)
+    from margin_preview import preview
+    payload = await dashboard_json(request, limit=256)
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "Expected symbol and budget.")
+    try:
+        result = await asyncio.to_thread(preview, request.app.state.dashboard_kotak, payload)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except LiveCheckError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception as exc:
+        raise HTTPException(503, f"Read-only margin unavailable: {type(exc).__name__}. Refresh and retry.") from None

@@ -1,7 +1,9 @@
-"""Loopback-only dashboard services for broker reads and paper configuration."""
+"""Loopback-only dashboard services for supervised broker sessions and paper configuration."""
 
 import json
-from datetime import datetime
+import logging
+from datetime import date, datetime
+import re
 from threading import Lock
 
 from kotak_live import LiveCheckError, amount
@@ -25,6 +27,10 @@ class DashboardKotak:
         self._lock = Lock()
         self._session = None
         self._paper_tokens = None
+        self.review = None
+        self.sync_failed = False
+        self.last_alert = None
+        self.last_warning_at = None
 
     def _policy(self):
         if not self.policy_path.is_file():
@@ -37,6 +43,7 @@ class DashboardKotak:
         if not self._lock.acquire(blocking=False):
             raise LiveCheckError("Another Kotak request is in progress.")
         try:
+            self.review = None
             policy = self._policy()
             if self._session is None:
                 session = KotakSession(self.journal, policy, self.login)
@@ -49,6 +56,7 @@ class DashboardKotak:
 
     def close(self):
         with self._lock:
+            self.review = None
             if self._session is not None:
                 session, self._session = self._session, None
                 self._paper_tokens = None
@@ -57,18 +65,57 @@ class DashboardKotak:
     def _execution(self, policy):
         if self._session is None:
             raise LiveCheckError("Sign in to Kotak before continuing.")
-        return SupervisedExecution(self._session.connect(prompt=False), self.journal, policy, mode=Mode.LIVE_TEST)
+        return SupervisedExecution(self._session.connect(prompt=False), self.journal, policy, mode=Mode.LIVE_TEST, now=self.now)
 
     def _refresh(self, policy):
         execution = self._execution(policy)
-        execution.funds()
         execution.refresh()
+        execution.funds()
+        self.sync_failed = False
         self._session.mark_reconciled()
         return self.status()
 
     def refresh(self):
         with self._lock:
             return self._refresh(self._policy())
+
+    def monitor(self):
+        # Only the dashboard session owner polls. The terminal manages its own sync.
+        from live_execution import mis_risk
+
+        with self._lock:
+            if self._session is not None:
+                try:
+                    engine = self._execution(self._policy())
+                    engine.refresh()
+                    self.sync_failed = False
+                except Exception:
+                    self.sync_failed = True
+            view = self.journal.view()
+            if self._session and not self.sync_failed:
+                last = getattr(self, "_funds_poll", None)
+                if last is None or (self.now() - last).total_seconds() >= 60:
+                    self._funds_poll = self.now()
+                    try:
+                        engine.funds()
+                    except Exception:
+                        logging.getLogger(__name__).warning("Funds unavailable. Keep entries blocked.")
+            risk = mis_risk(view, self.now())
+            if risk["level"] != "clear" and (self.sync_failed or self._session is None):
+                risk = dict(risk, level="urgent", message="MIS sync unavailable. Check Kotak and resolve exposure now.")
+            alert = (risk["level"], risk["message"])
+            repeat = self.last_warning_at is None or (self.now() - self.last_warning_at).total_seconds() >= 60
+            if risk["level"] in ("exit", "urgent") and (alert != self.last_alert or repeat):
+                logging.getLogger(__name__).error("MIS attention required. %s", risk["message"])
+                self.last_warning_at = self.now()
+            self.last_alert = alert
+
+    def quote(self):
+        with self._lock:
+            policy = self._policy()
+            engine = self._execution(policy)
+            engine.broker.verify_instrument(policy.symbol, policy.token, policy.tick)
+            return {"symbol": policy.symbol, **engine.fresh_quote()}
 
     def paper_quotes(self, symbols):
         with self._lock:
@@ -100,6 +147,36 @@ class DashboardKotak:
                 raise LiveCheckError("Kotak returned an incomplete paper watchlist snapshot.")
             return list(quotes.values())
 
+    def record_cash_evidence(self, payload):
+        allowed = {"withdrawable", "ledger_balance", "ledger_as_of"}
+        if set(payload) - allowed or "withdrawable" not in payload:
+            raise LiveCheckError("Enter the withdrawable balance shown in Neo.")
+        has_ledger = "ledger_balance" in payload
+        if has_ledger != ("ledger_as_of" in payload):
+            raise LiveCheckError("Supply both the closing ledger balance and its date.")
+        for key in ("withdrawable", "ledger_balance") if has_ledger else ("withdrawable",):
+            value = payload[key]
+            pattern = r"[0-9]{1,10}(?:\.[0-9]{1,2})?"
+            if key == "ledger_balance":
+                pattern = r"-?" + pattern
+            if not isinstance(value, str) or not re.fullmatch(pattern, value):
+                raise LiveCheckError("Enter INR amounts with up to two decimal places.")
+        with self._lock:
+            engine = self._execution(self._policy())
+            now = self.now().astimezone(IST)
+            if has_ledger:
+                try:
+                    ledger_date = date.fromisoformat(payload["ledger_as_of"])
+                except (TypeError, ValueError):
+                    raise LiveCheckError("Enter the ledger statement date in YYYY-MM-DD format.") from None
+                if ledger_date.isoformat() != payload["ledger_as_of"] or ledger_date > now.date():
+                    raise LiveCheckError("Use a ledger date through today in India.")
+            funds = engine.funds()
+            evidence = dict(payload, reported_at=now.isoformat(), net_when_recorded=funds["net"])
+            with self.journal.connect() as db:
+                self.journal.save(db, f"cash_evidence:{now.date()}", evidence)
+            return self.status()
+
     def set_budget(self, value):
         budget = amount(value)
         if budget <= 0 or budget > 1_000_000 or budget != budget.quantize(amount("0.01")):
@@ -108,15 +185,24 @@ class DashboardKotak:
             policy = self._policy()
             execution = self._execution(policy)
             funds = execution.funds()
-            _, cash = verified_cash(funds)
+            # Effective available balance (verified cash) caps budget allocation.
+            withdrawable_balance = None
+            try:
+                with self.journal.connect(read_only=True) as db:
+                    evidence = self.journal.setting(db, f"cash_evidence:{self.now().astimezone(IST).date().isoformat()}")
+                    if evidence:
+                        withdrawable_balance = evidence.get("withdrawable")
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+                withdrawable_balance = None
+            _, buying_power, _ = verified_cash(funds, withdrawable_balance=withdrawable_balance)
             today = self.now().astimezone(IST).date().isoformat()
             with self.journal.connect() as db:
                 capital = self.journal.capital(db, today, policy.budget, policy.fee_reserve)
                 committed = capital["reserved"] + capital["deployed"]
                 if budget < max(policy.fee_reserve + amount("0.01"), committed):
                     raise LiveCheckError("Budget must cover committed capital and the charge reserve.")
-                if budget - committed > cash:
-                    raise LiveCheckError(f"Budget exceeds verified cash plus committed capital (INR {cash + committed:.2f}).")
+                if budget - committed > buying_power:
+                    raise LiveCheckError(f"Budget exceeds broker buying power plus committed capital (INR {buying_power + committed:.2f}).")
                 self.journal.save(db, f"live_budget:{today}", str(budget))
             return self.status()
 
@@ -126,21 +212,71 @@ class DashboardKotak:
         if session_status and session_status.get("state") == "ACTIVE" and session_status.get("expires_at"):
             if datetime.fromisoformat(session_status["expires_at"]) <= self.now():
                 session_status["state"] = "EXPIRED"
-        result = {"available_cash": None, "net_funds": None, "funds_as_of": view.get("funds_as_of"),
+        result = {"available_cash": None, "available_cash_source": None, "net_funds": None,
+                  "funds_as_of": view.get("funds_as_of"),
                   "capital": None, "session": session_status, "connected_here": self._session is not None}
-        if view.get("funds"):
+        result["health"] = dict(getattr(self._session, "health", {}))
+        result["stale"] = not (self._session and (session_status or {}).get("state") == "ACTIVE"
+                               and not view.get("funds_failed") and recent(view.get("funds_as_of"), self.now()))
+        withdrawable_balance = None
+        if self.policy_path.is_file() and self.journal.path.is_file():
+            day = self.now().astimezone(IST).date().isoformat()
+            with self.journal.connect(read_only=True) as db:
+                evidence = self.journal.setting(db, f"cash_evidence:{day}")
+                if evidence:
+                    withdrawable_balance = evidence.get("withdrawable")
+        if view.get("funds") and not result["stale"]:
             funds = view["funds"]
-            _, cash = verified_cash(funds)
+            _, cash, cash_source = verified_cash(funds, withdrawable_balance=withdrawable_balance)
             result["available_cash"] = str(cash)
+            result["available_cash_source"] = cash_source
             result["net_funds"] = funds["net"]
+            result["reported_notional_cash"] = funds["cash"]
+            result["reported_collateral"] = funds["collateral"]
+        result["cash_reconciliation"] = {"status": "unavailable"}
         if self.policy_path.is_file() and self.journal.path.is_file():
             policy = self._policy()
             day = self.now().astimezone(IST).date().isoformat()
             with self.journal.connect(read_only=True) as db:
+                evidence = self.journal.setting(db, f"cash_evidence:{day}")
+                result["cash_reconciliation"] = compare_cash_evidence(result["net_funds"], evidence, day)
                 result["capital"] = {key: str(value) for key, value in
                                      self.journal.capital(db, day, policy.budget, policy.fee_reserve).items()}
             result["session_date"] = day
         return result
+
+
+def compare_cash_evidence(net, evidence, day):
+    """Compare observations for display only. Execution uses fresh broker responses."""
+    if net is None:
+        return {"status": "unavailable"}
+    if evidence is None:
+        return {"status": "awaiting_evidence"}
+    withdrawable = amount(evidence["withdrawable"])
+    difference = amount(net) - withdrawable
+    result = dict(evidence, net_difference=str(difference), net_matches=difference == 0)
+    if "ledger_balance" in evidence:
+        result["ledger_difference"] = str(amount(evidence["ledger_balance"]) - withdrawable)
+    if difference != 0:
+        result["status"] = "review_difference"
+    elif "ledger_balance" not in evidence:
+        result["status"] = "awaiting_ledger"
+    elif evidence["ledger_as_of"] != day:
+        result["status"] = "ledger_outdated"
+    elif amount(result["ledger_difference"]) != 0:
+        result["status"] = "review_difference"
+    else:
+        result["status"] = "amounts_match"
+    return result
+
+
+def recent(value, now):
+    try:
+        at = datetime.fromisoformat(value)
+        return (at.astimezone(IST).date() == now.astimezone(IST).date()
+                and 0 <= (now - at).total_seconds() < 120)
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 class DashboardPaper:

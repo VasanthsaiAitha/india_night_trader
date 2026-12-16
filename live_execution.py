@@ -8,12 +8,14 @@ import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, DecimalException
+
 from enum import Enum
 from ipaddress import IPv4Address
 from pathlib import Path
 
 from kotak_live import LiveCheckError, amount, trade_summary
+from kotak_quote_check import QuoteCheckError, read_rest_depth
 from night_trader import IST, ROOT, UTC, canonical
 
 LIVE_DB = ROOT / "output" / "live-test" / "journal.sqlite3"
@@ -24,10 +26,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders (
     order_key TEXT PRIMARY KEY, tag TEXT UNIQUE NOT NULL,
-    symbol TEXT NOT NULL, side TEXT UNIQUE NOT NULL, limit_price TEXT NOT NULL,
+    symbol TEXT NOT NULL, side TEXT NOT NULL, limit_price TEXT NOT NULL,
     submitted_at TEXT NOT NULL, trade_date TEXT NOT NULL,
     broker_id TEXT UNIQUE, state TEXT NOT NULL, broker_state TEXT, broker_timestamp TEXT,
-    cancel_requested INTEGER NOT NULL DEFAULT 0
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    product TEXT NOT NULL DEFAULT 'CNC' CHECK(product IN ('CNC','MIS'))
 );
 CREATE TABLE IF NOT EXISTS fills (
     order_key TEXT NOT NULL REFERENCES orders, fill_id TEXT NOT NULL,
@@ -39,6 +42,70 @@ CREATE TABLE IF NOT EXISTS actions (
     status TEXT NOT NULL, requested_price TEXT, PRIMARY KEY(order_key, action)
 );
 """
+
+
+def ensure_schema(db):
+    # Keep DDL and copying in one transaction, including the existing child tables.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(orders)")}
+    legacy = bool(columns and "product" not in columns)
+    if legacy:
+        for table in ("orders", "fills", "actions"):
+            db.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
+    for statement in SCHEMA.split(";"):
+        if statement.strip():
+            db.execute(statement)
+    if legacy:
+        db.execute("INSERT INTO orders SELECT *, 'CNC' FROM legacy_orders")
+        for table in ("fills", "actions"):
+            db.execute(f"INSERT INTO {table} SELECT * FROM legacy_{table}")
+            db.execute(f"DROP TABLE legacy_{table}")
+        db.execute("DROP TABLE legacy_orders")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS cnc_side ON orders(side) WHERE product='CNC'")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS mis_day_side ON orders(trade_date,side) WHERE product='MIS'")
+
+
+MIS_ENTRY_END = time(14, 30)
+MIS_EXIT_WARNING = time(14, 45)
+MIS_ESCALATE = time(15)
+MIS_BROKER_CUTOFF = time(15, 5)
+
+
+def mis_risk(view, now):
+    """Read-only cutoff assessment. Every exit still needs operator approval."""
+    local = now.astimezone(IST)
+    orders = view.get("mis_orders", [])
+    positions = view.get("mis_positions", [])
+    quantity = sum(row["net_quantity"] for row in positions)
+    expected = sum((1 if row["side"] == "B" else -1) * row["executed_quantity"] for row in orders)
+    active = [row for row in orders if row["state"] not in TERMINAL]
+    exposed = any(row["net_quantity"] for row in positions) or expected or active
+    level, message = "clear", "No recorded open MIS exposure."
+    if exposed:
+        checked = view.get("mis_positions_as_of")
+        age = (now - datetime.fromisoformat(checked)).total_seconds() if checked else None
+        today = local.date().isoformat()
+        previous_balance = sum((1 if row["side"] == "B" else -1) * row["executed_quantity"]
+                               for row in orders if row["trade_date"] < today)
+        old = previous_balance != 0 or any(row["trade_date"] < today for row in active)
+        uncertain = any(row["state"] not in ACTIVE for row in active)
+        failed_exit = any(row["side"] == "S" and row["state"] in {"REJECTED", "CANCELLED"}
+                          and row["trade_date"] == local.date().isoformat() for row in orders)
+        if (age is None or not 0 <= age <= 90 or quantity != expected or quantity not in (0, 1)
+                or any(row["net_quantity"] < 0 for row in positions)
+                or old or uncertain or failed_exit or local.time() >= MIS_ESCALATE):
+            level = "urgent"
+            message = ("Check MIS orders, fills and positions in Kotak immediately. Resolve outstanding orders "
+                       "before closing exposure. Contact the broker if exit or reconciliation fails.")
+        elif local.time() >= MIS_ENTRY_END and any(row["side"] == "B" for row in active):
+            level = "exit"
+            message = "The entry window closed. Review and cancel the pending MIS buy, then check for fills."
+        elif local.time() >= MIS_EXIT_WARNING or view.get("halted"):
+            level = "exit"
+            message = "Review and cancel pending entries. Authorize the exit and verify zero exposure in Kotak."
+        else:
+            level = "watch"
+            message = "Monitor MIS exposure. Review exits by 14:45 IST and verify a flat position before broker cutoff."
+    return {"level": level, "message": message, "quantity": quantity}
 
 
 class Mode(str, Enum):
@@ -65,6 +132,8 @@ class Policy:
     sandbox_reviewed: bool
     instrument_confirmed: bool
     sell_settlement_confirmed: bool = False
+    mis_eligibility_confirmed: bool = False
+    mis_cutoff_confirmed: bool = False
 
     @classmethod
     def from_file(cls, path):
@@ -81,6 +150,8 @@ class Policy:
             sandbox_reviewed=data.get("sandbox_reviewed") is True,
             instrument_confirmed=data.get("instrument_and_session_verified") is True,
             sell_settlement_confirmed=data.get("sell_settlement_confirmed") is True,
+            mis_eligibility_confirmed=data.get("mis_eligibility_confirmed") is True,
+            mis_cutoff_confirmed=data.get("mis_cutoff_confirmed") is True,
         )
 
     def validate(self):
@@ -108,6 +179,23 @@ class Policy:
             raise LiveCheckError("Limit price plus the charge reserve exceeds the test budget.")
         return price.quantize(Decimal("0.01"))
 
+    def require_mis_current(self, today: date) -> None:
+        """Require MIS eligibility and cutoff confirmations for today's trading date.
+
+        MIS confirmations are date-scoped: a new India trading date requires the
+        operator to re-review account eligibility, instrument eligibility and the
+        broker cutoff with Kotak before any MIS entry.
+        """
+        if self.session_date != today:
+            raise LiveCheckError(
+                f"MIS policy session date is {self.session_date.isoformat()}, not today {today.isoformat()}. "
+                "Reconfirm MIS account and instrument eligibility and broker cutoff before trading."
+            )
+        if not self.mis_eligibility_confirmed:
+            raise LiveCheckError("MIS account and instrument eligibility not confirmed. Review with Kotak first.")
+        if not self.mis_cutoff_confirmed:
+            raise LiveCheckError("MIS broker cutoff not confirmed. Verify the applicable square-off time with Kotak first.")
+
 
 def stamp(now):
     return now.astimezone(UTC).isoformat()
@@ -117,14 +205,50 @@ def utc_now():
     return datetime.now(UTC)
 
 
-def verified_cash(funds, *availability):
+def verified_cash(funds, *availability, withdrawable_balance=None):
+    """Return (cash_basis, cash_available, source).
+
+    Conservative cash-only verification. The baseline is reported cash
+    (NotionalCash), optionally raised by a confirmed pay-in when pay-out and
+    used-margin fields are present. Reported payouts and used margin reduce it.
+    Net is an upper cap on available margin (Kotak documents Net as available
+    margin/cash, but it can include collateral). Each result is also capped by
+    the broker's own order-affordability cash passed in *availability (avlCash).
+
+    CollateralValue is treated as effective available cash only when all of the
+    following hold:
+      * NotionalCash is zero (no separate cash to use),
+      * an operator-verified Neo withdrawable_balance is provided and matches
+        CollateralValue exactly,
+      * no margin is being used (margin_used is zero or absent), meaning no
+        shares are pledged as collateral.
+    Genuine pledged-share collateral is never counted as cash.
+    """
     cash = amount(funds["cash"])
+    net = amount(funds["net"])
+    collateral_raw = funds.get("collateral")
+    collateral_amount = amount(collateral_raw) if collateral_raw not in (None, "") else None
     pay_in, pay_out, margin_used = (funds.get(key) for key in ("pay_in", "pay_out", "margin_used"))
+
     cash_basis = cash
-    if pay_in is not None and pay_out is not None and margin_used is not None:
-        cash_basis = max(cash, amount(pay_in) + min(cash, 0))
+    source = "notional_cash"
+
+    if cash == 0 and withdrawable_balance is not None and collateral_amount is not None \
+            and collateral_amount > 0 \
+            and amount(withdrawable_balance) == collateral_amount \
+            and (margin_used is None or amount(margin_used) == 0):
+        # CollateralValue matches the operator-verified Neo withdrawable balance
+        # and no margin is being used from shares. Treat CollateralValue as
+        # effective available cash rather than pledged collateral.
+        cash_basis = collateral_amount
+        source = "collateral_verified"
+    elif pay_in is not None and pay_out is not None and margin_used is not None:
+        if amount(pay_in) > 0:
+            cash_basis = max(cash, amount(pay_in) + min(cash, 0))
+            source = "pay_in"
+
     cash_basis -= amount(pay_out or "0") + amount(margin_used or "0")
-    return cash_basis, max(Decimal(0), min(cash_basis, amount(funds["net"]), *availability))
+    return cash_basis, max(Decimal(0), min(cash_basis, net, *availability)), source
 
 
 class Journal:
@@ -143,8 +267,8 @@ class Journal:
             db.row_factory = sqlite3.Row
             if not read_only:
                 db.execute("PRAGMA foreign_keys=ON")
-                db.executescript(SCHEMA)
                 db.execute("BEGIN IMMEDIATE")
+                ensure_schema(db)
             else:
                 db.execute("BEGIN")
             yield db
@@ -172,13 +296,14 @@ class Journal:
     def capital(cls, db, day, default, reserve, *, exclude_order=None):
         allocated = amount(cls.setting(db, f"live_budget:{day}", str(default)))
         reserved = Decimal(0)
-        deployed = Decimal(0)
+        deployed = {"CNC": Decimal(0), "MIS": Decimal(0)}
         for row in db.execute("SELECT * FROM orders ORDER BY submitted_at"):
             if row["order_key"] == exclude_order:
                 continue
+            product = row["product"] if "product" in row.keys() else "CNC"
             fills = db.execute("SELECT quantity, price FROM fills WHERE order_key=?", (row["order_key"],)).fetchall()
             if row["side"] == "B":
-                deployed += sum(amount(fill["price"]) * fill["quantity"] for fill in fills)
+                deployed[product] += sum(amount(fill["price"]) * fill["quantity"] for fill in fills)
                 if row["state"] not in TERMINAL:
                     reserved += reserve
                     if not fills:
@@ -188,7 +313,8 @@ class Journal:
                         ).fetchone()
                         reserved += max(amount(row["limit_price"]), amount(pending[0]) if pending else Decimal(0))
             elif row["state"] in {"COMPLETE", "CANCELLED"} and sum(fill["quantity"] for fill in fills) == 1:
-                deployed = Decimal(0)
+                deployed[product] = Decimal(0)
+        deployed = sum(deployed.values())
         return {"allocated": allocated, "reserved": reserved, "deployed": deployed,
                 "remaining": max(Decimal(0), allocated - reserved - deployed)}
 
@@ -210,6 +336,7 @@ class Journal:
             orders = []
             for row in db.execute("SELECT * FROM orders ORDER BY submitted_at"):
                 item = dict(row)
+                item.setdefault("product", "CNC")
                 item["fills"] = [dict(f) for f in db.execute(
                     "SELECT fill_id, quantity, price, timestamp, charges FROM fills WHERE order_key=? ORDER BY timestamp",
                     (item["order_key"],),
@@ -222,18 +349,25 @@ class Journal:
                 orders.append(item)
             return {
                 "mode": "LIVE_TEST" if self.setting(db, "identity") else "PAPER",
-                "halted": self.setting(db, "halted", False), "orders": orders,
+                "halted": self.setting(db, "halted", False), "orders": [o for o in orders if o["product"] == "CNC"],
+                "mis_orders": [o for o in orders if o["product"] == "MIS"],
+                "mis_positions": self.setting(db, "mis_positions", []),
+                "mis_positions_as_of": self.setting(db, "mis_positions_as_of"),
                 "positions": self.setting(db, "positions", []),
                 "positions_as_of": self.setting(db, "positions_as_of"),
                 "test_holding": self.setting(db, "test_holding"),
                 "funds": self.setting(db, "funds"),
+                "funds_failed": self.setting(db, "funds_failed"),
                 "funds_as_of": self.setting(db, "funds_as_of"),
                 "session": self.setting(db, "kotak_session"),
             }
 
 
 class SupervisedExecution:
-    def __init__(self, broker, journal, policy, *, mode=Mode.PAPER, armed=False, now=utc_now):
+    def __init__(self, broker, journal, policy, *, mode=Mode.PAPER, armed=False, now=utc_now, product="CNC"):
+        if product not in {"CNC", "MIS"}:
+            raise LiveCheckError("Unsupported supervised product.")
+        self.product = product
         self.broker, self.journal, self.policy = broker, journal, policy
         self.mode, self.armed, self.now = Mode(mode), armed, now
 
@@ -257,7 +391,10 @@ class SupervisedExecution:
             raise LiveCheckError("Outside the explicitly reviewed regular NSE cash session.")
         with self.journal.connect() as db:
             identity = self.journal.setting(db, "identity")
-            if not identity or identity[1:3] != [self.policy.symbol, self.policy.token]:
+            bound = bool(identity and identity[1:3] == [self.policy.symbol, self.policy.token])
+            if identity and self.product == "MIS":
+                bound = bound or self.journal.setting(db, "mis_tokens", {}).get(self.policy.symbol) == self.policy.token
+            if not bound:
                 raise LiveCheckError("The test journal is not bound to this instrument.")
             daily = self.journal.setting(db, f"live_budget:{local.date()}", identity[3])
             if self.policy.budget not in {amount(identity[3]), amount(daily)}:
@@ -268,15 +405,23 @@ class SupervisedExecution:
         self.require_live_test()
         book = self.broker.order_book()
         trades = self.broker.trades()
-        positions = self.broker.positions()
+        positions = self.broker.positions_by_product()
         holdings = self.broker.holdings(self.policy.token)
         now = stamp(self.now())
         with self.journal.connect() as db:
-            self.journal.save(db, "positions", positions)
+            self.journal.save(db, "positions", positions["CNC"])
+            self.journal.save(db, "mis_positions", positions["MIS"])
+            self.journal.save(db, "mis_positions_as_of", now)
             self.journal.save(db, "positions_as_of", now)
             self.journal.save(db, "test_holding", {
                 "symbol": self.policy.symbol, "quantity": holdings[0], "sellable": holdings[1],
             })
+            identity = self.journal.setting(db, "identity")
+            tokens = self.journal.setting(db, "mis_tokens", {})
+            if identity:
+                tokens[identity[1]] = identity[2]
+            else:
+                tokens[self.policy.symbol] = self.policy.token
             for local in db.execute("SELECT * FROM orders").fetchall():
                 # The full book may contain unrelated account activity. Match only our own tag or known ID.
                 matches = [row for row in book if
@@ -289,8 +434,8 @@ class SupervisedExecution:
                 if broker_order and (not re.fullmatch(r"[0-9]{1,30}", broker_order["order_id"])
                                      or broker_order["symbol"] != local["symbol"]
                                      or broker_order["side"] != local["side"]
-                                     or broker_order["segment"] != "nse_cm" or broker_order["product"] != "CNC"
-                                     or broker_order["token"] != self.policy.token or broker_order["type"] != "L"
+                                     or broker_order["segment"] != "nse_cm" or broker_order["product"] != local["product"]
+                                     or broker_order["token"] != tokens.get(local["symbol"]) or broker_order["type"] != "L"
                                      or broker_order["quantity"] != 1
                                      or (local["broker_id"] and broker_order["order_id"] != local["broker_id"])):
                     db.execute("UPDATE orders SET state='RECONCILE' WHERE order_key=?", (local["order_key"],))
@@ -349,59 +494,97 @@ class SupervisedExecution:
                                            (local["order_key"],))
                 elif local["state"] not in TERMINAL and local["state"] != "SUBMITTING":
                     db.execute("UPDATE orders SET state='UNKNOWN' WHERE order_key=?", (local["order_key"],))
-        return book, positions, holdings
+        return book, positions[self.product], holdings
 
     def funds(self):
         self.require_live_test()
+        with self.journal.connect() as db:
+            self.journal.save(db, "funds_failed", True)
         funds = self.broker.funds()
         with self.journal.connect() as db:
+            self.journal.save(db, "funds_failed", False)
             self.journal.save(db, "funds", funds)
             self.journal.save(db, "funds_as_of", stamp(self.now()))
         return funds
+
+    def price(self, side, limit):
+        if self.product == "MIS" and side == "S":
+            # A profitable covered exit can exceed the original entry allocation.
+            price = amount(limit)
+            if not self.policy.lower <= price <= self.policy.upper or price % self.policy.tick:
+                raise LiveCheckError("MIS exit price must be within the reviewed band and on tick.")
+            return price.quantize(Decimal("0.01"))
+        return self.policy.price(limit)
 
     def margin(self, side, limit):
         self.require_live_test()
         if side not in {"B", "S"}:
             raise LiveCheckError("A margin preview requires B or S.")
-        return self.broker.margin(self.policy.token, side, self.policy.price(limit))
+        return self.broker.margin(self.policy.token, side, self.price(side, limit), product=self.product)
 
     def funding_check(self, side, price):
-        price = self.policy.price(price)
+        price = self.price(side, price)
         margin = self.margin(side, price)
         margin_cash = amount(margin["available_cash"])
         order_margin = amount(margin["order_margin"])
         margin_with_reserve = order_margin + self.policy.fee_reserve
+        if side == "B":
+            from accounting import estimate_charges
+            legs = ("B", "S") if self.product == "MIS" else ("B",)
+            estimated = sum(amount(estimate_charges(self.product, leg, price)["total"]) for leg in legs)
+            if estimated > self.policy.fee_reserve:
+                raise LiveCheckError("Increase the reserve to cover estimated transaction charges.")
+        if self.product == "MIS" and side == "B" and margin_with_reserve > self.policy.budget:
+            raise LiveCheckError("MIS margin plus the charge reserve exceeds the trading budget.")
         if margin_cash < margin_with_reserve:
             raise LiveCheckError(
-                f"Kotak CNC margin cash (avlCash) INR {margin_cash:.2f} is below "
+                f"Kotak {self.product} margin cash (avlCash) INR {margin_cash:.2f} is below "
                 f"order margin plus charge reserve INR {margin_with_reserve:.2f}."
             )
         if side == "B":
             funds = self.funds()
             cash = amount(funds["cash"])
             net = amount(funds["net"])
-            cash_basis, cash_available = verified_cash(funds, margin_cash)
+            # Load operator-verified Neo withdrawable balance for collateral-as-cash check.
+            withdrawable_balance = None
+            try:
+                with self.journal.connect(read_only=True) as db:
+                    evidence = self.journal.setting(db, f"cash_evidence:{self.now().astimezone(IST).date().isoformat()}")
+                    if evidence:
+                        withdrawable_balance = evidence.get("withdrawable")
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+                withdrawable_balance = None
+            cash_basis, cash_available, cash_source = verified_cash(
+                funds, margin_cash, withdrawable_balance=withdrawable_balance
+            )
             required = max(price, order_margin) + self.policy.fee_reserve
+            if required > self.policy.budget:
+                raise LiveCheckError("Full purchase value or required margin plus charge reserve exceeds the test budget.")
             if cash_available < required:
                 collateral = funds["collateral"]
                 collateral_display = f"INR {amount(collateral):.2f}" if collateral is not None else "Unavailable"
                 raise LiveCheckError(
-                    "Verified cash is insufficient for a fully funded one-share limit order.\n"
+                    "Limits verifies less cash than the full cost of this one-share order. "
+                    "Neo withdrawable cash requires separate reconciliation.\n"
                     f"Reported cash (NotionalCash): INR {cash:.2f}\n"
                     f"Cash before availability caps: INR {cash_basis:.2f}\n"
+                    f"Effective cash source: {cash_source}\n"
                     f"Collateral value (CollateralValue): {collateral_display}\n"
                     f"Available margin/cash (Net): INR {net:.2f}\n"
-                    f"CNC margin preview cash (avlCash): INR {margin_cash:.2f}\n"
+                    f"{self.product} margin preview cash (avlCash): INR {margin_cash:.2f}\n"
                     f"Required order margin (ordMrgn): INR {order_margin:.2f}\n"
                     f"Required cash including charge reserve: INR {required:.2f}\n"
                     f"Verified cash shortfall: INR {required - cash_available:.2f}"
                 )
-            return {**margin, "verified_cash": str(cash_available)}
+            return {**margin, "verified_cash": str(cash_available),
+                    "verified_cash_source": cash_source}
         return margin
 
     @staticmethod
-    def _confirm(confirm, message):
-        phrase = f"AUTHORIZE {secrets.token_hex(3).upper()}"
+    def _confirm(confirm, message, challenge=None):
+        phrase = challenge if challenge is not None else f"AUTHORIZE {secrets.token_hex(3).upper()}"
+        if not re.fullmatch(r"AUTHORIZE [A-Z0-9]{6,64}", phrase):
+            raise LiveCheckError("Invalid authorization challenge.")
         if confirm(f"{message}\nType {phrase} to proceed: ").strip() != phrase:
             raise LiveCheckError("Manual authorization was not provided.")
 
@@ -409,6 +592,21 @@ class SupervisedExecution:
         relevant = [row for row in positions if row["token"] == self.policy.token or row["symbol"] == self.policy.symbol]
         if any(row["symbol"] != self.policy.symbol or row["token"] != self.policy.token or row["net_quantity"] < 0 for row in relevant):
             raise LiveCheckError("The broker positions for the test instrument could not be reconciled.")
+        if self.product == "CNC" and side == "B":
+            view = self.journal.view()
+            if mis_risk(view, self.now())["level"] != "clear":
+                raise LiveCheckError("Resolve outstanding MIS exposure before a delivery entry.")
+        if self.product == "MIS":
+            if len(relevant) > 1 or sum(row["net_quantity"] for row in relevant) != (1 if side == "S" else 0):
+                raise LiveCheckError("MIS requires a flat entry or exactly one matching long share for exit.")
+            if side == "B":
+                view = self.journal.view()
+                if mis_risk(view, self.now())["level"] == "urgent":
+                    raise LiveCheckError("Reconcile outstanding MIS exposure before a new entry.")
+                if holdings[0] or any(row["net_quantity"] for row in positions) or any(
+                        row["net_quantity"] for row in view["positions"] if row["token"] == self.policy.token):
+                    raise LiveCheckError("Resolve existing inventory before the MIS test.")
+            return
         held, sellable = holdings
         if side == "B" and not modify and (held or any(row["net_quantity"] != 0 for row in relevant)):
             raise LiveCheckError("Use a test instrument with no existing holdings or net position.")
@@ -417,47 +615,146 @@ class SupervisedExecution:
         if side == "S" and not self.policy.sell_settlement_confirmed:
             raise LiveCheckError("Confirm delivery settlement in Kotak Neo before selling.")
 
-    def place(self, side, limit, confirm):
+    def _entry_window(self, side):
+        today = self.now().astimezone(IST).date()
+        if self.product == "MIS" and self.now().astimezone(IST).time() >= MIS_BROKER_CUTOFF:
+            raise LiveCheckError("MIS broker cutoff reached. Check orders and resolve exposure directly in Kotak.")
+        if self.product == "MIS" and side == "B":
+            self.policy.require_mis_current(today)
+            if (self.now().astimezone(IST).time() >= MIS_ENTRY_END
+                    or self.policy.closes <= MIS_ESCALATE):
+                raise LiveCheckError("MIS entry cutoff or insufficient supervised exit window.")
+
+    def fresh_quote(self):
+        try:
+            updated, bid, ask = read_rest_depth(self.broker, self.policy.token)
+        except QuoteCheckError as exc:
+            raise LiveCheckError(f"Kotak quote depth unavailable: {exc}") from None
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, DecimalException) as exc:
+            raise LiveCheckError(f"Kotak quote payload is incomplete or invalid ({type(exc).__name__}).") from None
+        age = (self.now() - updated).total_seconds()
+        if not 0 <= age <= 60:
+            raise LiveCheckError(
+                f"Kotak quote is stale ({max(0, age):.0f}s old). Get a fresh quote during market hours."
+            )
+        if updated.astimezone(IST).date() != self.policy.session_date:
+            raise LiveCheckError(
+                f"Kotak quote belongs to {updated.astimezone(IST).date().isoformat()}, not the reviewed "
+                f"session date {self.policy.session_date.isoformat()}."
+            )
+        return {"bid": str(bid[0]), "ask": str(ask[0]), "quote_time": updated.astimezone(IST).isoformat()}
+
+    def _placement_checks(self, side, price, *, modify_id=None, require_quote=False):
+        self._entry_window(side)
+        book, positions, holdings = self.refresh()
+        if any((row["symbol"] == self.policy.symbol or row["token"] == self.policy.token)
+               and row["order_id"] != modify_id and row["status"] not in TERMINAL for row in book):
+            raise LiveCheckError("Resolve the broker's open or unknown orders for this instrument first.")
+        self.broker.verify_instrument(self.policy.symbol, self.policy.token, self.policy.tick)
+        self._inventory_check(side, positions, holdings, modify=modify_id is not None)
+        details = self.funding_check(side, price)
+        if side == "S":
+            with self.journal.connect() as db:
+                self._check_prior_buy(db, self.now().astimezone(IST).date().isoformat())
+        if require_quote or side == "S" or self.product == "MIS":
+            details.update(self.fresh_quote())
+        return details
+
+    def _check_prior_buy(self, db, day):
+        buy = db.execute("""SELECT o.trade_date, SUM(f.quantity) AS qty FROM orders o JOIN fills f
+                            ON f.order_key=o.order_key WHERE o.side='B' AND o.state IN ('COMPLETE','CANCELLED')
+                            AND o.product=? AND o.symbol=? AND (o.product='CNC' OR o.trade_date=?)
+                            GROUP BY o.order_key""", (self.product, self.policy.symbol, day)).fetchone()
+        if buy is None or buy["qty"] != 1:
+            raise LiveCheckError("A verified matching one-share buy is required.")
+        if self.product == "CNC" and buy["trade_date"] >= day:
+            raise LiveCheckError("A verified test buy from an earlier India trading date is required.")
+
+    def _new_intent_check(self, db, side, day, price):
+        self._entry_window(side)
+        if self.journal.setting(db, "halted", False):
+            raise LiveCheckError("Emergency stop is active.")
+        if db.execute("SELECT 1 FROM orders WHERE side=? AND product=? AND (product='CNC' OR trade_date=?)",
+                      (side, self.product, day)).fetchone():
+            raise LiveCheckError("This test already has an intent for that side. Reconcile it; never resubmit.")
+        if db.execute("SELECT 1 FROM orders WHERE state NOT IN ('COMPLETE','CANCELLED','REJECTED')").fetchone():
+            raise LiveCheckError("An earlier order must be reconciled first.")
+        if side == "B":
+            capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve)
+            if price + self.policy.fee_reserve > capital["remaining"]:
+                raise LiveCheckError("Order exceeds the remaining daily capital allocation.")
+            if self.product == "MIS" and capital["deployed"]:
+                raise LiveCheckError("Resolve earlier deployed capital before another MIS test.")
+        else:
+            self._check_prior_buy(db, day)
+
+    def preview(self, action, limit=None, order_id=None):
+        if action not in {"buy", "sell", "modify", "cancel"}:
+            raise LiveCheckError("Unknown order action.")
+        self.preflight(mutation=True)
+        amend = action in {"modify", "cancel"}
+        if amend:
+            if not order_id:
+                raise LiveCheckError("Select a broker order.")
+            self.refresh()
+            with self.journal.connect() as db:
+                row = db.execute("SELECT * FROM orders WHERE broker_id=? AND product=?",
+                                 (order_id, self.product)).fetchone()
+                if row is None or row["symbol"] != self.policy.symbol or row["state"] not in ACTIVE:
+                    raise LiveCheckError("A matching active broker order is required.")
+                if db.execute("SELECT 1 FROM actions WHERE order_key=? AND action=?",
+                              (row["order_key"], action)).fetchone():
+                    raise LiveCheckError("Reconcile this previously requested action.")
+                if action == "modify" and (row["state"] == "PARTIAL" or self.journal.setting(db, "halted", False)):
+                    raise LiveCheckError("A fill or emergency stop blocks modification.")
+                side = row["side"]
+        else:
+            if order_id:
+                raise LiveCheckError("A new order cannot include an existing order ID.")
+            side = "B" if action == "buy" else "S"
+        price = self.price(side, limit) if action != "cancel" else None
+        result = {"product": self.product, "action": action, "symbol": self.policy.symbol, "side": side,
+                  "quantity": 1, "order_id": order_id, "limit": str(price) if price is not None else None,
+                  "budget": str(self.policy.budget), "fee_reserve": str(self.policy.fee_reserve),
+                  "bid": None, "ask": None, "quote_time": None, "available_cash": None, "order_margin": None}
+        if price is not None:
+            result.update(self._placement_checks(side, price, modify_id=order_id, require_quote=True))
+            with self.journal.connect() as db:
+                day = self.now().astimezone(IST).date().isoformat()
+                if not amend:
+                    self._new_intent_check(db, side, day, price)
+                elif side == "B":
+                    capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve,
+                                                   exclude_order=row["order_key"])
+                    if price + self.policy.fee_reserve > capital["remaining"]:
+                        raise LiveCheckError("Modification exceeds the remaining daily capital allocation.")
+        return result
+
+    def place(self, side, limit, confirm, *, challenge=None):
         if side not in {"B", "S"}:
             raise LiveCheckError("Only one-share cash buys and covered sells are supported.")
         self.preflight(mutation=True)
-        price = self.policy.price(limit)
+        price = self.price(side, limit)
         with self.journal.connect() as db:
             if self.journal.setting(db, "halted", False):
                 raise LiveCheckError("Emergency stop is active.")
-        self._confirm(confirm, f"REAL NSE CNC LIMIT {'BUY' if side == 'B' else 'SELL'} 1 "
-                      f"{self.policy.symbol} at INR {price}; budget INR {self.policy.budget}")
+        preview = self._placement_checks(side, price)
+        quote = (f"; bid INR {preview['bid']}, ask INR {preview['ask']}, quote {preview['quote_time']}"
+                 if "bid" in preview else "")
+        self._confirm(confirm, f"REAL NSE {self.product} LIMIT {'BUY' if side == 'B' else 'SELL'} 1 "
+                      f"{self.policy.symbol} at INR {price}; budget INR {self.policy.budget}; "
+                      f"charge reserve INR {self.policy.fee_reserve}{quote}", challenge)
         self.preflight(mutation=True)
-        book, positions, holdings = self.refresh()
-        if any(row["symbol"] == self.policy.symbol and row["status"] not in TERMINAL for row in book):
-            raise LiveCheckError("Resolve the broker's open or unknown orders for this instrument first.")
-        self.broker.verify_instrument(self.policy.symbol, self.policy.token, self.policy.tick)
-        self._inventory_check(side, positions, holdings)
-        self.funding_check(side, price)
+        self._placement_checks(side, price, require_quote=challenge is not None)
         self.preflight(mutation=True)
         tag = TAG_PREFIX + secrets.token_hex(6).upper()
         now = self.now()
         with self.journal.connect() as db:
-            if self.journal.setting(db, "halted", False):
-                raise LiveCheckError("Emergency stop is active.")
-            if db.execute("SELECT 1 FROM orders WHERE side=?", (side,)).fetchone():
-                raise LiveCheckError("This test already has an intent for that side. Reconcile it; never resubmit.")
-            if db.execute("SELECT 1 FROM orders WHERE state NOT IN ('COMPLETE','CANCELLED','REJECTED')").fetchone():
-                raise LiveCheckError("An earlier order must be reconciled first.")
             day = now.astimezone(IST).date().isoformat()
-            if side == "B":
-                capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve)
-                if price + self.policy.fee_reserve > capital["remaining"]:
-                    raise LiveCheckError("Order exceeds the remaining daily capital allocation.")
-            if side == "S":
-                buy = db.execute("""SELECT o.trade_date, SUM(f.quantity) AS qty FROM orders o JOIN fills f
-                                    ON f.order_key=o.order_key WHERE o.side='B' AND o.state IN ('COMPLETE','CANCELLED')
-                                    GROUP BY o.order_key""").fetchone()
-                if buy is None or buy["qty"] != 1 or buy["trade_date"] >= day:
-                    raise LiveCheckError("A verified test buy from an earlier India trading date is required.")
-            db.execute("""INSERT INTO orders (order_key,tag,symbol,side,limit_price,submitted_at,trade_date,state)
-                          VALUES (?,?,?,?,?,?,?,'SUBMITTING')""",
-                       (tag, tag, self.policy.symbol, side, str(price), stamp(now), day))
+            self._new_intent_check(db, side, day, price)
+            db.execute("""INSERT INTO orders (order_key,tag,symbol,side,limit_price,submitted_at,trade_date,state,product)
+                          VALUES (?,?,?,?,?,?,?,'SUBMITTING',?)""",
+                       (tag, tag, self.policy.symbol, side, str(price), stamp(now), day, self.product))
         # SUBMITTING is committed before the network call. A crash or timeout must never reissue this intent.
         with self.journal.connect() as db:
             if self.journal.setting(db, "halted", False):
@@ -468,7 +765,7 @@ class SupervisedExecution:
         if blocked:
             raise LiveCheckError("Emergency stop prevented the reserved order from being sent.")
         try:
-            response = self.broker.place(self.policy.symbol, side, price, tag)
+            response = self.broker.place(self.policy.symbol, side, price, tag, product=self.product)
         except Exception:
             response = None
         broker_id = str(response.get("nOrdNo", "")) if isinstance(response, dict) else ""
@@ -482,13 +779,18 @@ class SupervisedExecution:
             raise LiveCheckError("Placement is unverified. Reconcile by saved tag; do not retry the order.")
         return broker_id
 
-    def amend(self, order_id, action, confirm, limit=None):
+    def amend(self, order_id, action, confirm, limit=None, *, challenge=None):
         if action not in {"modify", "cancel"} or not re.fullmatch(r"[0-9]{1,30}", order_id):
             raise LiveCheckError("Choose a known test order and a modify or cancel action.")
         self.preflight(mutation=True)
-        price = self.policy.price(limit) if action == "modify" else None
+        with self.journal.connect() as db:
+            target = db.execute("SELECT side FROM orders WHERE broker_id=? AND product=? AND symbol=?",
+                                (order_id, self.product, self.policy.symbol)).fetchone()
+        if not target:
+            raise LiveCheckError("Only a reconciled pending test order can be modified or cancelled.")
+        price = self.price(target["side"], limit) if action == "modify" else None
         details = f"REAL {action.upper()} of Kotak order {order_id}" + (f" at INR {price}" if price else "")
-        self._confirm(confirm, details)
+        self._confirm(confirm, details, challenge)
         self.preflight(mutation=True)
         _, positions, holdings = self.refresh()
         with self.journal.connect() as db:
@@ -501,9 +803,7 @@ class SupervisedExecution:
                 raise LiveCheckError("A fill or emergency stop blocks modification. Reconcile any outstanding order.")
             key, side = row["order_key"], row["side"]
         if price is not None:
-            self.broker.verify_instrument(self.policy.symbol, self.policy.token, self.policy.tick)
-            self._inventory_check(side, positions, holdings, modify=True)
-            self.funding_check(side, price)
+            self._placement_checks(side, price, modify_id=order_id, require_quote=challenge is not None)
         self.preflight(mutation=True)
         with self.journal.connect() as db:
             fresh = db.execute("SELECT state FROM orders WHERE order_key=?", (key,)).fetchone()
@@ -514,6 +814,8 @@ class SupervisedExecution:
                 raise LiveCheckError("This action was already submitted. Reconcile before any manual recovery.")
             if db.execute("SELECT 1 FROM actions WHERE order_key=? AND status='SUBMITTING'", (key,)).fetchone():
                 raise LiveCheckError("Another order action is still being submitted.")
+            if action == "modify":
+                self._entry_window(side)
             if action == "modify" and side == "B":
                 day = self.now().astimezone(IST).date().isoformat()
                 capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve, exclude_order=key)

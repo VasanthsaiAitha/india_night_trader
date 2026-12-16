@@ -21,8 +21,12 @@ Each paper run owns a separate `state.sqlite3` under its output directory. Dashb
 | Table | Contents and constraints |
 |---|---|
 | `settings` | JSON values by key. Includes account hash, instrument and baseline budget binding, date-keyed allocation, halt latch, funds, holdings, positions and sanitized Kotak session health. |
-| `orders` | Local order key primary key, unique correlation tag, unique side per journal and unique broker ID when known. Includes limit, submission and trading dates, state, broker state and cancellation intent. |
+| `orders` | Local order key primary key, unique correlation tag, product CNC or MIS, unique CNC side per journal, unique MIS side per India trading date and unique broker ID when known. Includes limit, submission and trading dates, state, broker state and cancellation intent. |
 | `fills` | Composite key `(order_key, fill_id)`. Includes executed quantity, execution price, timestamp and optional charges. Linked to an order. |
 | `actions` | Composite key `(order_key, action)`. Includes submission timestamp, action state and requested modification price. Linked to an order. |
 
 Live prices and charges use decimal text. Complete actual charges are not available from the documented trade book. Estimated and actual amounts are distinct. The journal stores broker identifiers locally. Do not publish the database, raw account snapshots, IP addresses, credentials or account identifiers. See [order lifecycle](live-execution.md).
+
+The first writable journal connection transactionally migrates legacy orders as CNC, preserving fills, actions and settings. Read-only views support the original schema. Back up before upgrading and close older processes. Settings also retain separate MIS positions, their refresh timestamp and optional CNC statement evidence. Dashboard challenges live only in backend memory.
+
+Statement evidence is stored under `cnc_statement_reconciliation` or `mis_statement_reconciliation:<India date>` in settings. Matched charges are written to the corresponding fills in the same transaction.

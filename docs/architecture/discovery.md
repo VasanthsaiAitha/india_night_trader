@@ -1,0 +1,15 @@
+# Automatic NSE discovery for PAPER
+
+In Paper Session Setup choose Automatic and enter the starting balance. The smaller of that balance and maximum position size funds screening. Adjust the exclusive price ceiling and interval (3–300 seconds, default 5). Review the ranked list and save today's session. Start separately with external quotes and an authenticated dashboard session. Manual selection remains available.
+
+POST /api/dashboard/discovery reads budget and cap. A separate consumer-key market client uses the shared bounded retry and cooldown policy without acquiring the order session lock. It cannot place orders through this route. Kotak's [official SDK](https://github.com/Kotak-Neo/kotak-neo-python) documents up to 50 quote tokens. A live 50-token request returned HTTP 400, cause unknown. Ten worked. Discovery rotates ten per batch, at least three seconds apart excluding bounded retries. Quotas across clients are not coordinated. Account-specific market-data limits remain unverified.
+
+On first use each India date the service downloads the NSE cash CSV from the approved HTTPS host and atomically caches parsed metadata under ignored output/discovery. It checks columns, row shape, unique symbols and tokens and a minimum universe size. EQ, unit lot, ordinary Indian equity ISIN pattern and positive tick in paise are conservative filters. This cannot prove master completeness, exchange eligibility or publication date. Daily cache is a retrieval date. Do not use this current universe for historical strategy evaluation.
+
+Scanned counts distinct attempted tokens. Missing or duplicate quotes fail closed. Candidates require matching identity, source age 0–30 seconds, volume at least 10,000, positive low through last through high, high at most 110% of low, tick-aligned uncrossed depth with ten shares each side, spread at most 50 bps and one ask plus estimated round-trip fees within budget. The range is a volatility proxy. Kotak lstup_time is used pending independent depth timestamp verification. No future candles are read.
+
+Rank ascending by 10,000 × (ask minus bid plus estimated one-share MIS round-trip fees at ask) / ask, rounded to four decimals. Reject above 60 bps. Break ties by descending volume then symbol. This estimates friction under the accounting assumptions. PAPER engine fees and sizing remain separately configured.
+
+Saving freezes up to three fresh symbols. The experimental pullback limit is one tick below bid, stop distance 1% rounded down to whole ticks (minimum one), target twice that distance. Suitability alone never fills an order. Normal engine quote and risk checks still apply. No candidates prevents saving a new automatic selection and leaves existing sessions untouched.
+
+Polling requires the setup page open. At 2,435 symbols a sweep takes 244 requests, over 20 minutes at default cadence. Rankings cover only still-fresh observations, never a simultaneous whole-market comparison. Browser refresh resets selection mode. Saved rules continue independently. Background reselection with pinned open positions, exchange-wide simultaneous coverage and market-hours validation remain future work.

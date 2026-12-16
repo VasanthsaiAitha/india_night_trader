@@ -127,7 +127,9 @@ class PaperSession:
                 self.state, self.error = state, error
 
     def _publish_feed(self, quotes):
-        snapshot = {"id": uuid4().hex, "observed_at": datetime.now(UTC).isoformat(),
+        received = datetime.now(UTC).isoformat()
+        quotes = [dict(q, received_at=q.get("received_at", received)) for q in quotes]
+        snapshot = {"id": uuid4().hex, "observed_at": received,
                     "feed_status": "ready" if quotes else "disconnected", "quotes": quotes}
         atomic_write(self.feed, json.dumps(snapshot))
 

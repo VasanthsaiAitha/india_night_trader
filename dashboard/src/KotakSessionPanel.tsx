@@ -1,11 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from './components/Button';
 import { Card } from './components/Card';
+import { CashEvidence, type Reconciliation } from './CashEvidence';
+import { MisMargin } from './MisMargin';
 import { InputField } from './components/InputField';
 
 type Status = {
+  health?: Record<string, string>; stale?: boolean;
   available_cash: string | null;
+  available_cash_source: string | null;
   net_funds: string | null;
+  cash_reconciliation?: Reconciliation;
+  reported_notional_cash?: string;
+  reported_collateral?: string | null;
   funds_as_of: string | null;
   session_date?: string;
   capital: { allocated: string; reserved: string; deployed: string; remaining: string } | null;
@@ -38,7 +45,7 @@ export function KotakSessionPanel() {
         const value: Status = await response.json();
         if (!lifetime.signal.aborted) setStatus(value);
       } catch {
-        if (!lifetime.signal.aborted) setError('Could not read Kotak session status.');
+        if (!lifetime.signal.aborted) { setStatus(undefined); setError('Could not read Kotak session status.'); }
       } finally {
         if (!lifetime.signal.aborted) timer = window.setTimeout(refresh, 3000);
       }
@@ -62,7 +69,7 @@ export function KotakSessionPanel() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Kotak request failed.');
       setStatus(result);
-      setMessage(action === 'budget' ? 'Live-test budget saved.' : action === 'disconnect'
+      setMessage(action === 'cash-evidence' ? 'Cash observation recorded.' : action === 'budget' ? 'Live-test budget saved.' : action === 'disconnect'
         ? 'Disconnected. The terminal can now sign in for a supervised order.' : 'Kotak broker data refreshed.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Kotak request failed.');
@@ -79,7 +86,7 @@ export function KotakSessionPanel() {
     void apply('signin', { totp: code });
   }
 
-  return <Card title="Kotak connection and live-test budget">
+  return <><Card title="Kotak connection and live-test budget">
     <p>Connection: {status?.session?.state.toLowerCase().replaceAll('_', ' ') ?? 'closed'}</p>
     {status?.session?.last_successful_request_at &&
       <p>Last successful API request: {localTime(status.session.last_successful_request_at)}</p>}
@@ -97,9 +104,18 @@ export function KotakSessionPanel() {
       <Button type="button" disabled={busy || !status?.connected_here}
         onClick={() => void apply('disconnect')}>Disconnect Kotak</Button>
     </div>
-    {status?.available_cash != null && <p>Verified cash ₹{status.available_cash} · Broker net ₹{status.net_funds}
+    {Object.entries(status?.health ?? {}).map(([api, state]) => <div key={api}>{api} · {state}</div>)}
+    {status?.stale && <p role="status">Funds stale or unavailable. Last successful refresh {status.funds_as_of ? localTime(status.funds_as_of) : 'never'}. Fresh verification required for entries.</p>}
+    {status?.available_cash != null && <p>Effective available balance ₹{status.available_cash}
+      {status.available_cash_source && <span> (source: {status.available_cash_source})</span>}
+      · Broker buying power (Net) ₹{status.net_funds}
       {status.funds_as_of && ' · Checked ' + localTime(status.funds_as_of)}</p>}
+    {status?.reported_notional_cash != null && <p>Broker-reported NotionalCash ₹{status.reported_notional_cash}
+      {' · CollateralValue '}{status.reported_collateral == null ? 'unavailable' : '₹' + status.reported_collateral}</p>}
+    {status && <CashEvidence comparison={status.cash_reconciliation} disabled={busy || !active}
+      onSave={body => void apply('cash-evidence', body)} />}
     {status?.capital && <>
+      <p>Budget allocation uses buying power. Real buys separately require verified cash for the full cost.</p>
       <dl>
         <dt>Allocated</dt><dd>₹{status.capital.allocated}</dd>
         <dt>Reserved</dt><dd>₹{status.capital.reserved}</dd>
@@ -120,5 +136,7 @@ export function KotakSessionPanel() {
     </>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
-  </Card>;
+  </Card>
+    {active && <MisMargin />}
+  </>;
 }

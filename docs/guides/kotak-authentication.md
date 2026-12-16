@@ -12,6 +12,8 @@ Kotak's order APIs require a whitelisted static IPv4 and a trading session creat
 curl.exe -4 --fail --silent --show-error https://api.ipify.org/
 ```
 
-Compare it to **More → Trade API → Add IP** in Kotak and configure it locally in the reviewed policy. The managed app additionally asks Kotak for the address seen on the authenticated session. Successful market-data or portfolio reads do not by themselves confirm order permission.
+Compare it to **More â†’ Trade API â†’ Add IP** in Kotak and configure it locally in the reviewed policy. The managed app additionally asks Kotak for the address seen on the authenticated session. Successful market-data or portfolio reads do not by themselves confirm order permission.
 
 During live verification, Windows used IPv6 for the SDK connection on a dual-stack network even though a separate IPv4 lookup matched the whitelist. Kotak returned success with IPv6 and the app rejected the mismatch. The managed transport now binds to IPv4 before authentication and for subsequent requests. If the IPv4 changes, fix the network or whitelist, discard the session and sign in again. Keep the broker restrictions in place. [Kotak static IP reference](https://www.kotakneo.com/platform/kotak-neo-trade-api/static-ip-details/)
+
+For intraday access confirm account-specific NSE MIS permission, instrument eligibility and the current cutoff with Kotak. Record the reviews only after verification. See [supervised MIS](supervised-mis.md).

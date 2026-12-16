@@ -12,3 +12,13 @@ Documentation maintenance is part of the definition of done for every developmen
 Whenever functionality, architecture, APIs, configuration, database schemas, security controls or trading workflows change, update the corresponding documentation, README, project status, roadmap and changelog before completing the task.
 
 Documentation must reflect actual implementation and verified test results. Clearly distinguish planned features from implemented and live-verified features. Never document unverified functionality as completed.
+
+Keep discovery PAPER-only. Report sampled coverage separately from master size. Never apply a current instrument universe or later quotes to historical holdout decisions. Preserve open positions when changing selection workflows.
+
+## Key trading safeguards (do not weaken)
+
+- PAPER is the default. LIVE_AUTO is disabled. LIVE_TEST broker writes require explicit operator authorization per action.
+- MIS confirmations are date-scoped: `require_mis_current()` revalidates `mis_eligibility_confirmed` and `mis_cutoff_confirmed` against today's India trading date before every MIS entry preview/placement. Never carry confirmations forward to a new date.
+- Verified cash excludes collateral. `verified_cash()` uses reported cash (NotionalCash), optionally raised only by a confirmed pay-in when pay-out and used-margin fields are present, deducts payouts and used margin, and caps the result by Net and broker avlCash. A zero NotionalCash does not by itself block allocation, but collateral-only balances cannot fund a buy.
+- Net is used as the primary available margin/buying-power variable for budget caps and display, never as a substitute for verified cash in funding checks.
+- Never submit real orders, bypass funding safeguards, or enable LIVE_AUTO when preparing the application for independent testing.

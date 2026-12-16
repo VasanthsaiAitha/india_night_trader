@@ -31,12 +31,15 @@ def local_credential(key, prompt, path=Path(__file__).resolve().with_name(".env"
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             name, _, value = line.partition("=")
             if name.strip() == key and value.strip():
-                return value.strip()
+                value = value.strip()
+                if value.startswith("REPLACE_WITH_"):
+                    raise QuoteCheckError(f"Configure {key} in the local .env before connecting.")
+                return value
     if not allow_prompt:
         raise QuoteCheckError(f"Configure {key} in the local .env before connecting.")
     return secret(prompt)
 
-def check_rest_depth(client, instrument):
+def read_rest_depth(client, instrument):
     quotes = client.quotes(
         instrument_tokens=[{"exchange_segment": "nse_cm", "instrument_token": instrument}],
         quote_type="all",
@@ -45,10 +48,15 @@ def check_rest_depth(client, instrument):
         message = quotes.get("message")
         if isinstance(message, str) and "consumer key" in message.lower() and "invalid" in message.lower():
             raise QuoteCheckError("Kotak rejected the API token as invalid.")
+        if isinstance(message, str) and message.strip():
+            raise QuoteCheckError(f"Kotak returned an error instead of a quote: {message}")
         raise QuoteCheckError("Kotak returned an error instead of a quote.")
     if not isinstance(quotes, list) or not quotes:
         raise QuoteCheckError("No quote returned.")
     quote = quotes[0]
+    if (len(quotes) != 1 or str(quote.get("exchange_token", instrument)) != str(instrument)
+            or quote.get("exchange_segment", "nse_cm") != "nse_cm"):
+        raise QuoteCheckError("Kotak returned an unexpected quote instrument.")
     update = int(quote["lstup_time"])
     if update <= 0:
         raise QuoteCheckError("Quote has no update timestamp.")
@@ -67,6 +75,11 @@ def check_rest_depth(client, instrument):
         raise QuoteCheckError("Quote has no usable bid or ask depth.")
     if bid[0] > ask[0]:
         raise QuoteCheckError("Quote bid exceeds ask.")
+    return updated_at, bid, ask
+
+
+def check_rest_depth(client, instrument):
+    updated_at, bid, ask = read_rest_depth(client, instrument)
     print(f"Quote updated {updated_at.isoformat()} | bid {bid[0]} x {bid[1]} | ask {ask[0]} x {ask[1]}")
 
 def show_holdings(client):

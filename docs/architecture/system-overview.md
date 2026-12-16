@@ -14,6 +14,8 @@ flowchart LR
   REPORT --> API
   CLI["Supervised terminal"] --> KOTAK
   CLI --> LIVE[("Live execution journal")]
+  API --> REVIEW["Single-use order review"]
+  REVIEW --> SESSION
   SESSION --> LIVE
   API --> SETUP[("Browser paper settings")]
   LIVE --> API
@@ -24,9 +26,9 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | Component | Entry point |
 |---|---|
 | Replay, watch and report | `night_trader.py` |
-| Browser-managed paper worker and broker reads | `report_api.py`, `dashboard_backend.py`, `paper_session.py` |
+| Browser-managed paper worker and broker session | `report_api.py`, `dashboard_backend.py`, `paper_session.py` |
 | Independent external WebSocket feed | `kotak_quote_check.py`, `kotak_paper_feed.py`, `quote_adapter.py` |
-| Supervised real execution and broker session | `live_test.py`, `live_execution.py`, `kotak_live.py`, `kotak_session.py` |
+| Supervised real execution and broker session | `dashboard_orders.py`, `accounting.py`, `live_test.py`, `live_execution.py`, `kotak_live.py`, `kotak_session.py` |
 | Dashboard | `dashboard/src/main.tsx`, paper setup and controls, live execution and Kotak session panels |
 | Strategy research | `opening_range.py`, `historical_opening_range.py`, `trace_historical_candles.py` |
 
@@ -39,11 +41,14 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | POST `/api/session/{action}` | Start, pause, resume or stop the paper watcher. Requires the local paper control header. |
 | GET, POST `/api/dashboard/paper` | Read or save the browser-managed paper configuration. |
 | GET `/api/dashboard/kotak` | Session metadata, last funds snapshot and current live allocation. |
-| POST `/api/dashboard/kotak/{action}` | Sign in, refresh, disconnect or save a budget. Actions are `signin`, `refresh`, `disconnect` and `budget`. The first and last accept JSON with `totp` and `budget` respectively. |
+| POST `/api/dashboard/kotak/{action}` | Sign in, refresh, disconnect, request a fresh quote or save a budget. Actions are `signin`, `refresh`, `disconnect`, `quote` and `budget`. The first and last accept JSON with `totp` and `budget` respectively. |
+| POST `/api/dashboard/orders/preview` | Review product, action and applicable limit or order ID. Returns a 45-second challenge. |
+| POST `/api/dashboard/orders/confirm` | Consume preview_id and typed confirmation once. Revalidate and reconcile the exact action. |
+| POST `/api/dashboard/statements` | Match operator-entered statement charges and signed net to completed CNC or dated MIS fills. Local journal update only. |
 | GET `/api/live-test` | Sanitized journal, holdings, positions, fills and health. |
 | POST `/api/live-test/halt` | Persist the emergency stop latch. |
-| POST `/api/live-test/orders/{order_id}/request-cancel` | Save cancellation intent for an eligible open order. Broker cancellation requires the terminal. |
+| POST `/api/live-test/orders/{order_id}/request-cancel` | Save cancellation intent for an eligible open order. Broker cancellation requires a separate confirmed action. |
 
-Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. There is no browser broker order submission route.
+Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. Order previews and confirmations require an armed backend and an authenticated dashboard session.
 
 See [database schema](database-schema.md) and [session management](session-management.md).

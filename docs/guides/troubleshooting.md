@@ -11,6 +11,9 @@
 | Another local session owns the terminal | Disconnect the dashboard session or close the other terminal. Retry after the live journal's session lease is released. |
 | Net positive but cash insufficient | Read cash, collateral, pay-ins, payouts, used margin and CNC margin separately. Compare with Cash Ledger in Kotak. Preserve the cash-only gate. |
 | Order received, rejected, or request timed out | Check saved tag and broker ID using the order book, history and trade book. Keep the journal and do not resubmit an ambiguous order. |
+| CNC shows −1 after a matched sale | Check the raw holding, product and fills. A delivery offset can persist until settlement. Refresh later and avoid another sell. |
+| MIS alert, exit failure or missing sync | Inspect Kotak immediately, reconcile outstanding orders, close remaining exposure under operator control and verify the final position. See [MIS recovery](supervised-mis.md). |
+| Preview locked or expired | Check the backend startup mode, current dashboard login and reviewed policy. Request a fresh preview. Check existing orders first if a confirmation timed out. |
 | Holdings show T1 or zero sellable | Verify the actual demat credit and delivery authority with Kotak. Check sellable holdings after settlement and request separate authorization before a sell. |
 
 See [market data](../architecture/market-data.md), [risk controls](../architecture/risk-management.md) and [manual recovery](../architecture/live-execution.md#emergency-stop-and-manual-recovery).

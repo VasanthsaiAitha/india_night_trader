@@ -4,8 +4,19 @@
 - [System overview and API map](architecture/system-overview.md), [architecture decisions](architecture/decisions.md)
 - [Market data](architecture/market-data.md), [session management](architecture/session-management.md), [database schema](architecture/database-schema.md)
 - [Live execution runbook](architecture/live-execution.md), [risk management](architecture/risk-management.md)
-- [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [troubleshooting](guides/troubleshooting.md)
+- [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [MIS policy verification](guides/mis-policy-verification.md), [troubleshooting](guides/troubleshooting.md)
 - [Test results](testing/test-results.md), [strategy validation and holdout](testing/strategy-validation.md)
 - [Oracle Cloud deployment plan](deployment/cloud-deployment-plan.md)
+- [AI handoff for supervised MIS testing](AI_HANDOFF.md)
 
 **Implemented** means present in the code. **Mock-tested** means exercised without a real broker. **Live-verified** marks a specific observed production result. **Pending** means verification or a prerequisite remains. **Planned** means the feature is outside the current implementation.
+
+- [Supervised MIS pilot and recovery](guides/supervised-mis.md)
+- [Inventory and transaction charges](architecture/accounting.md)
+
+
+See the [December 10 MIS readiness report](MIS_READINESS.md). Live entry remains blocked. The updated backend stops MIS placements and modifications at 15:05 IST. Resolve exposure earlier and check Kotak directly if an exit fails.
+
+### December 10 IST · Automatic PAPER selection
+
+[Discovery workflow and limitations](architecture/discovery.md) supersede the earlier snapshot-only milestone. The setup dashboard now scans rotating NSE batches and saves a fixed PAPER shortlist. Continuous background reselection remains planned. Live read-only check found 2,435 filtered instruments among 10,142 rows. All ten sampled quotes failed freshness outside market hours. No trade. Market-hours selection remains unverified. 91 Python tests and 12 Edge tests passed, and the dashboard built successfully. MIS remains independently gated.

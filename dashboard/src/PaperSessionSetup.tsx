@@ -7,6 +7,7 @@ import { Select } from './components/Select';
 import { TimeField } from './components/TimeField';
 import { PaperSessionControls } from './PaperSessionControls';
 import { dashboardHeaders } from './KotakSessionPanel';
+import { Discovery, fresh, type Scan } from './Discovery';
 import template from '../../config.example.json';
 
 const riskFields = [
@@ -38,6 +39,10 @@ type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
 };
 
 export function PaperSessionSetup() {
+  const [automatic,setAutomatic] = useState(false);
+  const [scan,setScan] = useState<Scan>();
+  const [cap,setCap] = useState(1000000);
+  const [budget,setBudget] = useState(0);
   const nextRow = useRef(2);
   const [rows, setRows] = useState([1]);
   const [error, setError] = useState('');
@@ -77,7 +82,16 @@ export function PaperSessionSetup() {
     }
 
     const rules = new Map<string, { buy_limit: number; stop: number; target: number }>();
-    for (const [index, row] of rows.entries()) {
+    if (automatic) {
+      const effective = Math.min(Number(field('starting_cash_inr')),Number(field('max_position_inr')));
+      const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format();
+      if (date !== today || scan?.budget !== effective || scan.cap !== cap || !fresh(scan).length) {
+        setError('No trade. Use today in India and wait for a fresh eligible candidate.');
+        return;
+      }
+      for (const c of fresh(scan).slice(0,3)) rules.set(c.symbol,c.rule);
+      if (!rules.size) return;
+    } else for (const [index, row] of rows.entries()) {
       const symbol = field(`symbol-${row}`).toUpperCase();
       if (!symbol || rules.has(symbol)) {
         setError(`Enter a unique stock symbol for row ${index + 1}.`);
@@ -95,7 +109,7 @@ export function PaperSessionSetup() {
     const config = {
       ...template,
       ...Object.fromEntries(riskFields.map(([key]) => [key, Number(field(key))])),
-      data_label: field('data_label'),
+      data_label: automatic ? 'external' : field('data_label'),
       sessions: { [date]: Object.fromEntries(timeFields.map(([key]) => [key, field(key)])) },
       rules: Object.fromEntries(rules),
     };
@@ -133,15 +147,18 @@ export function PaperSessionSetup() {
     <>
     <Card title="Paper Session Setup">
       <p>Save your paper budget and watchlist, then start below. External quotes require a Kotak sign-in.</p>
-      <form key={savedSession?.[0] ?? 'new'} onSubmit={submit}>
+      <form key={savedSession?.[0] ?? 'new'} onSubmit={submit} onChange={e=>{
+        const data = new FormData(e.currentTarget);
+        setBudget(Math.min(Number(data.get('starting_cash_inr')),Number(data.get('max_position_inr'))));
+      }}>
         <FieldGroup title="Session in India time">
           <div className="setup-grid">
             <InputField label="Session date" name="session_date" type="date" required
               defaultValue={savedSession?.[0] ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format()} />
-            <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'synthetic'}>
+            {automatic ? <p>External quotes · PAPER</p> : <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'synthetic'}>
               <option value="external">External quotes</option>
               <option value="synthetic">Synthetic test</option>
-            </Select></label>
+            </Select></label>}
             {timeFields.map(([key, label]) => (
               <TimeField key={key} label={label} name={key} defaultValue={savedSession?.[1][key] ?? session[key]} />
             ))}
@@ -158,7 +175,10 @@ export function PaperSessionSetup() {
             })}
           </div>
         </FieldGroup>
-        <FieldGroup title="Watchlist prices in INR">
+        <label>Stock selection<Select value={automatic?'automatic':'manual'} onChange={e=>{setScan(undefined);setAutomatic(e.target.value==='automatic');}}>
+          <option value="manual">Manual</option><option value="automatic">Automatic</option>
+        </Select></label>
+        {automatic ? <Discovery budget={budget} cap={cap} setCap={setCap} scan={scan} update={setScan}/> : <FieldGroup title="Watchlist prices in INR">
           {rows.map((row, index) => (
             <div className="setup-grid setup-row" key={row}>
               <InputField label={`Stock ${index + 1} symbol`} name={`symbol-${row}`} maxLength={40} required
@@ -173,7 +193,7 @@ export function PaperSessionSetup() {
           ))}
           <Button type="button" disabled={rows.length >= 100}
             onClick={() => setRows([...rows, nextRow.current++])}>Add stock</Button>
-        </FieldGroup>
+        </FieldGroup>}
         {error && <p role="alert">{error}</p>}
         <Button type="submit" disabled={saving}>Save paper session</Button>
         <Button type="submit" value="download" disabled={saving}>Download paper config</Button>

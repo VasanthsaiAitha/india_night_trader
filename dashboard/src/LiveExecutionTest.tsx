@@ -3,14 +3,29 @@ import { Button } from './components/Button';
 import { Card } from './components/Card';
 import { DataTable } from './components/DataTable';
 import { KotakSessionPanel } from './KotakSessionPanel';
+import { QuoteLookup, Statements, type IntradayResult } from './TradeReview';
+import { SupervisedOrder } from './SupervisedOrder';
 
 type Fill = { fill_id: string; quantity: number; price: string; timestamp: string; charges: string | null };
 type Order = {
   tag: string; broker_id: string | null; symbol: string; side: 'B' | 'S'; state: string;
   broker_state: string | null; limit_price: string; submitted_at: string; broker_timestamp: string | null;
+  actions?: { action: string; status: string; requested_price: string | null }[];
   cancel_requested: number; executed_quantity: number; fills: Fill[];
 };
 type Journal = {
+  writes_enabled?: boolean;
+  sync_failed?: boolean;
+  mis_orders?: Order[];
+  mis_results?: IntradayResult[];
+  mis_positions?: Journal['positions'];
+  mis_positions_as_of?: string | null;
+  mis_risk?: { level: 'clear' | 'watch' | 'exit' | 'urgent'; message: string; quantity: number };
+  inventory?: {
+    state: string; message: string; matched_quantity: number; gross_pnl: string | null;
+    actual_charges: string | null; net_pnl: string | null; estimated_charges: string | null;
+    estimated_net_pnl: string | null;
+  };
   mode: 'PAPER' | 'LIVE_TEST'; halted: boolean; orders: Order[];
   positions: { token: string; symbol: string; net_quantity: number; timestamp: string }[];
   positions_as_of: string | null;
@@ -80,6 +95,13 @@ export function LiveExecutionTest() {
     }
   }
 
+  const orders = [
+    ...(journal?.orders ?? []).map(order => ({ ...order, product: 'CNC' })),
+    ...(journal?.mis_orders ?? []).map(order => ({ ...order, product: 'MIS' })),
+  ];
+  const inventory = journal?.inventory;
+  const risk = journal?.mis_risk;
+  const money = (value: string | null) => value == null ? 'Pending' : '₹' + value;
   return <>
     <KotakSessionPanel />
     <Card title="Live Execution Test">
@@ -95,25 +117,46 @@ export function LiveExecutionTest() {
         {journal.session.reconciliation_required && !journal.session.positions_require_attention &&
           <p role="alert">Order submission is paused. Reconnect and sync the broker records.</p>}
       </>}
-      <p>Use the local terminal to authorize every broker action. Sync the journal from the terminal to refresh broker data.</p>
+      <p>Refresh broker data to sync orders, fills and inventory. Check the trade book for execution.</p>
+      {journal?.sync_failed && <p role="alert">Broker sync failed. Displayed records may be stale. Check Kotak and refresh.</p>}
+      <QuoteLookup />
+      {risk && <p role={risk.level === 'clear' ? 'status' : 'alert'}>
+        <strong>MIS · {risk.level.toUpperCase()}</strong> · {risk.message}
+      </p>}
       {statusError && <p role="alert">{statusError}</p>}
       {actionError && <p role="alert">{actionError}</p>}
       {journal?.halted ? <p role="status">Emergency stop active. Check Kotak for pending orders and positions.</p> :
         <Button disabled={!journal || busy} onClick={() => void action('halt')}>Emergency Stop</Button>}
-      {journal?.funds && <p>Broker-reported cash ₹{journal.funds.cash} · Checked {journal.funds_as_of}</p>}
-      {cancelId && <p role="status">Cancellation flagged. In the local terminal, confirm <code>cancel --order-id {cancelId}</code>.</p>}
+      {journal?.funds && <p>Historical funds snapshot · See session panel for availability · Checked {journal.funds_as_of}</p>}
+      {cancelId && <p role="status">Cancellation flagged. Preview and confirm cancellation for {cancelId} under Supervised orders.</p>}
     </Card>
+    <SupervisedOrder enabled={Boolean(journal?.writes_enabled && !statusError)}
+      halted={Boolean(journal?.halted)} orders={orders} symbol={journal?.test_holding?.symbol} />
+    {inventory && <Card title="CNC reconciliation">
+      <p>{inventory.message}</p>
+      <dl>
+        <div><dt>Matched shares</dt><dd>{inventory.matched_quantity}</dd></div>
+        <div><dt>Gross P&amp;L</dt><dd>{money(inventory.gross_pnl)}</dd></div>
+        <div><dt>Estimated charges</dt><dd>{money(inventory.estimated_charges)}</dd></div>
+        <div><dt>Estimated net P&amp;L</dt><dd>{money(inventory.estimated_net_pnl)}</dd></div>
+        <div><dt>Actual charges</dt><dd>{money(inventory.actual_charges)}</dd></div>
+        <div><dt>Actual net P&amp;L</dt><dd>{money(inventory.net_pnl)}</dd></div>
+      </dl>
+    </Card>}
     <Card title="Test orders">
-      {journal?.orders.length ? <DataTable columns={['Order ID / tag', 'Symbol', 'Side', 'Status', 'Executed', 'Limit', 'Timestamp', 'Cancellation']}>
-        {journal.orders.map(order => <tr key={order.tag}>
+      {orders.length ? <DataTable columns={['Order ID / tag', 'Product', 'Symbol', 'Side', 'Status', 'Executed', 'Limit', 'Timestamp', 'Cancellation']}>
+        {orders.map(order => <tr key={order.tag}>
           <td>{order.broker_id ?? 'Unconfirmed'}<br /><small>{order.tag}</small></td>
+          <td>{order.product}</td>
           <td>{order.symbol}</td>
           <td>{order.side === 'B' ? 'Buy' : 'Sell'}</td>
-          <td>{order.state}{order.broker_state && order.broker_state !== order.state && <small> · Broker: {order.broker_state}</small>}</td>
+          <td>{order.state}{order.broker_state && order.broker_state !== order.state && <small> · Broker: {order.broker_state}</small>}
+            {order.actions?.map(item => <div key={item.action}>{item.action} · {item.status}
+              {item.requested_price && ' ₹' + item.requested_price}</div>)}</td>
           <td>{order.executed_quantity} / 1</td>
           <td>₹{order.limit_price}</td>
           <td>{order.broker_timestamp || order.submitted_at}</td>
-          <td>{order.broker_id && ['PENDING', 'PARTIAL'].includes(order.state) &&
+          <td>{order.product === 'CNC' && order.broker_id && ['PENDING', 'PARTIAL'].includes(order.state) &&
             <Button disabled={busy || Boolean(order.cancel_requested)}
               onClick={() => void action(`orders/${order.broker_id}/request-cancel`, order.broker_id!)}>
               {order.cancel_requested ? 'Flagged for cancellation' : 'Flag for cancellation'}
@@ -122,13 +165,22 @@ export function LiveExecutionTest() {
       </DataTable> : <p>No test orders recorded.</p>}
     </Card>
     <Card title="Confirmed broker fills">
-      {journal?.orders.some(order => order.fills.length) ? <DataTable columns={['Order ID', 'Fill ID', 'Shares', 'Price', 'Timestamp', 'Actual charges']}>
-        {journal.orders.flatMap(order => order.fills.map(fill =>
+      {orders.some(order => order.fills.length) ? <DataTable columns={['Order ID', 'Fill ID', 'Shares', 'Price', 'Timestamp', 'Actual charges']}>
+        {orders.flatMap(order => order.fills.map(fill =>
           <tr key={`${order.tag}-${fill.fill_id}`}><td>{order.broker_id}</td><td>{fill.fill_id}</td><td>{fill.quantity}</td>
             <td>₹{fill.price}</td><td>{fill.timestamp}</td>
             <td>{fill.charges ?? 'See Kotak contract note'}</td></tr>
         ))}
       </DataTable> : <p>No executions confirmed by the trade book.</p>}
+    </Card>
+    <Statements results={journal?.mis_results ?? []} />
+    <Card title="Intraday positions">
+      <p>{journal?.mis_positions_as_of ? 'Last broker refresh: ' + journal.mis_positions_as_of : 'Awaiting MIS sync.'}</p>
+      {journal?.mis_positions?.length ? <DataTable columns={['Symbol', 'Net shares', 'Broker timestamp']}>
+        {journal.mis_positions.map((position, index) => <tr key={position.token + index}>
+          <td>{position.symbol}</td><td>{position.net_quantity}</td><td>{position.timestamp}</td>
+        </tr>)}
+      </DataTable> : journal?.mis_positions_as_of && <p>No MIS positions returned.</p>}
     </Card>
     <Card title="Broker NSE cash delivery positions">
       <p>{journal?.positions_as_of ? `Last broker refresh: ${journal.positions_as_of}` : 'Broker positions have not been synchronized.'}</p>

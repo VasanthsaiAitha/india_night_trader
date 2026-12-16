@@ -1,6 +1,6 @@
 # India Night Trader
 
-India Night Trader monitors Indian-market quotes, applies configured paper rules, and produces a morning report for review in US time. **PAPER is the default.** The separate Kotak CNC delivery test requires explicit operator authorization for each broker write. **LIVE_AUTO is disabled.**
+India Night Trader monitors Indian-market quotes, applies configured paper rules, and produces a morning report for review in US time. **PAPER is the default.** The supervised Kotak CNC and MIS workflow requires explicit operator authorization for each broker write. **LIVE_AUTO is disabled.**
 
 ## Start here
 
@@ -19,12 +19,47 @@ Open `output/demo/report.html`. Use the demo config as supplied for the dated sa
 
 ## Current workflow
 
+The supervised sell checks a current Kotak depth quote, sellable holdings and margin before authorization and again before submission. Delivery authorization still requires operator verification in Kotak Neo.
+
 Save a paper budget, watchlist and India-time schedule in **Paper Session Setup**. Start, pause, resume or stop from the dashboard. The local Python backend continues while the browser is closed and the computer remains awake. Synthetic paper mode requires no broker access. For external quotes, connect Kotak through the loopback dashboard.
 
-A real **one-share YESBANK CNC buy** was verified in Kotak's order and trade books. The corresponding sell remains pending settlement verification and separate authorization. See the [live execution runbook](docs/architecture/live-execution.md) before using the terminal order workflow. The dashboard has broker reads and budget controls, plus local stop and cancellation-intent controls.
+Kotak confirmed both one-share YESBANK CNC fills. The [dashboard](docs/guides/dashboard-guide.md) now supports supervised previews, orders, changes, cancellations and synchronization. Double-click `start-dashboard.cmd` after setup. The [MIS pilot](docs/guides/supervised-mis.md) requires account and cutoff verification. See [inventory and charges](docs/architecture/accounting.md).
+
+Use **Get fresh quote** before selecting a limit. **Statement reconciliation** records actual charges for a completed CNC pair or a dated MIS pair. The launcher and automatic dashboard broker sync were verified on December 9. The [intraday readiness gates](docs/guides/supervised-mis.md) remain open.
 
 ## Tests
 
 From the repo root, run `python -m unittest discover -s tests`. From `dashboard`, run `npm run build` and `npm run test:e2e`. See [test results](docs/testing/test-results.md) for dependencies and coverage.
 
 Keep `.env`, live policy details, execution journals, raw account data and local output out of Git. See the [roadmap](docs/ROADMAP.md) and [changelog](docs/CHANGELOG.md).
+
+
+See the [December 10 MIS readiness report](docs/MIS_READINESS.md). Live entry remains blocked. The updated backend stops MIS placements and modifications at 15:05 IST. Resolve exposure earlier and check Kotak directly if an exit fails.
+
+### Broker recovery and PAPER screening
+
+Restart the backend to load these changes. MIS remains blocked pending fresh account checks and eligibility. Session health describes the last SDK request per method, not trade authorization. Selected transient reads retry twice after one and two seconds. Reads are spaced by 200 ms per session. Rate limits defer the affected read until Retry-After or a default minute. Never replay uncertain writes. Check orders and trades in Kotak before recovery.
+
+The monitor revisits funds about once a minute after successful book sync. Failed, disconnected, previous India day or two-minute-old balances are unavailable. Buys still require fresh funds and margin. For open exposure monitor exits separately and use Kotak directly if the dashboard cannot recover. PAPER can continue with valid independent quotes.
+
+Run python paper_screen.py SNAPSHOT.json on a ready adapter file for a PAPER shortlist. Defaults require a two-sided quote within 30 seconds, spread up to 50 bps and one share below INR 25 within INR 200 before fees. No orders. Exchange-wide discovery and dashboard integration remain planned.
+
+### December 10 IST · Automatic PAPER selection
+
+[Discovery workflow and limitations](docs/architecture/discovery.md) supersede the earlier snapshot-only milestone. The setup dashboard now scans rotating NSE batches and saves a fixed PAPER shortlist. Continuous background reselection remains planned. Live read-only check found 2,435 filtered instruments among 10,142 rows. All ten sampled quotes failed freshness outside market hours. No trade. Market-hours selection remains unverified. 91 Python tests and 12 Edge tests passed, and the dashboard built successfully. MIS remains independently gated.
+
+### December 10 IST opening integration check
+
+All 12 Edge regressions passed. Dashboard restart, authenticated session reuse, automatic reconciliation and Limits recovery observed. Verified cash did not support entry. MIS skipped, eligibility unverified, no recorded MIS exposure. Broker writes disabled. Automatic PAPER selection retained two of 30 sampled instruments. The external watcher started with INR 200 simulated capital. Completion, fills and final costs await the closing report. Next verify funding and eligibility independently before supervised MIS.
+
+### December 10 PAPER interruption
+
+Kotak client-IP lookup intermittently returned the upstream dependency classification. Session reuse does not pin an outbound connection. Login, polling and real execution IP checks remain unchanged. Historical HTTP attempts were unavailable. The running dashboard omitted receipt times needed after disconnect. A publisher fix and redacted failure/recovery attempt logging in ignored output/broker-health.jsonl require a backend restart and fresh login. Six targeted tests passed. Verify actual engine recovery after activation. Report accepted coverage separately from fills. Zero accepted data means performance is unavailable. Do not infer missed trades or replay stale quotes.
+
+### Available Cash Balance mapping
+
+Kotak documents Limits Net as available margin/cash and CollateralValue as collateral, including pledged securities. Margin avlCash is used for order affordability. Neither published definition establishes a cash-only equivalent of the app's Available Cash Balance. Retain conservative cash verification pending a broker-confirmed field excluding pledged funds and leverage. Fresh buy checks cap the greater of full purchase value and order margin plus the charge reserve against both cash and configured budget.
+
+### Broker buying power and live allocations
+
+The dashboard displays Limits Net as buying power. A fresh Net caps the uncommitted portion of a saved budget. Reserved and deployed capital still count against the total allocation. Saving a budget grants no order authority. Each buy checks fresh Limits and order-specific Margin with RMS and insufficient-funds validation. The full purchase price or required margin, whichever is higher, plus a reserve covering estimated charges must fit the budget and verified cash. A zero NotionalCash alone does not block allocation. Collateral remains excluded from cash verification. Do not use Net or avlCash alone as evidence of unencumbered cash.

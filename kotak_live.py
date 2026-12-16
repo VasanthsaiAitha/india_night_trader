@@ -122,18 +122,32 @@ class KotakGateway:
             raise LiveCheckError("Kotak observed IPv6. This order test requires a whitelisted IPv4 session.")
         return str(observed)
 
-    def verify_instrument(self, symbol, token, tick):
-        data = self._request("search_scrip", exchange_segment="nse_cm", symbol=re.escape(symbol.removesuffix("-EQ")))
+    def cash_instrument(self, symbol):
+        """Resolve one fully identified, one-share NSE equity before quoting it."""
+        data = self._request("search_scrip", exchange_segment="nse_cm",
+                             symbol=re.escape(symbol.removesuffix("-EQ")))
         if not isinstance(data, list):
             raise LiveCheckError("Kotak NSE instrument mapping could not be verified.")
         matches = [row for row in data if isinstance(row, dict) and row.get("pTrdSymbol") == symbol
-                   and str(row.get("pSymbol")) == token and row.get("pExchSeg") == "nse_cm"
-                   and row.get("pGroup") == "EQ" and re.fullmatch(r"INE[A-Z0-9]{9}", str(row.get("pISIN")))]
+                   and row.get("pExchSeg") == "nse_cm" and row.get("pGroup") == "EQ"
+                   and re.fullmatch(r"INE[A-Z0-9]{9}", str(row.get("pISIN")))]
         if len(matches) != 1:
-            raise LiveCheckError("Kotak did not verify the exact NSE cash EQ symbol and token.")
+            raise LiveCheckError("Kotak did not verify the exact NSE cash EQ symbol.")
         instrument = matches[0]
-        if (quantity(instrument.get("lLotSize")) != 1 or quantity(instrument.get("lPrecision")) != 2
-                or amount(instrument.get("dTickSize")) / 100 != tick):
+        token = str(instrument.get("pSymbol"))
+        tick = amount(instrument.get("dTickSize")) / 100
+        if (not re.fullmatch(r"[1-9][0-9]{0,11}", token) or tick < Decimal("0.01")
+                or quantity(instrument.get("lLotSize")) != 1
+                or quantity(instrument.get("lPrecision")) != 2
+                or tick % Decimal("0.01")):
+            raise LiveCheckError("Kotak returned an unsupported NSE lot, token, precision or tick.")
+        return token, tick
+
+    def verify_instrument(self, symbol, token, tick):
+        broker_token, broker_tick = self.cash_instrument(symbol)
+        if broker_token != token:
+            raise LiveCheckError("Kotak did not verify the exact NSE cash EQ symbol and token.")
+        if broker_tick != tick:
             raise LiveCheckError("The instrument lot or tick differs from the reviewed one-share policy.")
 
     def funds(self):
@@ -155,22 +169,47 @@ class KotakGateway:
             funds[key] = str(normalized) if normalized is not None else None
         return funds
 
-    def margin(self, token, side, price):
+    def margin_evidence(self, token, side, price, *, product):
+        """Return only the documented, non-identifying RMS response fields."""
         response = self._request(
-            "margin_required",
-            exchange_segment="nse_cm", product="CNC", order_type="L", quantity="1",
-            instrument_token=token, transaction_type=side, price=str(price),
+            "margin_required", exchange_segment="nse_cm", product=product, order_type="L",
+            quantity="1", instrument_token=token, transaction_type=side, price=str(price),
         )
         data = response.get("data") if isinstance(response, dict) else None
-        if (not isinstance(data, dict) or str(data.get("stat")).lower() != "ok"
-                or str(data.get("stCode")) != "200" or str(data.get("rmsVldtd")).lower() != "ok"
-                or amount(data.get("insufFund")) != 0):
+        if not isinstance(data, dict):
+            raise LiveCheckError("Kotak margin check returned no order-specific RMS data.")
+        # Numeric fields may be absent on a rejection. Never pass raw broker messages through.
+        result = {}
+        for key in ("avlCash", "ordMrgn", "insufFund"):
+            raw = data.get(key)
+            try:
+                result[key] = str(amount(raw))
+            except LiveCheckError:
+                result[key] = None
+        for key in ("stat", "rmsVldtd"):
+            value = str(data.get(key, "")).strip()
+            result[key] = value if value.lower() in {
+                "ok", "not_ok", "not ok", "fail", "failed", "failure", "rejected", "error"
+            } else None
+        code = str(data.get("stCode", "")).strip()
+        result["stCode"] = code if re.fullmatch(r"[0-9]{1,6}", code) else None
+        result["rms_passed"] = (
+            str(result["stat"]).lower() == "ok" and result["stCode"] == "200"
+            and str(result["rmsVldtd"]).lower() == "ok"
+            and result["insufFund"] is not None and amount(result["insufFund"]) == 0
+            and result["avlCash"] is not None and result["ordMrgn"] is not None
+            and amount(result["ordMrgn"]) >= 0
+            and not any(key in response for key in ("error", "Error", "Error Message"))
+            and str(response.get("stat", "Ok")).lower() == "ok"
+            and str(response.get("stCode", 200)) == "200"
+        )
+        return result
+
+    def margin(self, token, side, price, *, product="CNC"):
+        evidence = self.margin_evidence(token, side, price, product=product)
+        if not evidence["rms_passed"]:
             raise LiveCheckError("Kotak did not validate the margin check.")
-        available = amount(data.get("avlCash"))
-        required = amount(data.get("ordMrgn"))
-        if required < 0:
-            raise LiveCheckError("Kotak returned a negative required order margin.")
-        return {"available_cash": str(available), "order_margin": str(required)}
+        return {"available_cash": evidence["avlCash"], "order_margin": evidence["ordMrgn"]}
 
     def order_book(self):
         return [order_summary(row) for row in rows(self._request("order_report"), "Order book", allow_empty=True)]
@@ -187,14 +226,17 @@ class KotakGateway:
         return rows(self._request("trade_report"), "Trade book", allow_empty=True)
 
     def positions(self):
+        return self.positions_by_product()["CNC"]
+
+    def positions_by_product(self):
         raw = rows(self._request("positions"), "Positions", allow_empty=True)
-        positions = []
+        positions = {"CNC": [], "MIS": []}
         for row in raw:
-            if row.get("exSeg") != "nse_cm" or row.get("prod") != "CNC":
+            if row.get("exSeg") != "nse_cm" or row.get("prod") not in positions:
                 continue
             buys = quantity(row.get("cfBuyQty")) + quantity(row.get("flBuyQty"))
             sells = quantity(row.get("cfSellQty")) + quantity(row.get("flSellQty"))
-            positions.append({"symbol": str(row.get("trdSym", "")), "token": str(row.get("tok", "")),
+            positions[row["prod"]].append({"symbol": str(row.get("trdSym", "")), "token": str(row.get("tok", "")),
                               "net_quantity": buys - sells, "timestamp": str(row.get("hsUpTm") or "")})
         return positions
 
@@ -211,10 +253,10 @@ class KotakGateway:
             raise LiveCheckError("Broker returned conflicting holdings.")
         return total, sellable
 
-    def place(self, symbol, side, price, tag):
+    def place(self, symbol, side, price, tag, *, product="CNC"):
         return self._request(
             "place_order",
-            exchange_segment="nse_cm", product="CNC", price=str(price), order_type="L",
+            exchange_segment="nse_cm", product=product, price=str(price), order_type="L",
             quantity="1", validity="DAY", trading_symbol=symbol, transaction_type=side,
             amo="NO", disclosed_quantity="0", trigger_price="0", tag=tag,
         )

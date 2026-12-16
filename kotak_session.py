@@ -1,5 +1,10 @@
 """Process-local, supervised Kotak sessions. Only health metadata is persisted."""
 
+import time
+from email.utils import parsedate_to_datetime
+import os
+import re
+from pathlib import Path
 import base64
 import json
 import sqlite3
@@ -9,6 +14,21 @@ from threading import RLock
 
 from kotak_live import KotakGateway, LiveCheckError
 from live_execution import stamp, utc_now
+
+
+def limits_safe(value, key=""):
+    if isinstance(value, dict):
+        return {(k if re.fullmatch(r"[A-Za-z_ ]{1,64}", k) else f"masked_{i}"): limits_safe(v, k)
+                for i, (k, v) in enumerate(value.items())}
+    if isinstance(value, list):
+        return [limits_safe(v) for v in value]
+    if value is None:
+        return None
+    if key in "NotionalCash RmsPayInAmt RmsPayOutAmt CollateralValue Collateral MarginUsed Net stCode code errorCode".split() and re.fullmatch(r"-?[0-9]+([.][0-9]+)?", str(value)):
+        return value
+    if key == "stat" and str(value).lower() in {"ok", "not_ok", "not ok", "error", "failed"}:
+        return value
+    return "[redacted]"
 
 
 AUTH_DENIAL_CODES = {"401", "403", "1003", "1037", "100008"}
@@ -66,9 +86,78 @@ def response_ok(value):
             or (not status and not code and isinstance(nested, list)))
 
 
-class KotakSession:
+class BrokerRequests:
+    def _request(self, generation, method, *args, **kwargs):
+        reads = {"scrip_master", "master_csv", "limits", "quotes", "positions", "holdings", "order_report", "order_history",
+                 "trade_report", "margin_required", "search_scrip", "whatsmyip"}
+        with self._guard:
+            for attempt in range(3):
+                if method in reads and self.cooldown.get(method, 0) > time.monotonic():
+                    raise LiveCheckError("Broker rate limit. Wait before refreshing.")
+                if method in reads:
+                    wait = self.next_read - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
+                    self.next_read = time.monotonic() + 0.2
+                self.http = self.retry_after = None
+                error = None
+                try:
+                    result = self._once(generation, method, *args, **kwargs)
+                except Exception as exc:
+                    error, result = exc, None
+                code = str(result.get("stCode", "")) if isinstance(result, dict) else ""
+                detail = str(error or (result if isinstance(result, dict) else "")).lower()
+                if isinstance(error, SessionExpired) or self.http in (401, 403) or (method != "master_csv" and session_denied(result)):
+                    state = "authentication"
+                elif self.http == 429 or code == "429":
+                    state = "rate limited"
+                elif self.http in (424, 500, 502, 503, 504) or code == "300015":
+                    state = "upstream dependency"
+                elif isinstance(error, TimeoutError) or self.http == 408 or "timeout" in detail or "timed out" in detail:
+                    state = "timeout"
+                elif error or (self.http and self.http >= 400) or not (response_ok(result) or (method in ("master_csv", "scrip_master") and isinstance(result, str))):
+                    state = "invalid response"
+                else:
+                    state = "responding"
+                previous = self.health.get(method)
+                self.health[method] = state
+                if method in {"whatsmyip", "quotes"} and (state != "responding" or previous != state):
+                    try:
+                        path = Path(__file__).resolve().parent / "output/broker-health.jsonl"
+                        with path.open("a", encoding="utf8") as stream:
+                            stream.write(json.dumps(dict(at=datetime.now(timezone.utc).isoformat(),
+                                source=type(self).__name__, method=method, attempt=attempt+1,
+                                http=self.http, code=code if code.isdigit() and len(code)<=6 else None,
+                                state=state)) + "\n")
+                    except OSError:
+                        pass
+                if state == "rate limited" or self.retry_after:
+                    try:
+                        delay = int(self.retry_after)
+                    except (ValueError, TypeError):
+                        try:
+                            delay = (parsedate_to_datetime(self.retry_after) - datetime.now(timezone.utc)).total_seconds()
+                        except (ValueError, TypeError, OverflowError):
+                            delay = 60
+                    self.cooldown[method] = time.monotonic() + max(1, delay)
+                elif method in reads and attempt < 2 and state in ("upstream dependency", "timeout"):
+                    time.sleep(2 ** attempt)
+                    continue
+                if error:
+                    raise error
+                if method in reads and state in ("rate limited", "timeout", "upstream dependency"):
+                    raise LiveCheckError(f"Kotak {method} unavailable ({state}).")
+                if method in reads and self.http and self.http >= 400:
+                    raise LiveCheckError("Invalid broker HTTP response.")
+                return result
+
+
+class KotakSession(BrokerRequests):
     def __init__(self, journal, policy, authenticate, *, now=utc_now):
         self.journal, self.policy, self.authenticate, self.now = journal, policy, authenticate, now
+        self.health = {}
+        self.cooldown = {}
+        self.next_read = 0
         self._guard = RLock()
         self._gateway = None
         self._sdk = None
@@ -124,6 +213,16 @@ class KotakSession:
             sdk.api_client.rest_client.session.close()
 
     def _observe_http(self, response):
+        if getattr(self, "_limits_trace", None) is not None:
+            item = {"http": response.status_code}
+            self._limits_trace.append(item)
+            try:
+                response.read()
+                item["body"] = limits_safe(response.json())
+            except Exception:
+                item["body"] = "[unreadable or non-JSON]"
+        self.http = response.status_code
+        self.retry_after = getattr(response, "headers", {}).get("Retry-After")
         self._denied_http |= response.status_code in {401, 403}
 
     def connect(self, *, auth=None, prompt=True):
@@ -176,7 +275,7 @@ class KotakSession:
             if self._gateway is not None:
                 self._record("ACTIVE", reconciliation_required=False)
 
-    def _request(self, generation, method, *args, **kwargs):
+    def _once(self, generation, method, *args, **kwargs):
         with self._guard:
             if self._sdk is None or generation is not self._generation:
                 raise SessionExpired("Kotak session unavailable. Reconnect explicitly before continuing.")
@@ -185,12 +284,25 @@ class KotakSession:
             if method in {"place_order", "modify_order"}:
                 self.require_reconciled_session()
             self._denied_http = False
+            self._limits_trace = [] if method == "limits" and os.getenv("NIGHT_LIMITS_TRACE") == "1" else None
+            result = None
             try:
                 result = getattr(self._sdk, method)(*args, **kwargs)
             except Exception as error:
                 if self._denied_http or session_denied(error):
                     self._expire()
                 raise
+            finally:
+                trace, self._limits_trace = self._limits_trace, None
+                if trace is not None:
+                    try:
+                        path = Path(__file__).resolve().parent / "output/live-test/limits_debug.json"
+                        data = dict(at=datetime.now(timezone.utc).isoformat(), transport=trace, sdk=limits_safe(result))
+                        tmp = path.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(data), encoding="utf-8")
+                        tmp.replace(path)
+                    except Exception:
+                        pass
             if self._denied_http or session_denied(result):
                 self._expire()
             if response_ok(result):

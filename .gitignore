@@ -15,6 +15,9 @@ state.sqlite3-*
 
 /.env
 
+# OpenCode project configuration (provider setup, environment-specific)
+/opencode.json
+
 /dashboard/test-results/
 /dashboard/playwright-report/
 

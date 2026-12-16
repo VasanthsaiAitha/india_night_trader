@@ -40,7 +40,7 @@ class ReportApiTests(unittest.TestCase):
 
             server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
             worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
-            with patch.dict("os.environ", {"NIGHT_TRADER_REPORT": str(report)}):
+            with patch("report_api.CONTROL_ROOT", output / "dashboard"), patch.dict("os.environ", {"NIGHT_TRADER_REPORT": str(report)}):
                 worker.start()
                 try:
                     deadline = time.monotonic() + 5
