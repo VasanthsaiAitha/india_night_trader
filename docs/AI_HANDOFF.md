@@ -229,26 +229,28 @@ See `docs/guides/mis-policy-verification.md` for the full pre-market, per-tradin
 ### 8.1 Historical market data cache (`market_data_cache.py`)
 
 A persistent SQLite OHLCV cache at `output/market-data/historical_cache.sqlite3` stores one row per
-(symbol, token, trade_date) with idempotent upserts. Pluggable `HistoricalSource` implementations:
+(symbol, token, trade_timestamp) with idempotent upserts, supporting both daily and intraday
+(minute) candles. Pluggable `HistoricalSource` implementations:
 
 - `KotakHistoricalSource` — authenticated Kotak history via an operator-supplied fetch callable; the cache never imports or holds the Kotak SDK.
-- `NseHistoricalSource` — best-effort free NSE endpoint; raises a clear error on non-JSON responses instead of fabricating data.
+- `NseHistoricalSource` — best-effort free NSE endpoint; raises a clear error on non-JSON responses instead of fabricating data. NSE's published terms restrict systematic automated collection, so this source is best-effort and not authorized for unattended production use without written authorization or a licensed source.
 
-Incremental daily updates fetch only missing trading dates. Rate limiter with Retry-After support.
-Validation rejects missing, duplicate, invalid OHLC, negative-volume and future candles.
-Indicators: average volume, ATR (Wilder), volatility, RSI, EMA, VWAP and opening-range
-(high/low/midpoint/width). Per-symbol and universe data-coverage tracking. Look-ahead bias is
-prevented: candle loads are bounded by the requested end date, and indicators never read ahead.
+Incremental daily/intraday updates fetch only missing trading dates or session minutes. Rate limiter
+with Retry-After support. Validation rejects missing, duplicate, invalid OHLC, negative-volume,
+future candles and paise-mislabeled-as-rupees prices. Indicators: average volume, ATR (Wilder),
+volatility, RSI, EMA, VWAP and opening-range (high/low/midpoint/width). Per-symbol and universe
+data-coverage tracking. Look-ahead bias is prevented: candle loads are bounded by the requested end
+timestamp/date, and indicators never read ahead. Single rupees->paise conversion at the source
+boundary (`_normalize_candle`).
 
 ### 8.2 Market-driven ranking & screening (`market_ranking.py`)
 
-Replaces arbitrary instrument-token ordering with a market-driven ranking. Each eligible NSE
-instrument (from the existing `discovery.master()` cached universe) is scored 0-100 on liquidity,
-volatility, data quality and budget fit. Configurable screening gates (budget, liquidity,
-volatility, data quality) reject stocks with a recorded rejection reason. Produces a configurable
-50-100 stock shortlist persisted as JSON (`output/market-data/shortlist.json`), with per-stock
-ranking score, indicator values and rejection reasons — the data behind the "Why this stock?"
-dashboard section (integration planned).
+The ranker is point-in-time: constructed with an explicit ``as_of`` date and lookback window, only
+candles up to ``as_of`` are used, and coverage is computed for that requested window. Rejects
+stocks with no usable history and stocks failing any screening gate, each with a recorded reason.
+Produces a configurable 50-100 stock shortlist persisted as JSON (`output/market-data/shortlist.json`),
+with per-stock ranking score, indicator values and rejection reasons — the data behind the "Why this
+stock?" dashboard section (integration planned).
 
 ### 8.3 Extensible strategy interface (`strategy.py`)
 
@@ -261,8 +263,11 @@ placement. Future strategies register in `STRATEGY_REGISTRY`.
 
 Day-by-day replay over cached candles with simulated fills, adverse slippage and NSE transaction
 charges via `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and average R.
-A configurable holdout window is excluded from backtesting and reserved for untouched evaluation
-(per the existing strategy-validation holdout split, Dec 4 onward).
+Execution is causal: entry at the signal candle's close plus slippage, then stop/target evaluated on
+subsequent bars (stop before target; gap-through-stop fills at the gap price), with unclosed positions
+marked-to-market at the final close. Zero-sized positions are rejected (no minimum share forced).
+A configurable holdout window (default 2026-12-04) is excluded from backtesting and reserved for
+untouched evaluation (per the existing strategy-validation holdout split).
 
 ### 8.5 Safeguards preserved
 
@@ -270,7 +275,7 @@ A configurable holdout window is excluded from backtesting and reserved for unto
 - `live_execution.py`, `kotak_live.py`, `dashboard_orders.py`, `accounting.py` unchanged — live
   execution workflow and Sunday's supervised MIS testing workflow preserved.
 - No paid APIs, no live-news dependencies, no Ollama integration.
-- All 171 backend tests pass.
+- All 204 backend tests pass.
 
 ---
 
@@ -302,11 +307,16 @@ A configurable holdout window is excluded from backtesting and reserved for unto
 | `market_data_cache.py` | New: persistent SQLite OHLCV cache, pluggable sources, indicators, coverage tracking |
 | `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons |
 | `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies |
+| `discovery.py` | Added `set_ranking_order()` and `build_ranked_discovery()` to wire market-driven ranking into the discovery workflow (candidate evaluation ordered by ranking score instead of arbitrary token order; open positions preserved; scan reports `sampled` vs `master` universe size). |
+| `market_data_cache.py` | New: persistent SQLite OHLCV cache (daily + intraday timestamped candles), pluggable sources (Kotak/NSE), single rupees->paise conversion, indicators, coverage tracking, point-in-time loading, no look-ahead bias |
+| `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons; point-in-time as_of and lookback window |
+| `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies |
 | `backtest.py` | New: historical replay/backtesting with slippage, transaction charges and holdout protection |
-| `tests/test_market_data_cache.py` | New: 33 backend tests for the cache |
-| `tests/test_market_ranking.py` | New: 10 backend tests for ranking/screening |
+| `tests/test_market_data_cache.py` | New: 40 backend tests for the cache |
+| `tests/test_market_ranking.py` | New: 12 backend tests for ranking/screening |
 | `tests/test_strategy.py` | New: 13 backend tests for the strategy interface |
-| `tests/test_backtest.py` | New: 6 backend tests for backtesting |
+| `tests/test_backtest.py` | New: 7 backend tests for backtesting |
+| `tests/test_discovery.py` | Updated: 8 ranking/integration tests added |
 | `docs/CHANGELOG.md` | December 18, 2026 entry added |
 | `docs/AI_HANDOFF.md` | This document — updated with discovery/ranking/strategy/backtest sections |
 

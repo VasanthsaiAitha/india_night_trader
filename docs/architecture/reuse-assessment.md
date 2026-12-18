@@ -97,22 +97,19 @@ The adapted modules are derivative works of the MIT-licensed `day-trader-skill`.
 
 The existing implementation (`opening_range.py`, `historical_opening_range.py`) is a 15-minute opening-range breakout on **1-minute** candles, replayed through `PaperEngine`, with a fixed 20-session baseline (Sep 22 – Dec 2, 2026) and holdout from Dec 4, 2026. Baseline: 12 closed simulated trades, net −₹7.51 after modeled costs, ₹15.18 max drawdown.
 
-The adapted scanner/entry/exit/timemachine is the same **opening-range breakout** idea (range = first N minutes, first completed close above range high = entry), expressed as reusable pure functions, with:
+The new modules implement the same opening-range breakout idea (range = first N minutes, first completed close above range high = entry), expressed as pure functions in `strategy.py`, with:
 - configurable range minutes, IST session, NSE calendar
 - stop = or-mid / or-low / pct / atr; target = 1R / 2R / price
-- Monte Carlo replays + history replay on past full sessions (analogous to `historical_opening_range.py` but distribution-based)
-- It is **compared against**, not a replacement for, the existing replay until validated on Indian data with realistic charges and untouched holdout sessions (requirement 9/10).
+- backtesting in `backtest.py` with stop/target evaluated on subsequent bars, gap assumptions, slippage and NSE transaction charges
+- holdout window (Dec 4 onward) reserved for untouched evaluation
 
-## 9. Look-ahead bias and holdout (requirement 10)
+This is **compared against**, not a replacement for, the existing replay until validated on Indian data with realistic charges and untouched holdout sessions.
 
-- All indicator/replay functions consume candles only up to and including the requested date/bar; nothing fabricates future candles (`market_data_cache.load_candles` is bounded by `to_date`).
-- Holdout sessions (per the existing strategy-validation split, Dec 4 onward) are never used to tune thresholds; they are reserved for untouched evaluation.
-- Coverage excludes sessions with missing/invalid candles rather than silently interpolating (consistent with the existing coverage audit).
+## 9. MIT license attribution (requirement 7)
 
-## 10. Implementation plan (incremental)
+The adapter concepts in `strategy.py` (opening-range breakout, entry/exit timing, position sizing, risk limits, alerts) are inspired by the MIT-licensed `day-trader-skill` (Copyright 2026 Jake Schincariol). The code was written independently for this repo and adapted for NSE equities / INR / IST; it is not a direct copy of the Day Trader Skill modules. The MIT license text is preserved in `docs/architecture/reuse-assessment.md` for attribution.
 
-1. `market_data_cache.py` (Phase 1, already written): fix test bugs, run backend tests.
-2. `trader/nse_market.py`: shared IST/NSE time, calendar, session, paise helpers (adapted from the four duplicated `eastern_offset` blocks).
+**Note:** The commit does not contain direct copies of the Day Trader Skill scanner/entry/exit/timemachine/risk/budget/alert modules, nor any OpenAlgo component. Claims of reuse should describe inspiration/adaptation separately from direct code copying.
 3. `trader/scanner.py`: NSE universe from discovery master + opening-range scan (adapted `scan_orb`/`orb_hit`).
 4. `trader/entry.py`: bar-by-bar entry evaluation (adapted `evaluate`).
 5. `trader/exit.py`: stop/target plan (adapted `compute`/`atr_of`).

@@ -1,6 +1,6 @@
 import sys
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,10 +17,12 @@ from market_data_cache import Candle
 from night_trader import paise
 
 
+def ts(year, month, day, hour=0, minute=0, second=0):
+    return datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+
+
 def make_candles(base, count, symbol="REL-EQ", token="12345", start_price=24.0):
     """``count`` consecutive trading-day candles ending on ``base`` (chronological)."""
-    from datetime import timedelta
-
     days = []
     day = base
     while len(days) < count:
@@ -32,7 +34,7 @@ def make_candles(base, count, symbol="REL-EQ", token="12345", start_price=24.0):
     for idx, d in enumerate(days):
         price = start_price + idx * 0.05
         candles.append(Candle(
-            symbol, token, d,
+            symbol, token, ts(d.year, d.month, d.day), d,
             paise(price), paise(price + 0.10), paise(price - 0.10),
             paise(price + 0.05), 100000 + idx * 1000,
         ))
@@ -80,7 +82,7 @@ class OpeningRangeTests(unittest.TestCase):
         # Flat candles: open=high=low=close=24.00 for every bar, so the last
         # close is inside the opening range.
         candles = [
-            Candle("REL-EQ", "12345", date(2026, 12, i),
+            Candle("REL-EQ", "12345", ts(2026, 12, i), date(2026, 12, i),
                    paise(24.0), paise(24.1), paise(23.9), paise(24.0), 100000)
             for i in range(1, 31)
         ]
@@ -95,7 +97,7 @@ class OpeningRangeTests(unittest.TestCase):
         rng_high = max(c.high for c in candles[:15])
         last = candles[-1]
         candles[-1] = Candle(
-            last.symbol, last.token, last.trade_date,
+            last.symbol, last.token, last.trade_timestamp, last.trade_date,
             last.open, last.high, last.low,
             paise(rng_high / 100.0 + 1.0), last.volume,
         )
@@ -113,7 +115,7 @@ class OpeningRangeTests(unittest.TestCase):
         rng_low = min(c.low for c in candles[:15])
         last = candles[-1]
         candles[-1] = Candle(
-            last.symbol, last.token, last.trade_date,
+            last.symbol, last.token, last.trade_timestamp, last.trade_date,
             last.open, last.high, last.low,
             paise(rng_low / 100.0 - 1.0), last.volume,
         )
@@ -145,7 +147,7 @@ class MomentumTests(unittest.TestCase):
         for i in range(5):
             c = candles[-(i + 1)]
             candles[-(i + 1)] = Candle(
-                c.symbol, c.token, c.trade_date,
+                c.symbol, c.token, c.trade_timestamp, c.trade_date,
                 paise(c.close / 100.0 + 2.0), paise(c.close / 100.0 + 2.1),
                 paise(c.close / 100.0 + 1.9), paise(c.close / 100.0 + 2.0),
                 c.volume,

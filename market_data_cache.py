@@ -5,12 +5,22 @@ The cache never authenticates to a broker; historical sources are pluggable and
 the operator chooses which source (Kotak after authentication, NSE best-effort,
 or operator-supplied CSV) populates the cache.
 
-Design notes
-------------
-* Prices are stored as integer paise to match the rest of the codebase.
-* One row per (symbol, token, trade_date); upserts make daily refreshes idempotent.
-* Look-ahead bias is avoided: indicators and range loads only use candles up to
-  and including the requested date, and never fabricate future candles.
+Price-unit contract (single conversion point)
+---------------------------------------------
+* Historical sources return prices in **rupees** (raw, e.g. 2500.00) and volumes
+  as whole shares.
+* :func:`_normalize_candle` converts rupees to integer paise exactly once via
+  :func:`night_trader.paise`. Sources must NOT pre-convert to paise; doing so
+  distorts prices by 100x.
+* The cache stores integer paise to match the rest of the codebase.
+
+Intraday support
+----------------
+* Candles are keyed by ``trade_timestamp`` (UTC, timezone-aware) so the cache can
+  hold minute-level bars. ``trade_date`` is derived for day-level coverage and
+  grouping queries.
+* Look-ahead bias is avoided: loads are bounded by the requested end timestamp
+  / date, and indicators never read ahead.
 * The NSE public endpoint typically returns a bot-challenge HTML page to
   scripted clients (observed during development), so the Nse source is
   best-effort and records failures instead of silently fabricating data.
@@ -23,10 +33,9 @@ import math
 import sqlite3
 import statistics
 import threading
-import time
+import time as _time
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-import time as _time
 from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -43,12 +52,19 @@ SESSION_OPEN = dtime(9, 15)
 SESSION_CLOSE = dtime(15, 30)
 
 # Default conservative spacing between historical requests to the same source.
-# Operators can tighten this per source once a quota is verified.
 DEFAULT_MIN_INTERVAL_SECONDS = 1.0
 
 # A symbol needs at least this many candles before trend/volatility indicators
 # are reported; fewer candles still supports average volume and coverage.
 MIN_CANDLES_FOR_INDICATORS = 5
+
+# Holdout window: NSE sessions on/after this date are reserved for untouched
+# evaluation and must not be used for strategy tuning or ranking decisions.
+HOLDOUT_FROM = date(2026, 12, 4)
+
+# Sanity bound: prices above this many rupees are likely paise mislabeled as
+# rupees (a source contract violation) and are rejected at the boundary.
+MAX_REASONABLE_PRICE_RUPEES = 1_00_000.0
 
 
 class CandleError(ValueError):
@@ -57,10 +73,16 @@ class CandleError(ValueError):
 
 @dataclass(frozen=True)
 class Candle:
-    """One validated daily OHLCV bar, all prices in integer paise."""
+    """One validated OHLCV bar, all prices in integer paise.
+
+    ``trade_timestamp`` is the bar's UTC close time (timezone-aware). Bars may
+    be daily (timestamp at 00:00 UTC of the trading date) or intraday (any
+    minute-aligned timestamp). ``trade_date`` is derived from the timestamp.
+    """
 
     symbol: str
     token: str
+    trade_timestamp: datetime
     trade_date: date
     open: int
     high: int
@@ -68,6 +90,7 @@ class Candle:
     close: int
     volume: int
 
+    @property
     def typical_price(self) -> Decimal:
         return (Decimal(self.open + self.high + self.low + self.close) / Decimal(4)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
@@ -80,8 +103,9 @@ class CandleIssue:
 
     symbol: str
     token: str
-    trade_date: date
-    kind: str  # missing | duplicate | invalid | future | off_hour
+    trade_timestamp: Optional[datetime]
+    trade_date: Optional[date]
+    kind: str  # missing | duplicate | invalid | future | off_interval
     detail: str
 
 
@@ -102,10 +126,11 @@ class SourceStats:
 
 
 class HistoricalSource(ABC):
-    """A source of daily OHLCV candles.
+    """A source of historical OHLCV candles.
 
-    Implementations handle their own authentication and rate limit. The cache
-    calls :meth:`fetch_dialy` and validates every returned candle before storing.
+    Implementations return prices in **rupees** (not paise) and volumes as whole
+    shares. The cache converts rupees to paise exactly once in
+    :func:`_normalize_candle`.
     """
 
     @property
@@ -120,10 +145,18 @@ class HistoricalSource(ABC):
 
     @abstractmethod
     def fetch_daily(self, symbol: str, token: str, from_date: date, to_date: date) -> list[dict]:
-        """Return raw candle dicts with keys date, open, high, low, close, volume.
+        """Return daily raw candle dicts with keys date, open, high, low, close, volume.
 
-        ``date`` is an ISO-8601 calendar date. Prices may be rupees or paise;
-        the cache normalizes them with :func:`night_trader.paise`.
+        ``date`` is an ISO-8601 calendar date. Prices are rupees.
+        """
+
+    @abstractmethod
+    def fetch_intraday(
+        self, symbol: str, token: str, from_timestamp: datetime, to_timestamp: datetime
+    ) -> list[dict]:
+        """Return intraday raw candle dicts with keys timestamp, open, high, low, close, volume.
+
+        ``timestamp`` is an ISO-8601 UTC datetime. Prices are rupees.
         """
 
 
@@ -156,21 +189,28 @@ class RateLimiter:
         """Record a Retry-After hint from the last response."""
         if retry_after and retry_after > 0:
             with self._lock:
-                self._retry_after = max(self._retry_after, time.monotonic() + float(retry_after))
+                self._retry_after = max(self._retry_after, _time.monotonic() + float(retry_after))
 
 
 class KotakHistoricalSource(HistoricalSource):
     """Kotak Neo historical candles, used only with an authenticated session.
 
-    The constructor takes a ``fetch`` callable so the cache never imports or
-    holds the Kotak SDK. The callable signature is
-    ``fetch(symbol, token, from_date, to_date) -> list[dict]`` and must raise on
-    authentication or broker errors.
+    The constructor takes fetch callables so the cache never imports or holds the
+    Kotak SDK. Prices must be returned in rupees (the cache converts to paise
+    once).
     """
 
-    def __init__(self, fetch: Callable[[str, str, date, date], list[dict]]):
-        self._fetch = fetch
-        self._calls = 0
+    def __init__(
+        self,
+        fetch_daily: Callable[[str, str, date, date], list[dict]],
+        fetch_intraday: Optional[
+            Callable[[str, str, datetime, datetime], list[dict]]
+        ] = None,
+    ):
+        self._fetch_daily = fetch_daily
+        self._fetch_intraday = fetch_intraday
+        self._daily_calls = 0
+        self._intraday_calls = 0
 
     @property
     def name(self) -> str:
@@ -181,21 +221,37 @@ class KotakHistoricalSource(HistoricalSource):
         return 1.0
 
     def fetch_daily(self, symbol: str, token: str, from_date: date, to_date: date) -> list[dict]:
-        self._calls += 1
-        return self._fetch(symbol, token, from_date, to_date)
+        self._daily_calls += 1
+        return self._fetch_daily(symbol, token, from_date, to_date)
+
+    def fetch_intraday(
+        self, symbol: str, token: str, from_timestamp: datetime, to_timestamp: datetime
+    ) -> list[dict]:
+        if self._fetch_intraday is None:
+            raise CandleError("Kotak intraday fetch callable not configured.")
+        self._intraday_calls += 1
+        return self._fetch_intraday(symbol, token, from_timestamp, to_timestamp)
 
     @property
     def call_count(self) -> int:
-        return self._calls
+        return self._daily_calls
+
+    @property
+    def intraday_call_count(self) -> int:
+        return self._intraday_calls
 
 
 class NseHistoricalSource(HistoricalSource):
     """Best-effort free NSE daily candles via httpx.
 
-    NSE's public market-data endpoint typically returns a bot-challenge HTML
-    page to non-browser clients, so this source is best-effort: it raises a
-    clear error on non-JSON responses instead of fabricating data. Operators
-    should verify the endpoint from a browser session before relying on it.
+    NSE's published terms of use restrict systematic automated collection and its
+    website states scripted downloads/scraping are not permitted. This source is
+    therefore best-effort and **not authorized for unattended production use**.
+    Obtain written authorization or use a properly licensed source before
+    depending on it. It raises a clear error on non-JSON responses instead of
+    fabricating data.
+
+    Prices returned by NSE are rupees; this source does NOT pre-convert to paise.
     """
 
     BASE_URL = "https://www.nseindia.com/api/historical/cm/equity"
@@ -234,7 +290,6 @@ class NseHistoricalSource(HistoricalSource):
             "from": from_date.strftime("%d-%m-%Y"),
             "to": to_date.strftime("%d-%m-%Y"),
         }
-        # Prime the session cookies from the homepage like a browser would.
         try:
             self._client.get("https://www.nseindia.com/", headers=self._headers)
         except httpx.HTTPError:
@@ -256,17 +311,23 @@ class NseHistoricalSource(HistoricalSource):
                 at = datetime.strptime(str(row.get("CH_TIMESTAMP") or row.get("date")), "%d-%b-%Y").date()
             except (ValueError, TypeError, AttributeError) as exc:
                 raise CandleError(f"NSE returned an unparseable candle date: {row!r}") from exc
+            # Prices are returned in rupees (NOT paise). The cache converts once.
             candles.append(
                 {
                     "date": at.isoformat(),
-                    "open": paise(row.get("CH_OPENING_PRICE")),
-                    "high": paise(row.get("CH_TRADE_HIGH_PRICE")),
-                    "low": paise(row.get("CH_TRADE_LOW_PRICE")),
-                    "close": paise(row.get("CH_CLOSING_PRICE")),
+                    "open": row.get("CH_OPENING_PRICE"),
+                    "high": row.get("CH_TRADE_HIGH_PRICE"),
+                    "low": row.get("CH_TRADE_LOW_PRICE"),
+                    "close": row.get("CH_CLOSING_PRICE"),
                     "volume": int(row.get("CH_TOTAL_TRADED_QUANTITY") or 0),
                 }
             )
         return candles
+
+    def fetch_intraday(
+        self, symbol: str, token: str, from_timestamp: datetime, to_timestamp: datetime
+    ) -> list[dict]:
+        raise CandleError("NseHistoricalSource does not support intraday candles.")
 
 
 def _parse_date(value) -> date:
@@ -275,17 +336,73 @@ def _parse_date(value) -> date:
     return datetime.strptime(str(value), "%Y-%m-%d").date()
 
 
+def _parse_timestamp(value) -> datetime:
+    """Parse an ISO-8601 timestamp to a timezone-aware UTC datetime."""
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _validate_price_rupees(value, field: str) -> Decimal:
+    """Validate and return a price in rupees.
+
+    Rejects values that look like paise mislabeled as rupees (which would inflate
+    prices 100x downstream). Sources must return rupees.
+    """
+    try:
+        price = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise CandleError(f"{field} is not a valid price: {value!r}") from exc
+    if not price.is_finite() or price <= 0:
+        raise CandleError(f"{field} must be a positive rupee price, got {value!r}")
+    if price > MAX_REASONABLE_PRICE_RUPEES:
+        raise CandleError(
+            f"{field} {price} rupees exceeds {MAX_REASONABLE_PRICE_RUPEES:,.0f}; "
+            "possible paise-mislabeled-as-rupees (source contract violation)."
+        )
+    return price
+
+
 def _normalize_candle(symbol: str, token: str, row: dict) -> Candle:
-    trade_date = _parse_date(row["date"])
+    """Normalize one raw candle row into a :class:`Candle` (prices in paise).
+
+    This is the **single** rupees->paise conversion point. ``row`` must supply
+    prices in rupees under ``open``/``high``/``low``/``close`` and a date under
+    ``date`` or a timestamp under ``timestamp``/``at``.
+    """
+    raw_date = row.get("date")
+    raw_ts = row.get("timestamp") or row.get("at")
+
+    if raw_ts is not None:
+        trade_timestamp = _parse_timestamp(raw_ts)
+        trade_date = trade_timestamp.astimezone(IST).date()
+    elif raw_date is not None:
+        trade_date = _parse_date(raw_date)
+        trade_timestamp = datetime.combine(
+            trade_date, dtime(0, 0), tzinfo=timezone.utc
+        )
+    else:
+        raise CandleError("candle row has no date or timestamp")
+
+    open_paise = paise(_validate_price_rupees(row.get("open"), "open"))
+    high_paise = paise(_validate_price_rupees(row.get("high"), "high"))
+    low_paise = paise(_validate_price_rupees(row.get("low"), "low"))
+    close_paise = paise(_validate_price_rupees(row.get("close"), "close"))
+
     return Candle(
         symbol=symbol,
         token=token,
+        trade_timestamp=trade_timestamp,
         trade_date=trade_date,
-        open=paise(row["open"]),
-        high=paise(row["high"]),
-        low=paise(row["low"]),
-        close=paise(row["close"]),
-        volume=int(row["volume"]),
+        open=open_paise,
+        high=high_paise,
+        low=low_paise,
+        close=close_paise,
+        volume=int(row.get("volume", 0) or 0),
     )
 
 
@@ -298,17 +415,26 @@ def _valid_ohlc(candle: Candle) -> Optional[str]:
     return None
 
 
-class HistoricalCache:
-    """SQLite-backed persistent cache of daily OHLCV candles.
+def _session_bounds(trade_date: date):
+    """Return (session_open_ts, session_close_ts) UTC for an NSE trading date."""
+    open_ts = datetime.combine(trade_date, SESSION_OPEN, IST).astimezone(timezone.utc)
+    close_ts = datetime.combine(trade_date, SESSION_CLOSE, IST).astimezone(timezone.utc)
+    return open_ts, close_ts
 
-    The cache is append-only per (symbol, token, trade_date): re-fetching the
-    same date upserts identical values and never fabricates missing days.
+
+class HistoricalCache:
+    """SQLite-backed persistent cache of OHLCV candles.
+
+    Candles are keyed by (symbol, token, trade_timestamp) so both daily and
+    intraday bars can be stored. ``trade_date`` is a derived column used for
+    day-level coverage and grouping.
     """
 
     SCHEMA = """
     CREATE TABLE IF NOT EXISTS candles (
         symbol TEXT NOT NULL,
         token TEXT NOT NULL,
+        trade_timestamp TEXT NOT NULL,
         trade_date TEXT NOT NULL,
         open INTEGER NOT NULL,
         high INTEGER NOT NULL,
@@ -317,9 +443,10 @@ class HistoricalCache:
         volume INTEGER NOT NULL,
         source TEXT NOT NULL,
         fetched_at TEXT NOT NULL,
-        PRIMARY KEY (symbol, token, trade_date)
+        PRIMARY KEY (symbol, token, trade_timestamp)
     );
     CREATE INDEX IF NOT EXISTS idx_candles_symbol_date ON candles(symbol, token, trade_date);
+    CREATE INDEX IF NOT EXISTS idx_candles_symbol_ts ON candles(symbol, token, trade_timestamp);
     CREATE TABLE IF NOT EXISTS coverage (
         symbol TEXT NOT NULL,
         token TEXT NOT NULL,
@@ -337,8 +464,8 @@ class HistoricalCache:
         source TEXT NOT NULL,
         symbol TEXT NOT NULL,
         token TEXT NOT NULL,
-        from_date TEXT NOT NULL,
-        to_date TEXT NOT NULL,
+        from_timestamp TEXT NOT NULL,
+        to_timestamp TEXT NOT NULL,
         requested INTEGER NOT NULL DEFAULT 0,
         fetched INTEGER NOT NULL DEFAULT 0,
         stored INTEGER NOT NULL DEFAULT 0,
@@ -398,45 +525,69 @@ class HistoricalCache:
         now = datetime.now(IST).isoformat()
         stored = skipped = 0
         issues: list[CandleIssue] = []
-        seen_dates: set[date] = set()
+        seen_ts: set[datetime] = set()
         with self._lock:
             with self._connect() as db:
                 for row in rows:
                     try:
                         candle = _normalize_candle(symbol, token, row)
-                    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
-                        issues.append(CandleIssue(symbol, token, _parse_date(row.get("date")) if row.get("date") else date.today(), "invalid", str(exc)))
+                    except (KeyError, TypeError, ValueError, InvalidOperation, CandleError) as exc:
+                        ts = None
+                        d = None
+                        try:
+                            if row.get("timestamp") or row.get("at"):
+                                ts = _parse_timestamp(row.get("timestamp") or row.get("at"))
+                            elif row.get("date"):
+                                d = _parse_date(row.get("date"))
+                        except Exception:
+                            pass
+                        issues.append(CandleIssue(symbol, token, ts, d, "invalid", str(exc)))
                         skipped += 1
                         continue
                     reason = _valid_ohlc(candle)
                     if reason:
-                        issues.append(CandleIssue(symbol, token, candle.trade_date, "invalid", reason))
+                        issues.append(
+                            CandleIssue(
+                                symbol, token, candle.trade_timestamp, candle.trade_date,
+                                "invalid", reason,
+                            )
+                        )
                         skipped += 1
                         continue
-                    if candle.trade_date in seen_dates:
-                        issues.append(CandleIssue(symbol, token, candle.trade_date, "duplicate", f"Duplicate {candle.trade_date}"))
+                    if candle.trade_timestamp in seen_ts:
+                        issues.append(
+                            CandleIssue(
+                                symbol, token, candle.trade_timestamp, candle.trade_date,
+                                "duplicate", f"Duplicate {candle.trade_timestamp.isoformat()}",
+                            )
+                        )
                         skipped += 1
                         continue
-                    seen_dates.add(candle.trade_date)
-                    if candle.trade_date > current_trading_date():
-                        issues.append(CandleIssue(symbol, token, candle.trade_date, "future", "Future candle not stored"))
+                    seen_ts.add(candle.trade_timestamp)
+                    if candle.trade_timestamp > datetime.now(timezone.utc):
+                        issues.append(
+                            CandleIssue(
+                                symbol, token, candle.trade_timestamp, candle.trade_date,
+                                "future", "Future candle not stored",
+                            )
+                        )
                         skipped += 1
                         continue
                     db.execute(
-                        """INSERT INTO candles(symbol, token, trade_date, open, high, low, close, volume, source, fetched_at)
-                           VALUES(?,?,?,?,?,?,?,?,?,?)
-                           ON CONFLICT(symbol, token, trade_date) DO UPDATE SET
+                        """INSERT INTO candles(symbol, token, trade_timestamp, trade_date, open, high,
+                           low, close, volume, source, fetched_at)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                           ON CONFLICT(symbol, token, trade_timestamp) DO UPDATE SET
                            open=excluded.open, high=excluded.high, low=excluded.low,
                            close=excluded.close, volume=excluded.volume,
                            source=excluded.source, fetched_at=excluded.fetched_at
                            WHERE excluded.fetched_at > candles.fetched_at""",
-                        (candle.symbol, candle.token, candle.trade_date.isoformat(),
-                         candle.open, candle.high, candle.low, candle.close,
-                         candle.volume, source_name, now),
+                        (
+                            candle.symbol, candle.token, candle.trade_timestamp.isoformat(),
+                            candle.trade_date.isoformat(), candle.open, candle.high,
+                            candle.low, candle.close, candle.volume, source_name, now,
+                        ),
                     )
-                    if db.total_changes >= 0:
-                        # total_changes is cumulative; count via rowcount instead.
-                        pass
                     stored += 1
                 self._refresh_coverage(db, symbol, token)
                 db.commit()
@@ -444,30 +595,70 @@ class HistoricalCache:
 
     # ------------------------------------------------------------------ load
 
-    def load_candles(self, symbol: str, token: str, from_date: date, to_date: date) -> list[Candle]:
-        """Return validated candles in [from_date, to_date], oldest first.
+    def load_candles(
+        self,
+        symbol: str,
+        token: str,
+        from_timestamp: Optional[datetime] = None,
+        to_timestamp: Optional[datetime] = None,
+        from_date: Optional[date] = None,
+        to_date: Optional[date] = None,
+    ) -> list[Candle]:
+        """Return validated candles within bounds, oldest first.
 
-        Never returns candles after to_date, so downstream indicators cannot
-        read ahead of the requested point in time.
+        Bounds may be given as datestamps (inclusive day range) or timestamps
+        (inclusive instant range). Never returns candles after the requested
+        end, so downstream indicators cannot read ahead.
         """
+        clauses = ["symbol=?", "token=?"]
+        params: list = [symbol, token]
+        if from_timestamp is not None:
+            if isinstance(from_timestamp, str):
+                from_timestamp = _parse_timestamp(from_timestamp)
+            clauses.append("trade_timestamp >= ?")
+            params.append(from_timestamp.astimezone(timezone.utc).isoformat())
+        if to_timestamp is not None:
+            if isinstance(to_timestamp, str):
+                to_timestamp = _parse_timestamp(to_timestamp)
+            clauses.append("trade_timestamp <= ?")
+            params.append(to_timestamp.astimezone(timezone.utc).isoformat())
+        if from_date is not None:
+            clauses.append("trade_date >= ?")
+            params.append(from_date.isoformat())
+        if to_date is not None:
+            clauses.append("trade_date <= ?")
+            params.append(to_date.isoformat())
+        where = " AND ".join(clauses)
         with self._lock:
             with self._connect() as db:
                 rows = db.execute(
-                    """SELECT symbol, token, trade_date, open, high, low, close, volume
-                       FROM candles
-                       WHERE symbol=? AND token=? AND trade_date BETWEEN ? AND ?
-                       ORDER BY trade_date""",
-                    (symbol, token, from_date.isoformat(), to_date.isoformat()),
+                    f"""SELECT symbol, token, trade_timestamp, trade_date, open, high, low,
+                               close, volume
+                          FROM candles
+                         WHERE {where}
+                         ORDER BY trade_timestamp""",
+                    params,
                 ).fetchall()
-        return [Candle(row[0], row[1], _parse_date(row[2]), row[3], row[4],
-                       row[5], row[6], row[7]) for row in rows]
+        return [
+            Candle(
+                row[0], row[1], _parse_timestamp(row[2]), _parse_date(row[3]),
+                row[4], row[5], row[6], row[7], row[8],
+            )
+            for row in rows
+        ]
 
-    def has_candle(self, symbol: str, token: str, trade_date: date) -> bool:
+    def load_candles_daily(
+        self, symbol: str, token: str, from_date: date, to_date: date
+    ) -> list[Candle]:
+        """Convenience: all cached candles for a symbol on [from_date, to_date]."""
+        return self.load_candles(symbol, token, from_date=from_date, to_date=to_date)
+
+    def has_candle(self, symbol: str, token: str, trade_timestamp: datetime) -> bool:
         with self._lock:
             with self._connect() as db:
                 row = db.execute(
-                    "SELECT 1 FROM candles WHERE symbol=? AND token=? AND trade_date=? LIMIT 1",
-                    (symbol, token, trade_date.isoformat()),
+                    "SELECT 1 FROM candles WHERE symbol=? AND token=? AND trade_timestamp=? LIMIT 1",
+                    (symbol, token, trade_timestamp.astimezone(timezone.utc).isoformat()),
                 ).fetchone()
         return row is not None
 
@@ -480,8 +671,8 @@ class HistoricalCache:
         from_date: date,
         to_date: date,
     ) -> list[date]:
-        """Trading days in [from_date, to_date] that are not cached for the symbol."""
-        cached = {c.trade_date for c in self.load_candles(symbol, token, from_date, to_date)}
+        """Trading days in [from_date, to_date] that have no cached candle."""
+        cached = {c.trade_date for c in self.load_candles_daily(symbol, token, from_date, to_date)}
         missing = []
         current = from_date
         while current <= to_date:
@@ -490,14 +681,43 @@ class HistoricalCache:
             current += timedelta(days=1)
         return missing
 
-    def _log_update(self, db, started_at, source_name, symbol, token, from_date, to_date,
+    def missing_intraday_timestamps(
+        self,
+        symbol: str,
+        token: str,
+        trade_date: date,
+        interval_minutes: int = 1,
+    ) -> list[datetime]:
+        """Intraday minute timestamps in session hours that are not cached."""
+        if not NSE_CALENDAR.is_trading_day(trade_date):
+            return []
+        open_ts, close_ts = _session_bounds(trade_date)
+        cached = {
+            c.trade_timestamp
+            for c in self.load_candles(
+                symbol, token, from_timestamp=open_ts, to_timestamp=close_ts
+            )
+        }
+        missing = []
+        current = open_ts
+        while current < close_ts:
+            if current not in cached:
+                missing.append(current)
+            current += timedelta(minutes=interval_minutes)
+        return missing
+
+    def _log_update(self, db, started_at, source_name, symbol, token, from_ts, to_ts,
                     requested, fetched, stored, errors):
         db.execute(
-            """INSERT INTO update_log(started_at, source, symbol, token, from_date, to_date,
-                                     requested, fetched, stored, errors)
+            """INSERT INTO update_log(started_at, source, symbol, token, from_timestamp,
+                                     to_timestamp, requested, fetched, stored, errors)
                VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (started_at, source_name, symbol, token, from_date.isoformat(), to_date.isoformat(),
-             requested, fetched, stored, errors),
+            (
+                started_at, source_name, symbol, token,
+                from_ts.astimezone(timezone.utc).isoformat(),
+                to_ts.astimezone(timezone.utc).isoformat(),
+                requested, fetched, stored, errors,
+            ),
         )
 
     def update_daily(
@@ -508,12 +728,10 @@ class HistoricalCache:
         from_date: Optional[date] = None,
         to_date: Optional[date] = None,
     ) -> dict:
-        """Incrementally refresh one symbol up to ``to_date``.
+        """Incrementally refresh daily candles for one symbol up to ``to_date``.
 
-        Only missing trading dates are fetched and stored; already-cached
-        dates are skipped so a daily refresh is idempotent and never
-        re-requests history we already have. Returns per-symbol stats
-        including stored/fetched counts and validation issues.
+        Only missing trading dates are fetched and stored; already-cached dates
+        are skipped so a daily refresh is idempotent.
         """
         source = source or self.source
         if source is None:
@@ -540,14 +758,15 @@ class HistoricalCache:
             with self._lock:
                 with self._connect() as db:
                     self._log_update(db, started_at, source.name, symbol, token,
-                                     from_date, to_date, len(missing), 0, 0, repr(exc))
+                                     datetime.combine(min(missing), dtime(0), timezone.utc),
+                                     datetime.combine(max(missing), dtime(0), timezone.utc),
+                                     len(missing), 0, 0, repr(exc))
                     db.commit()
             return {"symbol": symbol, "token": token, "source": source.name,
                     "requested": len(missing), "fetched": 0, "stored": 0,
                     "skipped": 0, "up_to_date": False,
-                    "issues": [CandleIssue(symbol, token, to_date, "invalid",
+                    "issues": [CandleIssue(symbol, token, None, to_date, "invalid",
                                            f"Source error: {exc}")]}
-        # Store only dates we actually lack; the source may return cached ones too.
         missing_set = set(missing)
         rows = [r for r in raw if _parse_date(r.get("date")) in missing_set]
         result = self.store_candles(symbol, token, rows, source.name)
@@ -555,28 +774,91 @@ class HistoricalCache:
         with self._lock:
             with self._connect() as db:
                 self._log_update(db, started_at, source.name, symbol, token,
-                                 from_date, to_date, len(missing), fetched,
-                                 result["stored"], "")
+                                 datetime.combine(min(missing), dtime(0), timezone.utc),
+                                 datetime.combine(max(missing), dtime(0), timezone.utc),
+                                 len(missing), fetched, result["stored"], "")
                 self._refresh_coverage(db, symbol, token)
                 db.commit()
         return {"symbol": symbol, "token": token, "source": source.name,
                 "requested": len(missing), "fetched": fetched, **result,
                 "up_to_date": False}
 
+    def update_intraday(
+        self,
+        symbol: str,
+        token: str,
+        source: Optional[HistoricalSource] = None,
+        trade_date: Optional[date] = None,
+        interval_minutes: int = 1,
+    ) -> dict:
+        """Incrementally refresh intraday minute candles for one session.
+
+        Only missing session-minute timestamps are fetched.
+        """
+        source = source or self.source
+        if source is None:
+            raise ValueError("No historical source configured.")
+        trade_date = trade_date or current_trading_date()
+        open_ts, close_ts = _session_bounds(trade_date)
+        missing = self.missing_intraday_timestamps(symbol, token, trade_date, interval_minutes)
+        if not missing:
+            return {"symbol": symbol, "token": token, "source": source.name,
+                    "trade_date": trade_date.isoformat(), "requested": 0, "fetched": 0,
+                    "stored": 0, "skipped": 0, "issues": [], "up_to_date": True}
+        started_at = datetime.now(IST).isoformat()
+        limiter = RateLimiter(source.min_interval_seconds)
+        limiter.wait()
+        try:
+            raw = source.fetch_intraday(symbol, token, min(missing), max(missing))
+            limiter.note_retry_after(None)
+        except Exception as exc:
+            limiter.note_retry_after(getattr(exc, "retry_after", None))
+            with self._lock:
+                with self._connect() as db:
+                    self._log_update(db, started_at, source.name, symbol, token, min(missing),
+                                     max(missing), len(missing), 0, 0, repr(exc))
+                    db.commit()
+            return {"symbol": symbol, "token": token, "source": source.name,
+                    "trade_date": trade_date.isoformat(), "requested": len(missing),
+                    "fetched": 0, "stored": 0, "skipped": 0, "up_to_date": False,
+                    "issues": [CandleIssue(symbol, token, None, trade_date, "invalid",
+                                           f"Source error: {exc}")]}
+        missing_set = set(missing)
+        rows = [r for r in raw if _parse_timestamp(r.get("timestamp") or r.get("at")) in missing_set]
+        result = self.store_candles(symbol, token, rows, source.name)
+        fetched = len(raw)
+        with self._lock:
+            with self._connect() as db:
+                self._log_update(db, started_at, source.name, symbol, token, min(missing),
+                                 max(missing), len(missing), fetched, result["stored"], "")
+                db.commit()
+        return {"symbol": symbol, "token": token, "source": source.name,
+                "trade_date": trade_date.isoformat(), "requested": len(missing),
+                "fetched": fetched, **result, "up_to_date": False}
+
     def _earliest_uncached(self, symbol: str, token: str, to_date: date) -> date:
         """The first trading day with no cached candle, scanning back from to_date."""
         current = to_date
         while current >= date(2020, 1, 1):
-            if NSE_CALENDAR.is_trading_day(current) and not self.has_candle(symbol, token, current):
+            if NSE_CALENDAR.is_trading_day(current) and not self.has_candle_daily(symbol, token, current):
                 return current
             current -= timedelta(days=1)
         return to_date
+
+    def has_candle_daily(self, symbol: str, token: str, trade_date: date) -> bool:
+        with self._lock:
+            with self._connect() as db:
+                row = db.execute(
+                    "SELECT 1 FROM candles WHERE symbol=? AND token=? AND trade_date=? LIMIT 1",
+                    (symbol, token, trade_date.isoformat()),
+                ).fetchone()
+        return row is not None
 
     # ------------------------------------------------------------------ coverage
 
     def _refresh_coverage(self, db, symbol: str, token: str) -> None:
         rows = db.execute(
-            """SELECT MIN(trade_date), MAX(trade_date), COUNT(*)
+            """SELECT MIN(trade_date), MAX(trade_date), COUNT(DISTINCT trade_date)
                FROM candles WHERE symbol=? AND token=?""",
             (symbol, token),
         ).fetchone()
@@ -619,83 +901,88 @@ class HistoricalCache:
                 "trading_days": row[2], "expected_days": row[3], "completeness": row[4],
                 "last_updated": row[5]}
 
-    def universe_coverage(self, instruments: Mapping[str, dict], from_date: date, to_date: date) -> dict:
-        """Coverage report for every instrument in the eligible NSE universe.
+    def coverage_in_window(
+        self, symbol: str, token: str, from_date: date, to_date: date
+    ) -> dict:
+        """Coverage within a requested window [from_date, to_date].
 
-        ``instruments`` maps token -> instrument dict (as returned by
-        ``discovery.master``). Returns per-symbol coverage plus aggregate stats.
+        Returns fetched and expected trading-day counts plus completeness for the
+        window, so the ranker can gate on point-in-time data quality.
         """
+        cov = self.coverage(symbol, token)
+        candles = self.load_candles_daily(symbol, token, from_date, to_date)
+        fetched_window = len(candles)
+        expected_window = 0
+        d = from_date
+        while d <= to_date:
+            if NSE_CALENDAR.is_trading_day(d):
+                expected_window += 1
+            d += timedelta(days=1)
+        completeness_window = (fetched_window / expected_window) if expected_window else 0.0
+        return {
+            "symbol": symbol, "token": token,
+            "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
+            "fetched_window": fetched_window, "expected_window": expected_window,
+            "completeness_window": round(completeness_window, 4),
+            "overall_completeness": cov.get("completeness"),
+        }
+
+    def universe_coverage(self, instruments: Mapping[str, dict], from_date: date, to_date: date) -> dict:
+        """Coverage report for every instrument in the eligible NSE universe."""
         report = {}
         total_trading = total_expected = 0
         complete = partial = empty = 0
         for token, instrument in instruments.items():
             symbol = instrument["symbol"]
-            cov = self.coverage(symbol, token)
-            # Count expected trading days only within the requested window.
-            expected_window = 0
-            d = max(_parse_date(cov["first_date"]) if cov["first_date"] else from_date, from_date)
-            end = min(_parse_date(cov["last_date"]) if cov["last_date"] else to_date, to_date)
-            while d <= end:
-                if NSE_CALENDAR.is_trading_day(d):
-                    expected_window += 1
-                d += timedelta(days=1)
-            fetched_window = sum(1 for c in self.load_candles(symbol, token, from_date, to_date))
-            completeness_window = (fetched_window / expected_window) if expected_window else 0.0
-            status = "complete" if completeness_window >= 1.0 else ("partial" if fetched_window else "empty")
+            cov = self.coverage_in_window(symbol, token, from_date, to_date)
+            status = ("complete" if cov["completeness_window"] >= 1.0
+                      else ("partial" if cov["fetched_window"] else "empty"))
             if status == "complete":
                 complete += 1
             elif status == "partial":
                 partial += 1
             else:
                 empty += 1
-            total_trading += fetched_window
-            total_expected += expected_window
+            total_trading += cov["fetched_window"]
+            total_expected += cov["expected_window"]
             report[token] = {
-                "symbol": symbol,
-                "token": token,
-                "name": instrument.get("name"),
-                "status": status,
-                "fetched_window": fetched_window,
-                "expected_window": expected_window,
-                "completeness_window": round(completeness_window, 4),
-                **cov,
+                "symbol": symbol, "token": token, "name": instrument.get("name"),
+                "status": status, **cov,
             }
         return {
             "instruments": report,
             "summary": {
-                "total": len(instruments),
-                "complete": complete,
-                "partial": partial,
+                "total": len(instruments), "complete": complete, "partial": partial,
                 "empty": empty,
                 "total_fetched_window": total_trading,
                 "total_expected_window": total_expected,
-                "overall_completeness": round(total_trading / total_expected, 4) if total_expected else 0.0,
-                "from_date": from_date.isoformat(),
-                "to_date": to_date.isoformat(),
+                "overall_completeness": round(total_trading / total_expected, 4)
+                if total_expected else 0.0,
+                "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
             },
         }
 
     # ------------------------------------------------------------------ validation
 
     def validate_range(self, symbol: str, token: str, from_date: date, to_date: date) -> list[CandleIssue]:
-        """Find missing, duplicate and invalid candles for one symbol in a range.
+        """Find missing and invalid daily candles for one symbol in a range.
 
-        Missing days are trading days with no cached candle. Duplicates are
-        reported at store time and re-surfaced here from any persisted dup
-        markers. This is read-only and never mutates the cache.
+        Read-only and never mutates the cache.
         """
         issues: list[CandleIssue] = []
-        cached = {c.trade_date: c for c in self.load_candles(symbol, token, from_date, to_date)}
+        cached = {c.trade_date: c for c in self.load_candles_daily(symbol, token, from_date, to_date)}
         current = from_date
         while current <= to_date:
             if NSE_CALENDAR.is_trading_day(current):
                 if current not in cached:
-                    issues.append(CandleIssue(symbol, token, current, "missing", "No cached candle"))
+                    issues.append(CandleIssue(symbol, token, None, current, "missing",
+                                              "No cached candle"))
                 else:
                     candle = cached[current]
                     reason = _valid_ohlc(candle)
                     if reason:
-                        issues.append(CandleIssue(symbol, token, current, "invalid", reason))
+                        issues.append(CandleIssue(symbol, token, candle.trade_timestamp,
+                                                  current, "invalid", reason))
             current += timedelta(days=1)
         return issues
 
@@ -703,23 +990,12 @@ class HistoricalCache:
 
     @staticmethod
     def average_volume(candles: Sequence[Candle], window: int = 20) -> Optional[float]:
-        """Simple average of volume over the last ``window`` candles.
-
-        Returns None when fewer than ``window`` candles are available. The
-        oldest candle is excluded from the average when it is the current bar so
-        downstream signals never use the bar being evaluated (no look-ahead).
-        """
         if len(candles) < window:
             return None
         return statistics.mean(c.volume for c in candles[-window:])
 
     @staticmethod
     def atr(candles: Sequence[Candle], window: int = 14) -> Optional[float]:
-        """Wilder's ATR over the last ``window`` candles.
-
-        True range = max(high-low, |high-prev_close|, |low-prev_close|).
-        Returns None when fewer than ``window + 1`` candles are available.
-        """
         if len(candles) < window + 1:
             return None
         trs = []
@@ -731,7 +1007,6 @@ class HistoricalCache:
                 abs(candles[i].low - prev_close),
             )
             trs.append(tr)
-        # First ATR = average of the first `window` true ranges; then Wilder smoothing.
         atr_value = statistics.mean(trs[:window])
         for tr in trs[window:]:
             atr_value = (atr_value * (window - 1) + tr) / window
@@ -739,11 +1014,6 @@ class HistoricalCache:
 
     @staticmethod
     def volatility(candles: Sequence[Candle], window: int = 20) -> Optional[float]:
-        """Population standard deviation of close-to-close returns over ``window``.
-
-        Returns the decimal standard deviation (e.g. 0.02 = 2% daily). Returns
-        None when fewer than ``window + 1`` candles are available.
-        """
         if len(candles) < window + 1:
             return None
         returns = []
@@ -757,18 +1027,12 @@ class HistoricalCache:
 
     @staticmethod
     def relative_volume(volume: int, average_volume: Optional[float]) -> Optional[float]:
-        """Current volume divided by average volume (None when unavailable)."""
         if average_volume is None or average_volume <= 0:
             return None
         return float(volume) / float(average_volume)
 
     @staticmethod
     def rsi(candles: Sequence[Candle], window: int = 14) -> Optional[float]:
-        """Wilder's RSI over the last ``window`` candles.
-
-        Returns None when fewer than ``window + 1`` candles are available.
-        Values range 0-100; above 70 suggests overbought, below 30 oversold.
-        """
         if len(candles) < window + 1:
             return None
         gains = []
@@ -795,11 +1059,6 @@ class HistoricalCache:
 
     @staticmethod
     def ema(candles: Sequence[Candle], window: int = 20) -> Optional[float]:
-        """Exponential moving average of closes over ``window`` candles.
-
-        Returns None when fewer than ``window`` candles are available.
-        Uses the standard multiplier 2 / (window + 1).
-        """
         if len(candles) < window:
             return None
         multiplier = 2.0 / (window + 1)
@@ -811,10 +1070,9 @@ class HistoricalCache:
 
     @staticmethod
     def vwap(candles: Sequence[Candle]) -> Optional[float]:
-        """Volume-weighted average price over all supplied candles.
+        """VWAP over the supplied candles (session-reset by the caller).
 
-        Typical price = (high + low + close) / 3. Returns None when no
-        candles or zero total volume are available.
+        Typical price = (high + low + close) / 3.
         """
         if not candles:
             return None
@@ -826,18 +1084,24 @@ class HistoricalCache:
             denominator += c.volume
         if denominator <= 0:
             return None
-        # Prices are integer paise; return the VWAP in paise as a float.
         return float(numerator) / float(3 * denominator)
+
+    @staticmethod
+    def session_vwap(
+        candles: Sequence[Candle], trade_date: date
+    ) -> Optional[float]:
+        """VWAP for one trading session (resets at the session boundary)."""
+        session = [c for c in candles if c.trade_date == trade_date]
+        return HistoricalCache.vwap(session)
 
     @staticmethod
     def opening_range(
         candles: Sequence[Candle], opening_minutes: int = 15
     ) -> Optional[dict]:
-        """Opening-range high/low from the first ``opening_minutes`` candles.
+        """Opening-range high/low from the first ``opening_minutes`` intraday candles.
 
-        Assumes candles are ordered oldest first and cover the session from
-        its open. Returns None when fewer than ``opening_minutes`` candles are
-        available, or when any of the range candles is invalid.
+        Candles must be ordered oldest first and cover the session from its open.
+        Returns None when fewer than ``opening_minutes`` candles are available.
         """
         if len(candles) < opening_minutes:
             return None
@@ -856,36 +1120,6 @@ class HistoricalCache:
             "width": width,
             "minutes": opening_minutes,
         }
-
-    # ------------------------------------------------------------------ universe helpers
-
-    @staticmethod
-    def load_nse_instruments() -> dict[str, dict]:
-        """Load the eligible NSE universe from the latest discovery master cache.
-
-        Reuses the existing discovery module's cached master under
-        ``output/discovery/<date>.json``. Raises a clear error when no cached
-        master exists, telling the operator to run discovery first.
-        """
-        if not DISCOVERY_DIR.is_dir():
-            raise FileNotFoundError(
-                f"Discovery cache directory not found: {DISCOVERY_DIR}. "
-                "Run NSE discovery first to cache the instrument master."
-            )
-        masters = sorted(DISCOVERY_DIR.glob("*.json"))
-        if not masters:
-            raise FileNotFoundError(
-                f"No cached NSE master found in {DISCOVERY_DIR}. "
-                "Run NSE discovery first to cache the instrument master."
-            )
-        import discovery
-
-        latest = masters[-1]
-        data = json.loads(latest.read_text(encoding="utf8"))
-        instruments = data.get("instruments", {})
-        if not instruments:
-            raise ValueError(f"Cached master {latest.name} is empty.")
-        return dict(instruments)
 
 
 def compute_indicators(candles: Sequence[Candle], windows: Optional[Mapping[str, int]] = None) -> dict:
@@ -915,12 +1149,7 @@ def update_universe(
     to_date: Optional[date] = None,
     max_symbols: Optional[int] = None,
 ) -> dict:
-    """Incrementally refresh every instrument in the eligible NSE universe.
-
-    Each symbol is updated independently; one symbol's failure does not stop the
-    rest. Returns per-symbol results and an aggregate summary. Rate limits are
-    respected between requests.
-    """
+    """Incrementally refresh daily candles for every instrument in the universe."""
     to_date = to_date or current_trading_date()
     items = list(instruments.items())
     if max_symbols is not None:
@@ -954,7 +1183,7 @@ def main(argv=None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--update-universe", action="store_true",
-                        help="Incrementally refresh the cached NSE universe.")
+                        help="Incrementally refresh the cached NSE universe (daily).")
     parser.add_argument("--symbol", help="Single symbol to refresh (with --token).")
     parser.add_argument("--token", help="Instrument token for --symbol.")
     parser.add_argument("--days", type=int, default=60,
@@ -972,7 +1201,7 @@ def main(argv=None) -> int:
     if args.source == "nse":
         source = NseHistoricalSource()
     else:
-        raise SystemExit("The kotak source requires an authenticated fetch callable; use the library API.")
+        raise SystemExit("The kotak source requires authenticated fetch callables; use the library API.")
 
     if args.symbol and args.token:
         result = cache.update_daily(args.symbol, args.token, source, from_date, to_date)

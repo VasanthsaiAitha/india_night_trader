@@ -26,11 +26,22 @@
   `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and
   average R. Holdout window excluded from backtesting and reserved for
   untouched evaluation.
-- Added backend tests: `tests/test_market_data_cache.py` (33 tests),
-  `tests/test_market_ranking.py` (10 tests), `tests/test_strategy.py` (13 tests),
-  `tests/test_backtest.py` (6 tests). All backend tests pass; LIVE_AUTO remains
-  disabled; no real orders submitted. Live execution module (`live_execution.py`,
-  `kotak_live.py`) unchanged; supervised MIS testing workflow preserved.
+- Defect corrections (review findings): single rupees->paise price conversion
+  at the source boundary (no double conversion); intraday timestamped candles
+  replace daily-only storage so opening range/momentum/VWAP operate on
+  session bars; backtest side mapping fixed ("BUY"/"SELL" -> "B"/"S" for
+  charge estimation); stop/target evaluated on subsequent bars with gap
+  assumptions; zero-sized positions rejected; holdout defaults to 2026-12-04.
+- Integrated market-driven ranking into the discovery workflow:
+  `Discovery.set_ranking_order()` and `build_ranked_discovery()` order candidate
+  evaluation by ranking score instead of arbitrary token order; open positions
+  preserved; scan reports `sampled` vs `master` universe size.
+- Added backend tests: `tests/test_market_data_cache.py` (40 tests),
+  `tests/test_market_ranking.py` (12 tests), `tests/test_strategy.py` (13 tests),
+  `tests/test_backtest.py` (7 tests), `tests/test_discovery.py` (8 ranking tests).
+  All backend tests pass; LIVE_AUTO remains disabled; no real orders submitted.
+  Live execution module (`live_execution.py`, `kotak_live.py`) unchanged;
+  supervised MIS testing workflow preserved.
 
 ## December 17, 2026
 
