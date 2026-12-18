@@ -224,6 +224,56 @@ See `docs/guides/mis-policy-verification.md` for the full pre-market, per-tradin
 
 ---
 
+## 8. Market-Driven Stock Discovery & Technical Analysis (implemented, mock-tested)
+
+### 8.1 Historical market data cache (`market_data_cache.py`)
+
+A persistent SQLite OHLCV cache at `output/market-data/historical_cache.sqlite3` stores one row per
+(symbol, token, trade_date) with idempotent upserts. Pluggable `HistoricalSource` implementations:
+
+- `KotakHistoricalSource` — authenticated Kotak history via an operator-supplied fetch callable; the cache never imports or holds the Kotak SDK.
+- `NseHistoricalSource` — best-effort free NSE endpoint; raises a clear error on non-JSON responses instead of fabricating data.
+
+Incremental daily updates fetch only missing trading dates. Rate limiter with Retry-After support.
+Validation rejects missing, duplicate, invalid OHLC, negative-volume and future candles.
+Indicators: average volume, ATR (Wilder), volatility, RSI, EMA, VWAP and opening-range
+(high/low/midpoint/width). Per-symbol and universe data-coverage tracking. Look-ahead bias is
+prevented: candle loads are bounded by the requested end date, and indicators never read ahead.
+
+### 8.2 Market-driven ranking & screening (`market_ranking.py`)
+
+Replaces arbitrary instrument-token ordering with a market-driven ranking. Each eligible NSE
+instrument (from the existing `discovery.master()` cached universe) is scored 0-100 on liquidity,
+volatility, data quality and budget fit. Configurable screening gates (budget, liquidity,
+volatility, data quality) reject stocks with a recorded rejection reason. Produces a configurable
+50-100 stock shortlist persisted as JSON (`output/market-data/shortlist.json`), with per-stock
+ranking score, indicator values and rejection reasons — the data behind the "Why this stock?"
+dashboard section (integration planned).
+
+### 8.3 Extensible strategy interface (`strategy.py`)
+
+A pure, read-only `Strategy` base class with registered strategies: `opening_range`,
+`momentum` and `vwap`. Each strategy computes indicator values and proposes entry/stop/target
+signals from candles up to and including the evaluation bar — no look-ahead bias, no order
+placement. Future strategies register in `STRATEGY_REGISTRY`.
+
+### 8.4 Historical replay & backtesting (`backtest.py`)
+
+Day-by-day replay over cached candles with simulated fills, adverse slippage and NSE transaction
+charges via `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and average R.
+A configurable holdout window is excluded from backtesting and reserved for untouched evaluation
+(per the existing strategy-validation holdout split, Dec 4 onward).
+
+### 8.5 Safeguards preserved
+
+- PAPER default; LIVE_AUTO disabled. No real orders submitted; no bypass of funding safeguards.
+- `live_execution.py`, `kotak_live.py`, `dashboard_orders.py`, `accounting.py` unchanged — live
+  execution workflow and Sunday's supervised MIS testing workflow preserved.
+- No paid APIs, no live-news dependencies, no Ollama integration.
+- All 171 backend tests pass.
+
+---
+
 ## 9. Files changed
 
 | File | Change |
@@ -244,11 +294,21 @@ See `docs/guides/mis-policy-verification.md` for the full pre-market, per-tradin
 | `docs/guides/mis-policy-verification.md` | New: current-day MIS policy verification workflow; documents that MIS eligibility/cutoff are operator-only, not programmatically verifiable; added alternate trading symbol registration section |
 | `docs/README.md` | Added mis-policy-verification.md to index |
 | `AGENTS.md` | Key trading safeguards section added |
-| `docs/PROJECT_STATUS.md` | Supervised MIS readiness row updated; funding row updated |
+| `docs/PROJECT_STATUS.md` | Supervised MIS readiness row updated; funding row updated; market-driven discovery row added |
 | `docs/architecture/live-execution.md` | MIS daily revalidation section added; margin preview variable-shadowing defect documented; persistent cash reconciliation documented; added alternate trading symbol registration section |
 | `docs/architecture/risk-management.md` | Verified-cash rules clarified; collateral-as-cash conditions documented; persistent cash reconciliation and invalidation added |
-| `docs/CHANGELOG.md` | December 17, 2026 entry added |
-| `docs/AI_HANDOFF.md` | This document — updated with implementation findings |
+| `docs/architecture/reuse-assessment.md` | New: reuse and integration assessment of day-trader-skill (MIT) modules vs. India Night Trader |
+| `docs/architecture/implementation-plan.md` | New: implementation plan for market-driven discovery, ranking, strategy interface and backtesting |
+| `market_data_cache.py` | New: persistent SQLite OHLCV cache, pluggable sources, indicators, coverage tracking |
+| `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons |
+| `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies |
+| `backtest.py` | New: historical replay/backtesting with slippage, transaction charges and holdout protection |
+| `tests/test_market_data_cache.py` | New: 33 backend tests for the cache |
+| `tests/test_market_ranking.py` | New: 10 backend tests for ranking/screening |
+| `tests/test_strategy.py` | New: 13 backend tests for the strategy interface |
+| `tests/test_backtest.py` | New: 6 backend tests for backtesting |
+| `docs/CHANGELOG.md` | December 18, 2026 entry added |
+| `docs/AI_HANDOFF.md` | This document — updated with discovery/ranking/strategy/backtest sections |
 
 ## Dashboard MIS session date
 

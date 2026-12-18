@@ -12,11 +12,11 @@ Kotak accepted the authorized one-share YESBANK CNC limit sell after the live pr
 
 | Sequence | Milestone | Acceptance evidence |
 |---|---|---|
-| 1 | Automatic stock discovery | Start from an explicit NSE universe. Record selection and exclusion reasons for price, spread, liquidity, and quote freshness. Run in paper mode. |
-| 2 | Multiple strategies | Separate signal generation from execution. Replay and compare each strategy with fixed budgets and an untouched holdout. Start with paper strategies. |
+| 1 | Automatic stock discovery | **In progress.** `market_data_cache.py` persistent OHLCV cache, `market_ranking.py` market-driven scorer/screener producing a 50-100 stock shortlist with per-stock ranking score, indicator values and rejection reasons. Backend-tested; PAPER only; no real orders. Dashboard "Why this stock?" integration remains. |
+| 2 | Multiple strategies | **In progress.** `strategy.py` extensible interface with `opening_range`, `momentum` and `vwap` strategies; `backtest.py` replay with slippage and NSE transaction charges; holdout window reserved for untouched evaluation. |
 | 3 | Supervised MIS verification | Before any pilot confirm account, instrument and cutoff eligibility, clear inventory, test recovery and separately approve each action. Dashboard writes and intraday fills await production verification. |
-| 4 | Ollama integration | Prototype optional local research summaries with explicit structured outputs. Keep broker credentials and order authorization outside the model. Measure whether it helps paper analysis. |
-| 5 | Oracle Cloud evaluation | Evaluate cost, region, approved static IPv4, private access, storage and recovery. Start with paper-only infrastructure under a separate approval. |
+| 4 | Ollama integration | Prototype optional local research summaries with explicit structured outputs. Keep broker credentials and order authorization outside the model. Measure whether it helps paper analysis. Not started. |
+| 5 | Oracle Cloud evaluation | Evaluate cost, region, approved static IPv4, private access, storage and recovery. Start with paper-only infrastructure under a separate approval. Not started. |
 
 Unattended real trading requires a separate decision, documented operational controls and production verification. LIVE_AUTO remains disabled.
 

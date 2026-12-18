@@ -1,5 +1,37 @@
 # Changelog
 
+## December 18, 2026 — Market-Driven Stock Discovery & Technical Analysis
+
+- Added `market_data_cache.py`: a persistent SQLite OHLCV cache
+  (`output/market-data/historical_cache.sqlite3`) with pluggable
+  `HistoricalSource` implementations (`KotakHistoricalSource` for authenticated
+  Kotak history, `NseHistoricalSource` as best-effort free NSE). Incremental
+  daily updates fetch only missing trading dates; idempotent upserts. Validates
+  missing, duplicate, invalid OHLC, negative-volume and future candles.
+  Computes average volume, ATR (Wilder), volatility, RSI, EMA, VWAP and
+  opening-range indicators. Tracks per-symbol and universe data coverage.
+  Rate limiter with Retry-After support. Look-ahead bias prevented: candle
+  loads are bounded by the requested end date.
+- Added `market_ranking.py`: market-driven stock ranking that replaces arbitrary
+  instrument-token ordering. Scores each eligible NSE instrument on liquidity,
+  volatility, data quality and budget fit; screens on budget/liquidity/volatility/
+  data-quality gates with a recorded rejection reason for every screened-out
+  stock; produces a configurable 50-100 stock shortlist persisted as JSON.
+- Added `strategy.py`: an extensible strategy interface with registered
+  strategies (`opening_range`, `momentum`, `vwap`). Each strategy is pure and
+  read-only, computes indicator values, and proposes entry/stop/target signals
+  with no look-ahead bias. No order placement.
+- Added `backtest.py`: historical replay and backtesting over cached candles
+  with simulated fills, adverse slippage and NSE transaction charges via
+  `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and
+  average R. Holdout window excluded from backtesting and reserved for
+  untouched evaluation.
+- Added backend tests: `tests/test_market_data_cache.py` (33 tests),
+  `tests/test_market_ranking.py` (10 tests), `tests/test_strategy.py` (13 tests),
+  `tests/test_backtest.py` (6 tests). All backend tests pass; LIVE_AUTO remains
+  disabled; no real orders submitted. Live execution module (`live_execution.py`,
+  `kotak_live.py`) unchanged; supervised MIS testing workflow preserved.
+
 ## December 17, 2026
 
 - Fixed the `margin_preview.py` variable-shadowing defect: `evidence` was reused for both the broker RMS response and the operator cash-evidence journal record, so an absent cash record shadowed the RMS fields and prevented verified cash from being computed. RMS fields are now read from `rms`, and verified cash is computed separately via `reconcile_verified_cash`. Verified cash is now returned from the margin preview and used in the funding check.
