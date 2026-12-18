@@ -21,3 +21,11 @@ Download both [contract notes](https://www.kotakneo.com/support/where-can-i-get-
 Replace placeholders locally. This operator-assisted import checks both IDs and the arithmetic before updating fill charges and saving the statement reconciliation in one transaction. Repeating identical evidence is safe. Conflicting evidence is rejected. The helper covers the single CNC pair. Keep statements outside source control.
 
 The dashboard also accepts these amounts under **Statement reconciliation**. For MIS select the India date of both completed fills. The backend isolates the product and date, validates both IDs and ledger arithmetic, and records actual amounts separately from estimates. The optional command above covers CNC only.
+
+## MIS entry limits and duplicate orders
+
+MIS statement charges match the exact buy and sell fills for each linked pair. Multiple pairs can appear for the same date. Existing date-level statement evidence remains readable.
+
+## External MIS exit reconciliation
+
+A broker-verified external MIS sell participates in the same matched-pair P&L and capital calculations as an in-app sell. Actual charges remain pending until statement evidence is recorded.

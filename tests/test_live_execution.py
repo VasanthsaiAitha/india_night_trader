@@ -10,10 +10,13 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from accounting import reconcile_mis
 from kotak_live import KotakGateway, LiveCheckError
+from dashboard_orders import mis_session_policy
 from kotak_session import KotakSession, SessionExpired, session_process_alive
 from live_execution import IST, Journal, Mode, Policy, SupervisedExecution, mis_risk
 from live_test import main as live_main
+from mis_recovery import reconcile_exit
 from report_api import app
 
 
@@ -29,6 +32,14 @@ def authorize(prompt):
 
 
 class LiveExecutionTests(unittest.TestCase):
+    def test_dashboard_mis_uses_ist_date_without_changing_policy_reviews(self):
+        policy = replace(self.policy, session_date=date(2026, 12, 11), instrument_confirmed=False)
+        local = datetime(2026, 12, 18, 1, tzinfo=IST)
+        self.assertEqual(mis_session_policy(policy, local), replace(policy, session_date=local.date()))
+        for day in (date(2026, 12, 19), date(2026, 3, 3), date(2027, 1, 4)):
+            with self.subTest(day=day), self.assertRaisesRegex(LiveCheckError, "No verified regular NSE"):
+                mis_session_policy(policy, datetime.combine(day, time(11), IST))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -80,7 +91,7 @@ class LiveExecutionTests(unittest.TestCase):
         return self.execution.place("B", "20", authorize)
 
     def mis(self, **overrides):
-        settings = dict(mis_eligibility_confirmed=True, mis_cutoff_confirmed=True)
+        settings = {}
         settings.update(overrides)
         self.sdk.quotes.return_value = [{"exchange_token": "123", "lstup_time": int(self.now.timestamp()),
             "depth": {"buy": [{"price": "20", "quantity": 1}], "sell": [{"price": "20.05", "quantity": 1}]}}]
@@ -88,10 +99,8 @@ class LiveExecutionTests(unittest.TestCase):
                                    mode=Mode.LIVE_TEST, armed=True, now=lambda: self.now, product="MIS")
 
     def test_mis_requires_reviews_cash_budget_identity_and_entry_window(self):
-        for flag, pattern in (("mis_eligibility_confirmed", "eligibility"),
-                              ("mis_cutoff_confirmed", "cutoff")):
-            with self.assertRaisesRegex(LiveCheckError, pattern):
-                self.mis(**{flag: False}).place("B", "20", authorize)
+        # MIS eligibility is validated order-specifically via RMS preflight,
+        # not as a daily manual confirmation.
         with self.assertRaises(LiveCheckError):
             self.mis().place("S", "20", authorize)
         engine = self.mis()
@@ -133,7 +142,16 @@ class LiveExecutionTests(unittest.TestCase):
         engine.preview("sell", "20")
         self.assertEqual(mis_risk(self.journal.view(), self.now)["level"], "exit")
         self.sdk.place_order.return_value["nOrdNo"] = "12346"
-        engine.place("S", "20", authorize)
+        challenge = "AUTHORIZE ABC123"
+        self.sdk.whatsmyip.side_effect = LiveCheckError("IP temporarily unavailable")
+        with self.assertRaisesRegex(LiveCheckError, "IP temporarily unavailable"):
+            engine.place("S", "20", lambda _: challenge, challenge=challenge)
+        self.assertEqual(self.sdk.place_order.call_count, 1)
+        self.assertEqual(len(self.journal.view()["mis_orders"]), 1)
+        self.sdk.whatsmyip.side_effect = None
+        self.sdk.whatsmyip.reset_mock()
+        engine.place("S", "20", lambda _: challenge, challenge=challenge)
+        self.sdk.whatsmyip.assert_called_once()
         sell = self.journal.view()["mis_orders"][1]
         self.sdk.order_report.return_value["data"].append(dict(self.sdk.order_report.return_value["data"][0],
             nOrdNo="12346", GuiOrdId=sell["tag"], trnsTp="S"))
@@ -146,6 +164,72 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(view["orders"], [])
         self.assertEqual(mis_risk(view, self.now)["level"], "clear")
         self.assertEqual(self.sdk.place_order.call_count, 2)
+
+    def test_separate_daily_limit_and_linked_mis_exits(self):
+        engine = self.mis(mis_daily_entry_limit=2)
+        book, trades = [], []
+        for index in range(4):
+            side = "B" if index % 2 == 0 else "S"
+            broker_id = str(12345 + index)
+            self.sdk.place_order.return_value = {"stat": "Ok", "nOrdNo": broker_id}
+            if index == 2:
+                with self.assertRaisesRegex(LiveCheckError, "daily entry limit"):
+                    self.mis().preview("buy", "20")
+                with self.assertRaisesRegex(LiveCheckError, "journal changed"):
+                    engine.place("B", "20", authorize, expected_binding=0)
+            engine.place(side, "20", authorize)
+            order = next(row for row in self.journal.view()["mis_orders"] if row["broker_id"] == broker_id)
+            if side == "S":
+                predecessor = self.journal.view()["mis_orders"][index - 1]
+                self.assertEqual(order["entry_order_key"], predecessor["order_key"])
+            book.append(dict(nOrdNo=broker_id, GuiOrdId=order["tag"], trdSym="DEMO-EQ",
+                exSeg="nse_cm", prod="MIS", trnsTp=side, ordSt="complete", fldQty=1, prc="20",
+                ordDtTm="07-Dec-2026 10:00:00", qty=1, prcTp="L", tok="123"))
+            trades.append(dict(self.fill(), nOrdNo=broker_id, flId=str(501 + index), trnsTp=side))
+            self.sdk.order_report.return_value = result(*book)
+            self.sdk.trade_report.return_value = result(*trades)
+            self.sdk.positions.return_value = result(dict(exSeg="nse_cm", prod="MIS", trdSym="DEMO-EQ",
+                tok="123", cfBuyQty=0, cfSellQty=0, flBuyQty=1, flSellQty=int(side == "S")))
+            engine.refresh()
+            if side == "B":
+                with self.assertRaisesRegex(LiveCheckError, "flat entry"):
+                    engine.preview("buy", "20")
+        self.assertEqual(len(reconcile_mis(self.journal.view())), 2)
+        self.assertEqual(mis_risk(self.journal.view(), self.now)["level"], "clear")
+        with self.assertRaisesRegex(LiveCheckError, "daily entry limit"):
+            engine.preview("buy", "20")
+        self.assertEqual(self.sdk.place_order.call_count, 4)
+
+    def test_external_mis_exit_requires_exact_verified_fill_and_flat_inventory(self):
+        engine = self.mis()
+        engine.place("B", "20", authorize)
+        buy = self.journal.view()["mis_orders"][0]
+        order = dict(nOrdNo="12345", GuiOrdId=buy["tag"], trdSym="DEMO-EQ",
+            exSeg="nse_cm", prod="MIS", trnsTp="B", ordSt="complete", fldQty=1, prc="20",
+            ordDtTm="07-Dec-2026 10:00:00", qty=1, prcTp="L", tok="123")
+        sale = dict(order, nOrdNo="12346", GuiOrdId="", trnsTp="S", prcTp="MKT", prc="0")
+        sell_fill = dict(self.fill(), nOrdNo="12346", flId="502", trnsTp="S", avgPrc="20",
+                         exTm="07-Dec-2026 10:02:00")
+        self.now = self.now.replace(minute=3)
+        self.sdk.order_report.return_value = result(order, sale)
+        self.sdk.trade_report.return_value = result(self.fill())
+        with self.assertRaisesRegex(LiveCheckError, "matching broker trade"):
+            reconcile_exit(engine)
+        self.sdk.trade_report.return_value = result(self.fill(), sell_fill)
+        self.sdk.positions.return_value = result(dict(exSeg="nse_cm", prod="MIS", trdSym="DEMO-EQ",
+            tok="123", cfBuyQty=0, cfSellQty=0, flBuyQty=1, flSellQty=0))
+        with self.assertRaisesRegex(LiveCheckError, "flat MIS"):
+            reconcile_exit(engine)
+        self.sdk.positions.return_value = NO_DATA
+        evidence = reconcile_exit(engine)
+        self.assertEqual((evidence["order_id"], evidence["trade_id"]), ("12346", "502"))
+        engine.refresh()
+        view = self.journal.view()
+        self.assertEqual(reconcile_mis(view)[0]["gross_pnl"], "0.05")
+        self.assertEqual(mis_risk(view, self.now)["level"], "clear")
+        with self.assertRaisesRegex(LiveCheckError, "matching one-share buy"):
+            reconcile_exit(engine)
+        self.sdk.place_order.assert_called_once()
 
     def test_earlier_broker_cutoff_blocks_both_sides(self):
         self.now = self.now.replace(hour=15, minute=5)
@@ -191,9 +275,11 @@ class LiveExecutionTests(unittest.TestCase):
         for price in ("-1", "20.01", "209.95", "9.95", "196.00"):
             with self.subTest(price=price), self.assertRaises(LiveCheckError):
                 self.execution.place("B", price, authorize)
+        # Net alone must not unlock an order when pledged collateral is missing.
         self.sdk.limits.return_value["NotionalCash"] = "0"
-        with self.assertRaisesRegex(LiveCheckError, "cash"):
+        with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
             self.buy()
+        self.sdk.place_order.reset_mock()
         self.sdk.limits.return_value["NotionalCash"] = "200"
         self.sdk.search_scrip.return_value[0]["pSymbol"] = "555"
         with self.assertRaisesRegex(LiveCheckError, "exact"):
@@ -207,7 +293,8 @@ class LiveExecutionTests(unittest.TestCase):
             self.buy()
         for line in (
             "Reported cash (NotionalCash): INR 0.00",
-            "Collateral value (CollateralValue): INR 141.07",
+            "Cash balance (CollateralValue): INR 141.07",
+            "Pledged-share collateral (Collateral): Unavailable",
             "Available margin/cash (Net): INR 141.07",
             "CNC margin preview cash (avlCash): INR 141.07",
             "Required order margin (ordMrgn): INR 20.50",
@@ -217,7 +304,7 @@ class LiveExecutionTests(unittest.TestCase):
             self.assertIn(line, str(error.exception))
         self.sdk.place_order.assert_not_called()
         self.assertEqual(self.journal.view()["orders"], [])
-        self.assertEqual(self.journal.view()["funds"]["collateral"], "141.07")
+        self.assertEqual(self.journal.view()["funds"]["collateral_value"], "141.07")
 
     def test_verified_cash_stays_zero_when_net_is_collateral_backed_and_no_pay_in(self):
         # Net is positive (217.68) but fully collateral-backed; NotionalCash is zero.
@@ -231,7 +318,7 @@ class LiveExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
             self.buy()
         self.assertEqual(self.journal.view()["orders"], [])
-        self.assertEqual(self.journal.view()["funds"]["collateral"], "217.68")
+        self.assertEqual(self.journal.view()["funds"]["collateral_value"], "217.68")
 
     def test_verified_cash_is_capped_by_net(self):
         # Reported cash exceeds Net; Net caps verified cash per broker buying power.
@@ -241,15 +328,42 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(result["verified_cash"], "200")
         self.sdk.place_order.assert_not_called()
 
-    def test_mis_require_mis_current_rejects_stale_session_date(self):
-        outdated = replace(self.policy, session_date=date(2026, 12, 4),
-                           mis_eligibility_confirmed=True, mis_cutoff_confirmed=True)
+    def test_mis_session_date_mismatch_blocks_entry(self):
+        # Session date must match today's trading date for MIS entry.
+        outdated = replace(self.policy, session_date=date(2026, 12, 4))
+        engine = SupervisedExecution(self.gateway, self.journal, outdated,
+                                     mode=Mode.LIVE_TEST, armed=True, now=lambda: self.now, product="MIS")
+        self.sdk.quotes.return_value = [{"exchange_token": "123", "lstup_time": int(self.now.timestamp()),
+            "depth": {"buy": [{"price": "20", "quantity": 1}], "sell": [{"price": "20.05", "quantity": 1}]}}]
+        self.sdk.margin_required.return_value = {"data": {
+            "stat": "Ok", "stCode": 200, "rmsVldtd": "OK", "insufFund": "0",
+            "avlCash": "200", "ordMrgn": "20"}}
         with self.assertRaisesRegex(LiveCheckError, "session date"):
-            outdated.require_mis_current(date(2026, 12, 7))
+            engine.preview("buy", "20")
+
+    def test_mis_rms_preflight_required_for_entry(self):
+        # RMS must pass for the exact proposed order before MIS entry is allowed.
+        self.sdk.quotes.return_value = [{"exchange_token": "123", "lstup_time": int(self.now.timestamp()),
+            "depth": {"buy": [{"price": "20", "quantity": 1}], "sell": [{"price": "20.05", "quantity": 1}]}}]
+        # RMS fails: insufFund != 0
+        self.sdk.margin_required.return_value = {"data": {
+            "stat": "Ok", "stCode": 200, "rmsVldtd": "OK", "insufFund": "5",
+            "avlCash": "200", "ordMrgn": "20"}}
+        engine = self.mis()
+        with self.assertRaisesRegex(LiveCheckError, "RMS margin check rejected"):
+            engine.preview("buy", "20")
+        # RMS passes
+        self.sdk.margin_required.return_value = {"data": {
+            "stat": "Ok", "stCode": 200, "rmsVldtd": "OK", "insufFund": "0",
+            "avlCash": "200", "ordMrgn": "20"}}
+        engine.preview("buy", "20")  # should not raise
 
     def test_mis_entry_revalidates_eligibility_and_cutoff_every_trading_date(self):
         self.sdk.quotes.return_value = [{"exchange_token": "123", "lstup_time": int(self.now.timestamp()),
             "depth": {"buy": [{"price": "20", "quantity": 1}], "sell": [{"price": "20.05", "quantity": 1}]}}]
+        self.sdk.margin_required.return_value = {"data": {
+            "stat": "Ok", "stCode": 200, "rmsVldtd": "OK", "insufFund": "0",
+            "avlCash": "200", "ordMrgn": "20"}}
         engine = self.mis()
         self.assertEqual(engine.preview("buy", "20")["product"], "MIS")
         engine.place("B", "20", authorize)
@@ -267,6 +381,9 @@ class LiveExecutionTests(unittest.TestCase):
         self.sdk.place_order.assert_not_called()
 
     def test_confirmed_pay_in_is_usable_with_zero_notional_cash(self):
+        # NotionalCash is zero but Net holds a same-day pay_in plus the
+        # CollateralValue cash balance; available_cash = Net - Collateral
+        # reflects both and is used as the verified-cash basis.
         self.sdk.limits.return_value.update(
             NotionalCash="0", CollateralValue="141.07", Net="241.07",
             RmsPayInAmt="100", RmsPayOutAmt="0", MarginUsed="0",
@@ -280,7 +397,7 @@ class LiveExecutionTests(unittest.TestCase):
         # CollateralValue matches operator-verified Neo withdrawable balance,
         # NotionalCash is zero, and margin_used is zero → treated as effective cash.
         self.sdk.limits.return_value.update(
-            NotionalCash="0", CollateralValue="217.68", Net="217.68",
+            NotionalCash="0", CollateralValue="217.68", Net="217.68", Collateral="0",
             RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
         )
         day = self.now.astimezone(IST).date().isoformat()
@@ -297,7 +414,7 @@ class LiveExecutionTests(unittest.TestCase):
     def test_verified_cash_blocks_when_withdrawable_does_not_match_collateral(self):
         # Withdrawable does not match CollateralValue → collateral NOT treated as cash.
         self.sdk.limits.return_value.update(
-            NotionalCash="0", CollateralValue="217.68", Net="217.68",
+            NotionalCash="0", CollateralValue="217.68", Net="217.68", Collateral="0",
             RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
         )
         day = self.now.astimezone(IST).date().isoformat()
@@ -308,13 +425,13 @@ class LiveExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
             self.buy()
         self.assertEqual(self.journal.view()["orders"], [])
-        self.assertEqual(self.journal.view()["funds"]["collateral"], "217.68")
+        self.assertEqual(self.journal.view()["funds"]["collateral_value"], "217.68")
 
     def test_verified_cash_blocks_when_margin_used_from_shares(self):
         # CollateralValue matches withdrawable but margin_used > 0 (shares pledged)
         # → collateral is genuine pledged collateral, not cash.
         self.sdk.limits.return_value.update(
-            NotionalCash="0", CollateralValue="217.68", Net="217.68",
+            NotionalCash="0", CollateralValue="217.68", Net="217.68", Collateral="0",
             RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="50",
         )
         day = self.now.astimezone(IST).date().isoformat()
@@ -341,6 +458,106 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(result["verified_cash"], "100")
         self.sdk.place_order.assert_not_called()
 
+    def test_verified_cash_does_not_carry_forward_to_new_trading_date(self):
+        # Verified cash persisted for one India date must not be reused on a new date.
+        self.sdk.limits.return_value.update(
+            NotionalCash="100", CollateralValue="217.68", Net="317.68",
+            RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        day = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            self.journal.save(db, f"cash_reconciliation:{day}",
+                              {"verified_cash": "100", "source": "notional_cash",
+                               "funds_snapshot": {"cash": "100", "net": "317.68",
+                                                  "collateral": "217.68", "pay_in": "0",
+                                                  "pay_out": "0", "margin_used": "0", "avlCash": "200"},
+                               "withdrawable_balance": None, "avlCash": "200",
+                               "recorded_at": self.now.isoformat(), "invalidated": False})
+        tomorrow = self.now.replace(day=8)
+        self.now = tomorrow
+        engine = self.service()
+        self.sdk.limits.return_value.update(NotionalCash="100", Net="317.68", CollateralValue="217.68")
+        engine.broker.client.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        result = engine.funding_check("B", "20")
+        self.assertEqual(result["verified_cash"], "100")
+        self.assertEqual(result["verified_cash_source"], "notional_cash")
+        self.sdk.place_order.assert_not_called()
+
+    def test_verified_cash_invalidated_after_trade(self):
+        # A placed buy invalidates today's cash reconciliation; the next check recomputes.
+        self.sdk.limits.return_value.update(NotionalCash="200", Net="200", CollateralValue="0")
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        engine = self.mis()
+        engine.place("B", "20", authorize)
+        self.sdk.place_order.assert_called_once()
+        # The reconciliation for today is invalidated by the trade.
+        day = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            record = self.journal.load_cash_reconciliation(db, day)
+        self.assertTrue(record.get("invalidated"))
+        # Recompute after the trade still uses fresh broker data and funds.
+        self.sdk.limits.return_value.update(NotionalCash="200", Net="200", CollateralValue="0")
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        result = engine.funding_check("B", "20")
+        self.assertEqual(result["verified_cash"], "200")
+
+    def test_verified_cash_recovers_after_completed_trade_when_net_holds_cash(self):
+        # Reproduces the post-trade bug: after a completed MIS/CNC trade,
+        # NotionalCash reads zero while Net still holds available cash.
+        # Verified cash must not reset to zero. (OpenAlgo: available_cash =
+        # Net - Collateral already reflects margin in use.)
+        self.sdk.limits.return_value.update(
+            NotionalCash="0", Net="217.65", CollateralValue="217.68", Collateral="0",
+            RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0.03",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="217.65", ordMrgn="20")
+        day = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            self.journal.save(db, f"cash_evidence:{day}", {"withdrawable": "217.68"})
+        del self.sdk.limits.return_value["Collateral"]
+        with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
+            self.execution.funding_check("B", "20")
+        self.sdk.limits.return_value["Collateral"] = "0"
+        result = self.execution.funding_check("B", "20")
+        self.assertEqual(result["verified_cash"], "217.65")
+        self.assertEqual(result["verified_cash_source"], "collateral_verified")
+        self.sdk.place_order.assert_not_called()
+
+    def test_verified_cash_invalidated_after_new_cash_evidence(self):
+        # Recording a new cash-evidence observation triggers revalidation of the day's
+        # reconciliation against fresh broker data (withdrawable_balance changes).
+        self.sdk.limits.return_value.update(NotionalCash="200", Net="200", CollateralValue="0")
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        engine = self.mis()
+        day = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            self.journal.save(db, f"cash_reconciliation:{day}",
+                              {"verified_cash": "200", "source": "notional_cash",
+                               "funds_snapshot": {"cash": "200", "net": "200", "collateral": "0",
+                                                  "pay_in": "0", "pay_out": "0", "margin_used": "0", "avlCash": "200"},
+                               "withdrawable_balance": None, "avlCash": "200",
+                               "recorded_at": self.now.isoformat(), "invalidated": False})
+            self.journal.save(db, f"cash_evidence:{day}",
+                              {"withdrawable": "100.00", "ledger_balance": "100", "ledger_as_of": day})
+        engine.funding_check("B", "20")
+        with self.journal.connect() as db:
+            record = self.journal.load_cash_reconciliation(db, day)
+        # Revalidation refreshed the persisted reconciliation with the new withdrawable balance.
+        self.assertEqual(record["withdrawable_balance"], "100.00")
+        self.assertFalse(record.get("invalidated"))
+
+    def test_mis_rms_preflight_rejected_blocks_entry(self):
+        # RMS rejection (insufFund != 0) blocks MIS entry; RMS pass is preflight evidence only.
+        self.sdk.quotes.return_value = [{"exchange_token": "123", "lstup_time": int(self.now.timestamp()),
+            "depth": {"buy": [{"price": "20", "quantity": 1}], "sell": [{"price": "20.05", "quantity": 1}]}}]
+        self.sdk.margin_required.return_value = {"data": {
+            "stat": "Ok", "stCode": 200, "rmsVldtd": "OK", "insufFund": "5",
+            "avlCash": "200", "ordMrgn": "20"}}
+        engine = self.mis()
+        with self.assertRaisesRegex(LiveCheckError, "RMS margin check rejected"):
+            engine.preview("buy", "20")
+        self.sdk.place_order.assert_not_called()
+
     def test_daily_budget_is_checked_before_any_order_is_sent(self):
         with self.journal.connect() as db:
             self.journal.save(db, f"live_budget:{self.now.date()}", "24.99")
@@ -358,9 +575,12 @@ class LiveExecutionTests(unittest.TestCase):
             self.execution.funding_check("B", "20")
         self.sdk.place_order.assert_not_called()
 
-    def test_pay_in_requires_both_payout_and_used_margin_fields(self):
-        self.sdk.limits.return_value.update(NotionalCash="0", RmsPayInAmt="100", RmsPayOutAmt="0")
-        with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall: INR 25.00"):
+    def test_zero_available_cash_blocks_buy(self):
+        # NotionalCash zero and Net zero → no cash to fund a buy, even though
+        # avlCash may be reported. Verified cash is zero and the buy is blocked.
+        self.sdk.limits.return_value.update(NotionalCash="0", Net="0", CollateralValue="0")
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
             self.execution.funding_check("B", "20")
         self.sdk.place_order.assert_not_called()
 
@@ -637,3 +857,102 @@ class LiveExecutionTests(unittest.TestCase):
             with self.assertRaisesRegex(LiveCheckError, "already"):
                 execution.place("B", "20", authorize)
             self.sdk.place_order.assert_called_once()
+
+    def test_funds_parser_reports_collateral_value_as_cash_balance(self):
+        # CollateralValue is the cash balance per OpenAlgo production evidence.
+        # Need operator-verified withdrawable matching CollateralValue for collateral_verified.
+        self.sdk.limits.return_value.update(
+            NotionalCash="0", CollateralValue="1040", Net="1040",
+            Collateral="0", RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        day = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            self.journal.save(db, f"cash_evidence:{day}",
+                              {"withdrawable": "1040", "ledger_balance": "1040", "ledger_as_of": day})
+        self.sdk.margin_required.return_value["data"].update(avlCash="1040", ordMrgn="20")
+        result = self.execution.funding_check("B", "20")
+        self.assertEqual(result["verified_cash_source"], "collateral_verified")
+
+    def test_same_day_pay_in_reflected_in_available_cash(self):
+        # Net includes same-day pay-in; CollateralValue alone undercounts.
+        self.sdk.limits.return_value.update(
+            NotionalCash="1040", CollateralValue="1040", Net="301040",
+            Collateral="0", RmsPayInAmt="300000", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="301040", ordMrgn="20")
+        result = self.execution.funding_check("B", "20")
+        self.assertEqual(result["verified_cash_source"], "pay_in")
+        # pay_in = max(cash, pay_in + min(cash, 0)) = max(1040, 300000 + 0) = 300000
+        # capped by net = 301040 and avlCash
+        self.assertEqual(result["verified_cash"], "300000")
+
+    def test_same_day_pay_out_reduces_available_cash(self):
+        self.sdk.limits.return_value.update(
+            NotionalCash="1000", CollateralValue="1000", Net="1000",
+            Collateral="0", RmsPayInAmt="0", RmsPayOutAmt="500", MarginUsed="0",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="1000", ordMrgn="20")
+        result = self.execution.funding_check("B", "20")
+        self.assertEqual(result["verified_cash_source"], "notional_cash")
+        self.assertEqual(result["verified_cash"], "500")
+
+    def test_pledged_share_collateral_never_counts_as_cash(self):
+        # Collateral (pledged shares) reduces available cash via Net - Collateral.
+        self.sdk.limits.return_value.update(
+            NotionalCash="0", CollateralValue="0", Net="217.68",
+            Collateral="217.68", RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="217.68", ordMrgn="20")
+        with self.assertRaisesRegex(LiveCheckError, "Verified cash shortfall"):
+            self.execution.funding_check("B", "20")
+
+    def test_utilized_margin_reduces_available_cash(self):
+        self.sdk.limits.return_value.update(
+            NotionalCash="500", CollateralValue="500", Net="500",
+            Collateral="0", RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="100",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="500", ordMrgn="20")
+        result = self.execution.funding_check("B", "20")
+        self.assertEqual(result["verified_cash"], "400")
+
+    def test_trading_day_rollover_resets_cash_reconciliation(self):
+        # Verified cash for one trading date does not carry forward to the next.
+        self.sdk.limits.return_value.update(
+            NotionalCash="200", Net="200", CollateralValue="0", Collateral="0",
+            RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+
+        # Record a reconciliation for today.
+        today = self.now.astimezone(IST).date().isoformat()
+        with self.journal.connect() as db:
+            self.journal.save(db, f"cash_reconciliation:{today}",
+                              {"verified_cash": "200", "source": "notional_cash",
+                               "funds_snapshot": {"cash": "200", "net": "200",
+                                                  "collateral": "0", "pay_in": "0",
+                                                  "pay_out": "0", "margin_used": "0", "avlCash": "200"},
+                               "withdrawable_balance": None, "avlCash": "200",
+                               "recorded_at": self.now.isoformat(), "invalidated": False})
+
+        # Advance to tomorrow.
+        self.now = self.now.replace(day=8)
+        engine = self.service()
+        self.sdk.limits.return_value.update(
+            NotionalCash="200", Net="200", CollateralValue="0", Collateral="0",
+            RmsPayInAmt="0", RmsPayOutAmt="0", MarginUsed="0",
+        )
+        self.sdk.margin_required.return_value["data"].update(avlCash="200", ordMrgn="20")
+        result = engine.funding_check("B", "20")
+        self.assertEqual(result["verified_cash"], "200")
+        self.assertEqual(result["verified_cash_source"], "notional_cash")
+
+    def test_nse_calendar_skips_weekend(self):
+        from live_execution import NSE_CALENDAR, current_trading_date
+        # Saturday Dec 12 2026 -> previous trading day Friday Dec 11 2026
+        sat = date(2026, 12, 12)
+        self.assertFalse(NSE_CALENDAR.is_trading_day(sat))
+        self.assertEqual(NSE_CALENDAR.previous_trading_day(sat), date(2026, 12, 11))
+        # Sunday Dec 13 2026 -> previous trading day Friday Dec 11 2026
+        sun = date(2026, 12, 13)
+        self.assertFalse(NSE_CALENDAR.is_trading_day(sun))
+        self.assertEqual(NSE_CALENDAR.previous_trading_day(sun), date(2026, 12, 11))

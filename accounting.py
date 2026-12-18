@@ -103,19 +103,31 @@ def reconcile_cnc(view):
     return result
 
 
+def _mis_pairs(orders):
+    for day in sorted({row["trade_date"] for row in orders}, reverse=True):
+        daily = [row for row in orders if row["trade_date"] == day]
+        entries = {row.get("order_key"): row for row in daily if row["side"] == "B"}
+        for sell in (row for row in daily if row["side"] == "S"):
+            entry = sell.get("entry_order_key")
+            if entry is None:
+                # Read-only views of old databases may predate the migration.
+                pair = _pair(daily, "MIS")
+            else:
+                pair = _pair([entries[entry], sell], "MIS") if entry in entries else None
+            if pair:
+                yield day, pair
+
+
 def reconcile_mis(view):
     results = []
     orders = view.get("mis_orders", [])
-    for day in sorted({row["trade_date"] for row in orders}, reverse=True):
-        pair = _pair([row for row in orders if row["trade_date"] == day], "MIS")
-        if not pair:
-            continue
+    for day, pair in _mis_pairs(orders):
         buy, sell = [order["fills"][0] for order in pair]
         gross = number(sell["price"]) - number(buy["price"])
         charges = None
         if all(fill.get("charges") is not None for fill in (buy, sell)):
             charges = number(buy["charges"]) + number(sell["charges"])
-        results.append({"trade_date": day, "gross_pnl": money(gross),
+        results.append({"trade_date": day, "symbol": pair[0]["symbol"], "gross_pnl": money(gross),
                         "actual_charges": money(charges) if charges is not None else None,
                         "net_pnl": money(gross - charges) if charges is not None else None})
     return results
@@ -135,8 +147,13 @@ def record_statement_charges(journal, *, buy_fill, sell_fill, buy_note, sell_not
         for order in orders:
             order["fills"] = [dict(row) for row in db.execute(
                 "SELECT * FROM fills WHERE order_key=?", (order["order_key"],))]
-        pair = _pair([o for o in orders if o.get("product", "CNC") == product
-                      and (product == "CNC" or o["trade_date"] == trade_date)], product)
+        selected = [o for o in orders if o.get("product", "CNC") == product
+                    and (product == "CNC" or o["trade_date"] == trade_date)]
+        if product == "MIS":
+            pair = next((pair for _, pair in _mis_pairs(selected)
+                         if [o["fills"][0]["fill_id"] for o in pair] == [buy_fill, sell_fill]), None)
+        else:
+            pair = _pair(selected)
         if not pair or [o["fills"][0]["fill_id"] for o in pair] != [buy_fill, sell_fill]:
             raise ValueError("Match both completed fills to their contract notes first.")
         gross = number(pair[1]["fills"][0]["price"]) - number(pair[0]["fills"][0]["price"])
@@ -144,8 +161,13 @@ def record_statement_charges(journal, *, buy_fill, sell_fill, buy_note, sell_not
             raise ValueError("Ledger net disagrees with gross proceeds less the supplied charges.")
         evidence = dict(buy_fill=buy_fill, sell_fill=sell_fill, buy_note=money(buy_fee),
                         sell_note=money(sell_fee), ledger_extra=money(extra), ledger_net=money(net))
-        key = "cnc_statement_reconciliation" if product == "CNC" else f"mis_statement_reconciliation:{trade_date}"
+        key = ("cnc_statement_reconciliation" if product == "CNC"
+               else f"mis_statement_reconciliation:{pair[0]['order_key']}")
         prior = journal.setting(db, key)
+        if prior is None and product == "MIS":
+            legacy = journal.setting(db, f"mis_statement_reconciliation:{trade_date}")
+            if legacy and legacy["amounts"]["buy_fill"] == buy_fill:
+                prior = legacy
         if prior and prior["amounts"] != evidence:
             raise ValueError("Existing statement reconciliation differs. Review the records.")
         for order, fee in zip(pair, (buy_fee, sell_fee + extra)):

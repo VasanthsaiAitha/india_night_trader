@@ -71,6 +71,25 @@ class DashboardBackendTests(unittest.TestCase):
     def approval(review):
         return {"preview_id": review["preview_id"], "confirmation": review["challenge"]}
 
+    def test_alternate_mis_preview_binds_reviewed_symbol_without_nested_transaction(self):
+        self.prepare_orders()
+        path = self.root / "mis" / "ALT-EQ.json"
+        path.parent.mkdir()
+        config = json.loads(self.policy.read_bytes())
+        config.update(symbol="ALT-EQ", instrument_token="456")
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.sdk.search_scrip.return_value = [
+            dict(self.sdk.search_scrip.return_value[0], pTrdSymbol="ALT-EQ", pSymbol="456")
+        ]
+        self.sdk.quotes.return_value[0]["exchange_token"] = "456"
+        with patch.dict(os.environ, NIGHT_TRADER_ENABLE_LIVE_TEST="YES"):
+            review = dashboard_orders.preview(self.service, dict(product="MIS", action="buy",
+                                                                 symbol="ALT-EQ", limit="20.00"))
+        self.assertEqual(review["details"]["symbol"], "ALT-EQ")
+        with self.journal.connect(read_only=True) as db:
+            self.assertEqual(self.journal.setting(db, "mis_tokens"), {"ALT-EQ": "456"})
+        self.sdk.place_order.assert_not_called()
+
     def test_dashboard_order_routes_default_lock_origin_and_one_use(self):
         order = self.prepare_orders()
         headers = {"X-Night-Trader-Dashboard": "1", "Origin": "http://localhost"}
@@ -188,9 +207,10 @@ class DashboardBackendTests(unittest.TestCase):
     def test_dashboard_login_refresh_and_budget_reuse_one_broker_session(self):
         result = self.service.sign_in("123456")
         self.assertEqual(result["available_cash"], "600")
+        self.assertEqual(result["available_cash_source"], "pay_in")
         self.assertEqual(self.service.refresh()["net_funds"], "1200")
         self.assertEqual(self.service.set_budget("500")["capital"]["allocated"], "500")
-        self.sdk.limits.return_value.update(RmsPayInAmt="0", CollateralValue="1200")
+        self.sdk.limits.return_value.update(RmsPayInAmt="0", CollateralValue="1200", Collateral="0")
         # Record operator-verified Neo withdrawable balance matching CollateralValue.
         self.service.record_cash_evidence({
             "withdrawable": "1200.00", "ledger_balance": "1200", "ledger_as_of": "2026-12-08",
@@ -199,7 +219,8 @@ class DashboardBackendTests(unittest.TestCase):
         self.assertEqual(status["capital"]["allocated"], "1000")
         self.assertEqual(status["available_cash"], "1200")
         self.assertEqual(status["available_cash_source"], "collateral_verified")
-        self.assertEqual(status["reported_collateral"], "1200")
+        # The broker explicitly reports zero pledged-share collateral.
+        self.assertEqual(status["reported_collateral"], "0")
         self.sdk.limits.return_value.update(Net="900")
         with self.assertRaisesRegex(LiveCheckError, "Budget exceeds broker buying power"):
             self.service.set_budget("1000")
@@ -211,7 +232,7 @@ class DashboardBackendTests(unittest.TestCase):
 
     def test_withdrawable_and_ledger_are_evidence_only(self):
         self.service.sign_in("123456")
-        self.sdk.limits.return_value.update(NotionalCash="0", RmsPayInAmt="0", CollateralValue="130", Net="130")
+        self.sdk.limits.return_value.update(NotionalCash="0", RmsPayInAmt="0", CollateralValue="130", Net="130", Collateral="0")
         self.assertEqual(self.service.record_cash_evidence({"withdrawable": "130.00"})["cash_reconciliation"]["status"], "awaiting_ledger")
         day = self.service.now().date().isoformat()
         evidence = {"withdrawable": "130.00", "ledger_balance": "130", "ledger_as_of": day}

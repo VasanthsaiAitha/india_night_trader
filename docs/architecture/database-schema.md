@@ -30,3 +30,11 @@ Live prices and charges use decimal text. Complete actual charges are not availa
 The first writable journal connection transactionally migrates legacy orders as CNC, preserving fills, actions and settings. Read-only views support the original schema. Back up before upgrading and close older processes. Settings also retain separate MIS positions, their refresh timestamp and optional CNC statement evidence. Dashboard challenges live only in backend memory.
 
 Statement evidence is stored under `cnc_statement_reconciliation` or `mis_statement_reconciliation:<India date>` in settings. Matched charges are written to the corresponding fills in the same transaction.
+
+## MIS entry limits and duplicate orders
+
+MIS exits use entry_order_key, a self-reference to the covered entry, with a unique index for at most one exit intent per entry. Migration links old same-day and same-symbol pairs before dropping the former day-and-side index. The durable order tag and broker order ID remain unique. CNC restrictions are unchanged.
+
+## External MIS exit reconciliation
+
+An imported external MIS exit uses a reserved local tag prefix, a unique broker order ID and the existing entry_order_key association. The sell and its broker fill are recorded in one transaction. A conflicting or already matched exit is not imported again.

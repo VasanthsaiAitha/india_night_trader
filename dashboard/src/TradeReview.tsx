@@ -35,7 +35,7 @@ export function QuoteLookup() {
 }
 
 export type IntradayResult = {
-  trade_date: string; gross_pnl: string; actual_charges: string | null; net_pnl: string | null;
+  trade_date: string; symbol?: string; gross_pnl: string; actual_charges: string | null; net_pnl: string | null;
 };
 
 export function Statements({ results }: { results: IntradayResult[] }) {
@@ -57,7 +57,7 @@ export function Statements({ results }: { results: IntradayResult[] }) {
     }
   }
   return <Card title="Statement reconciliation">
-    {results.map(row => <p key={row.trade_date}>MIS {row.trade_date} · Gross ₹{row.gross_pnl} ·
+    {results.map((row, index) => <p key={`${row.trade_date}-${index}`}>MIS {row.trade_date} {row.symbol} · Gross ₹{row.gross_pnl} ·
       Charges {row.actual_charges === null ? 'pending' : '₹' + row.actual_charges} ·
       Net {row.net_pnl === null ? 'pending' : '₹' + row.net_pnl}</p>)}
     <details><summary>Record actual charges from contract notes and cash ledger</summary>

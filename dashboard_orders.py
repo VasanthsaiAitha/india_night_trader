@@ -9,11 +9,18 @@ from datetime import datetime, timedelta
 
 from accounting import estimate_charges
 from kotak_live import LiveCheckError, amount
-from live_execution import IST, Mode, Policy, SupervisedExecution
+from live_execution import IST, NSE_CALENDAR, Mode, Policy, SupervisedExecution
 
 
 def writes_enabled():
     return os.environ.get("NIGHT_TRADER_ENABLE_LIVE_TEST") == "YES"
+
+
+def mis_session_policy(policy, now):
+    day = now.astimezone(IST).date()
+    if day.year != 2026 or not NSE_CALENDAR.is_trading_day(day):
+        raise LiveCheckError("No verified regular NSE cash session for today's IST date.")
+    return replace(policy, session_date=day)
 
 
 @dataclass(frozen=True)
@@ -26,6 +33,7 @@ class Review:
     action: str
     limit: str | None
     order_id: str | None
+    intent_binding: int | str | None = None
 
 
 def execution(service, product, symbol=None):
@@ -49,7 +57,6 @@ def execution(service, product, symbol=None):
             raise LiveCheckError("MIS instrument policy conflicts with the account policy.")
         gateway.verify_instrument(symbol, selected.token, selected.tick)
         with service.journal.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
             identity = service.journal.setting(db, "identity")
             if not identity or identity[1:3] != [policy.symbol, policy.token]:
                 raise LiveCheckError("Account journal mismatch.")
@@ -58,8 +65,11 @@ def execution(service, product, symbol=None):
                 raise LiveCheckError("Conflicting historical instrument mapping.")
             tokens[symbol] = selected.token
             service.journal.save(db, "mis_tokens", tokens)
-        policy = selected
-    day = service.now().astimezone(IST).date().isoformat()
+        policy = replace(selected, mis_daily_entry_limit=policy.mis_daily_entry_limit)
+    now = service.now()
+    if product == "MIS":
+        policy = mis_session_policy(policy, now)
+    day = now.astimezone(IST).date().isoformat()
     with service.journal.connect(read_only=True) as db:
         allocation = service.journal.setting(db, f"live_budget:{day}", str(policy.budget))
     return SupervisedExecution(gateway, service.journal, replace(policy, budget=amount(allocation)),
@@ -102,7 +112,8 @@ def preview(service, payload):
             if side == "B":
                 details["estimated_total_cost"] = str(-amount(fees["net_proceeds"]))
         review = Review(secrets.token_urlsafe(24), "AUTHORIZE " + secrets.token_hex(4).upper(),
-                        service.now() + timedelta(seconds=45), engine.policy, product, action, limit, order_id)
+                        service.now() + timedelta(seconds=45), engine.policy, product, action, limit, order_id,
+                        details.pop("intent_binding", None))
         summary = f"REAL {action.upper()} · NSE {product} · {side} 1 {engine.policy.symbol}"
         if order_id:
             summary += f" · order {order_id}"
@@ -136,7 +147,7 @@ def confirm(service, payload):
 
         if review.action in ("buy", "sell"):
             order_id = engine.place("B" if review.action == "buy" else "S", review.limit,
-                                    authorization, challenge=review.challenge)
+                                    authorization, challenge=review.challenge, expected_binding=review.intent_binding)
         else:
             order_id = review.order_id
             engine.amend(order_id, review.action, authorization, limit=review.limit, challenge=review.challenge)

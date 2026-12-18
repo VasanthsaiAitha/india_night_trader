@@ -155,12 +155,37 @@ class KotakGateway:
         if (not isinstance(response, dict) or str(response.get("stat")).lower() != "ok"
                 or str(response.get("stCode")) != "200"):
             raise LiveCheckError("Available funds could not be verified.")
-        # Net can include collateral. Never use it as an available cash substitute.
-        cash = amount(response.get("NotionalCash"))
+        # Kotak Limits API field interpretation (OpenAlgo production evidence):
+        #   CollateralValue - cash balance (NOT pledged collateral, despite the name)
+        #   Collateral - pledged-shares margin (NEVER cash)
+        #   Net - available margin including collateral
+        #   NotionalCash - reported cash balance
+        #   RmsPayInAmt / RmsPayOutAmt - same-day deposits/withdrawals
+        #   MarginUsed - margin currently in use
+        #
+        # Production-verified formula (OpenAlgo):
+        #   Net = CollateralValue + RmsPayInAmt - RmsPayOutAmt + Collateral - MarginUsed
+        #   available_cash = Net - Collateral = CollateralValue + RmsPayInAmt - RmsPayOutAmt - MarginUsed
+        #
+        # Collateral (pledged shares) is never counted as cash. Do not assume a
+        # missing Collateral field means zero - it means the field was not reported.
+        notional_cash = amount(response.get("NotionalCash"))
         net = amount(response.get("Net"))
-        collateral = response.get("CollateralValue")
-        funds = {"cash": str(cash), "net": str(net),
-                 "collateral": str(amount(collateral)) if collateral not in (None, "") else None}
+        collateral_value_raw = response.get("CollateralValue")
+        collateral_raw = response.get("Collateral")  # pledged-shares margin, NOT cash
+
+        funds = {"cash": str(notional_cash), "net": str(net)}
+
+        collateral_value = amount(collateral_value_raw) if collateral_value_raw not in (None, "") else None
+        funds["collateral_value"] = str(collateral_value) if collateral_value is not None else None
+
+        collateral = amount(collateral_raw) if collateral_raw not in (None, "") else None
+        funds["collateral"] = str(collateral) if collateral is not None else None
+
+        if collateral is not None and collateral < 0:
+            raise LiveCheckError("Kotak returned negative pledged collateral.")
+        funds["available_cash"] = str(max(Decimal(0), net - collateral)) if collateral is not None else None
+
         for key, field in (("pay_in", "RmsPayInAmt"), ("pay_out", "RmsPayOutAmt"), ("margin_used", "MarginUsed")):
             value = response.get(field)
             normalized = amount(value) if value not in (None, "") else None

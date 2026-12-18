@@ -20,3 +20,23 @@ See the [December 10 MIS readiness report](MIS_READINESS.md). Live entry remains
 ### December 10 IST · Automatic PAPER selection
 
 [Discovery workflow and limitations](architecture/discovery.md) supersede the earlier snapshot-only milestone. The setup dashboard now scans rotating NSE batches and saves a fixed PAPER shortlist. Continuous background reselection remains planned. Live read-only check found 2,435 filtered instruments among 10,142 rows. All ten sampled quotes failed freshness outside market hours. No trade. Market-hours selection remains unverified. 91 Python tests and 12 Edge tests passed, and the dashboard built successfully. MIS remains independently gated.
+
+## Dashboard MIS session date
+
+The [MIS policy guide](guides/mis-policy-verification.md) explains dashboard session-date selection and the remaining operator reviews.
+
+## Supervised MIS sell reliability
+
+See the live execution architecture and supervised MIS guide for the dashboard exit checks and broker recovery path.
+
+## MIS entry limits and duplicate orders
+
+The supervised MIS guide explains configurable daily entry limits and the separate safeguards for duplicate orders.
+
+## External MIS exit reconciliation
+
+The supervised MIS guide covers local reconciliation after a direct broker exit.
+
+## Post-trade cash verification
+
+See risk management for the conservative post-trade Limits interpretation.

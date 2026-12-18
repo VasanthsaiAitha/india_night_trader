@@ -55,3 +55,39 @@ The dashboard displays Limits Net as buying power. A fresh Net caps the uncommit
 ### MIS daily revalidation
 
 MIS eligibility and cutoff confirmations are date-scoped. `Policy.require_mis_current()` revalidates `mis_eligibility_confirmed` and `mis_cutoff_confirmed` against today's India trading date before every MIS entry preview or placement. A new trading date requires the operator to reconfirm account eligibility, instrument eligibility and the broker cutoff with Kotak before any MIS entry. Both confirmations default false. The backend stops MIS placements and modifications at 15:05 IST; resolve exposure earlier and check Kotak directly if an exit fails.
+
+### Margin preview
+
+The read-only MIS margin preview separates the broker RMS response (`margin_evidence`) from the operator cash-evidence journal record. Previously a single variable held both, so an absent cash-evidence record overwrote the RMS fields and produced a `TypeError`. RMS fields are now read from `rms`, and verified cash is computed separately via `reconcile_verified_cash`. Quote staleness, crossed bid/ask and off-tick limits are reported before the Margin API is called.
+
+### Persistent cash reconciliation
+
+Verified cash is reconciled per India trading day and persisted (`cash_reconciliation:<date>`). It is invalidated and recomputed against fresh broker data after any trade, order modification or cancellation, any cash-evidence change (deposit/withdrawal/withdrawable balance), collateral change, or a new trading date. See [risk management](risk-management.md).
+
+## Dashboard MIS session date
+
+Dashboard MIS derives an effective session date from the actual IST date and NSE circular CMTR71775. It blocks weekends, listed holidays and dates outside the supported calendar year. The file and authentication policy stay intact. Preview and confirmation derive the date independently, and confirmation compares the full effective policy. CNC and CLI still use their reviewed file date. Authenticated exact-order RMS and full verified cash remain required. The broker cutoff is capped at 15:05 IST.
+
+## Supervised MIS sell reliability
+
+Dashboard MIS sell review and confirmation are separate. Confirmation repeats the covered position, order, trade, instrument, RMS and funding checks once, verifies broker-observed IPv4 near placement, refreshes quote, and checks challenge expiry before reserving the intent. An IP failure leaves no sell intent. The interactive CLI and other actions retain their existing checks.
+
+## MIS entry limits and duplicate orders
+
+MIS buy intents count against mis_daily_entry_limit for the entire account journal each India date, including failed or cancelled intents. Same-day filled purchase cost plus the configured reserve per prior intent consumes cumulative allocation. New entries require cleared exposure. Dashboard reviews bind to the current entry count or exact covered entry, and the journal reserves submission before calling the broker. Ambiguous results still require reconciliation. The entry limit does not block a covered exit.
+
+## Alternate trading symbol registration
+
+A supervised MIS action may target a reviewed symbol other than the account policy's base symbol (for example `IDEA-EQ`). Before previewing an alternate symbol:
+
+1. Create a separate reviewed MIS policy JSON in `output/live-test/mis/<SYMBOL>-EQ.json` with the alternate symbol's instrument token, tick, circuit bounds, budget, static IPv4, and `instrument_confirmed: true`.
+2. The dashboard preview call with `symbol` set to the alternate symbol validates the policy file, verifies the instrument against Kotak (`verify_instrument`), checks for conflicting historical instrument mappings, and records the symbol-to-token mapping in the journal's `mis_tokens` setting.
+3. The mapping is persisted once and reused on subsequent previews. A conflicting mapping (same symbol mapped to a different token, or same token mapped to a different symbol) is rejected.
+4. The alternate symbol must use the same static IPv4 and budget as the account policy. A separate token must not collide with the account policy's own token.
+5. No order is placed during preview. The mapping is only a registration step; the actual buy or sell still requires separate operator authorization via the `AUTHORIZE <challenge>` phrase.
+
+The registration writes `mis_tokens` in a single journal write transaction — no nested transaction is started.
+
+## External MIS exit reconciliation
+
+POST /api/dashboard/mis-recovery requires the usual same-origin local dashboard checks, a supervised session on the current instrument policy, and a reconciled Kotak connection. The operation checks authenticated order, trade and position records. It imports a completed one-share external exit only when broker inventory is flat, the completed buy is verified, and exactly one unambiguous same-day sell matches. The endpoint performs no broker write.

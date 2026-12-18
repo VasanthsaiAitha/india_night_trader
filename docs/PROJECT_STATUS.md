@@ -10,14 +10,14 @@ As of December 9, 2026. The application runs locally on Windows. PAPER is the de
 | Paper dashboard settings, budget and controls | Implemented and mock-tested | Save settings, start, pause, resume and stop. The watcher runs in the backend. |
 | Kotak login, IPv4, funds and session reuse | Live-verified | One dashboard login supported two later read-only broker refreshes. The managed client resolved the dual-stack IPv6 mismatch by binding to IPv4. |
 | Kotak REST depth and WebSocket paper feed | Live-verified in scoped runs | REST quotes and a WebSocket depth change were observed. The standalone feed drove simulated fills. Full-session reliability of the dashboard-managed REST worker remains pending. |
-| Cash-only funding | Implemented, mock-tested and observed live | The raw broker pay-in rose after a same-day deposit. The supervised funding check excluded collateral and accepted verified cash. `verified_cash()` uses reported cash (NotionalCash), optionally raised only by a confirmed pay-in when pay-out and used-margin fields are present, deducts payouts and used margin, and caps by Net and broker avlCash. Collateral-only balances cannot fund a buy. Net is used as the primary buying-power variable for budget caps and display. |
+| Cash-only funding | Implemented, mock-tested and observed live | The raw broker pay-in rose after a same-day deposit. The supervised funding check excluded collateral and accepted verified cash. `verified_cash()` uses reported cash (NotionalCash), optionally raised only by a confirmed pay-in when pay-out and used-margin fields are present, deducts payouts and used margin, and caps by Net and broker avlCash. After a completed trade NotionalCash can read zero while Net still holds cash; `kotak_live.funds()` now computes `available_cash = Net - Collateral` per OpenAlgo and `verified_cash()` uses it so verified cash no longer resets to zero post-trade. Collateral-only balances cannot fund a buy. Net is used as the primary buying-power variable for budget caps and display. Verified cash updates automatically from fresh Limits after every trade via existing invalidation — no repeated manual verification required. |
 | Dynamic live budget and capital | Implemented and mock-tested | SQLite persists the allocation by India date. The dashboard reads capital and enforces fresh cash on saves. |
 | Supervised YESBANK BUY | Live-verified | December 8 at 10:36:31 IST. One share filled. Order and trade books agreed. |
 | YESBANK settlement and SELL | Buy and sell fills live-verified | Both one-share fills were confirmed. The fill sync showed one share in holdings and a net CNC position of −1. Final inventory and net P&L remain pending. |
 | Modify, cancel and ambiguous-order recovery | Implemented and mock-tested | No production modification or cancellation verified. Emergency stop blocks new writes as described in the runbook. |
 | Opening-range strategy research | Implemented offline | Historical baseline lost ₹7.51 after modeled costs. December 4 onward is reserved for holdout evaluation. |
 | Auto discovery, multiple strategies, Ollama and Oracle Cloud | Planned | See the [roadmap](ROADMAP.md). |
-| Supervised MIS buy/sell readiness | Implemented controls, not live-verified | MIS entry requires fresh live quote, verified cash, margin preview, daily revalidated MIS eligibility and cutoff confirmations, explicit operator arming, and one-time challenge per action. LIVE_AUTO remains disabled. No MIS buy or sell was submitted. |
+| Supervised MIS buy/sell readiness | Implemented controls, not live-verified | Margin-preview variable-shadowing defect fixed; `verified_cash` returned from the margin preview and used in funding checks. Persistent per-day cash reconciliation (`cash_reconciliation:<date>`) with invalidation after trades, order modifications/cancellations, cash-evidence changes, collateral changes, or a new India trading date. Verified cash never substitutes for Net. MIS confirmations are date-scoped operator confirmations (not programmatically verifiable from Kotak SDK). MIS entry requires fresh live quote, verified cash, margin preview, daily revalidated MIS eligibility/cutoff confirmations, explicit operator arming, and one-time challenge per action. LIVE_AUTO remains disabled. No MIS buy or sell was submitted. |
 
 The broker trade book does not supply complete actual charges. Reconcile charges with the contract note and ledger. No supported retail sandbox was verified. Local services stay available only while the host and backend remain running, and a restart requires fresh authentication.
 
@@ -71,3 +71,23 @@ Kotak documents Limits Net as available margin/cash and CollateralValue as colla
 ### Broker buying power and live allocations
 
 The dashboard displays Limits Net as buying power. A fresh Net caps the uncommitted portion of a saved budget. Reserved and deployed capital still count against the total allocation. Saving a budget grants no order authority. Each buy checks fresh Limits and order-specific Margin with RMS and insufficient-funds validation. The full purchase price or required margin, whichever is higher, plus a reserve covering estimated charges must fit the budget and verified cash. A zero NotionalCash alone does not block allocation. Collateral remains excluded from cash verification. Do not use Net or avlCash alone as evidence of unencumbered cash.
+
+## Dashboard MIS session date
+
+Dashboard MIS session-date selection is implemented for regular 2026 NSE cash sessions. Live MIS order submission, fills and statement reconciliation remain pending.
+
+## Supervised MIS sell reliability
+
+A supervised MIS entry filled in production. In-app sell confirmation was blocked by the broker IP endpoint. A direct Neo exit filled and broker positions returned flat. The dashboard journal does not yet reconcile that external exit. The updated in-app exit requires a new supervised production verification.
+
+## MIS entry limits and duplicate orders
+
+Configurable sequential MIS entries and per-entry exit linking are implemented. Live verification of multiple supervised entries and an in-app MIS exit remains pending.
+
+## External MIS exit reconciliation
+
+The direct Neo MIS exit was matched in production using authenticated order and trade records. Broker exposure and deployed journal capital cleared. The in-app sell path still awaits a production fill.
+
+## Post-trade cash verification
+
+The post-trade cash rule requires explicit pledged collateral, complete broker adjustments and corroborating operator evidence for the alternate cash basis.

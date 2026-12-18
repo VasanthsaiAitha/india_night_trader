@@ -2,13 +2,13 @@
 
 import json
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, time
 import re
 from threading import Lock
 
 from kotak_live import LiveCheckError, amount
 from kotak_session import KotakSession
-from live_execution import IST, UTC, Mode, Policy, SupervisedExecution, verified_cash
+from live_execution import IST, UTC, Mode, Policy, SupervisedExecution, verified_cash, reconcile_verified_cash, current_trading_date, NSE_CALENDAR, SessionConfig, BrokerEligibility
 from live_test import authenticate
 from night_trader import atomic_write, validate_config
 from paper_session import PaperSession, SessionConflict
@@ -194,7 +194,10 @@ class DashboardKotak:
                         withdrawable_balance = evidence.get("withdrawable")
             except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
                 withdrawable_balance = None
-            _, buying_power, _ = verified_cash(funds, withdrawable_balance=withdrawable_balance)
+            buying_power, _ = reconcile_verified_cash(
+                funds, withdrawable_balance=withdrawable_balance,
+                journal=self.journal, now=self.now,
+            )
             today = self.now().astimezone(IST).date().isoformat()
             with self.journal.connect() as db:
                 capital = self.journal.capital(db, today, policy.budget, policy.fee_reserve)
@@ -205,6 +208,79 @@ class DashboardKotak:
                     raise LiveCheckError(f"Budget exceeds broker buying power plus committed capital (INR {buying_power + committed:.2f}).")
                 self.journal.save(db, f"live_budget:{today}", str(budget))
             return self.status()
+
+    def get_trading_date(self):
+        """Return the current NSE trading date in IST and the policy's session date."""
+        now = self.now()
+        trading_date = current_trading_date(now)
+        policy = self._policy()
+        return {
+            "current_ist": now.astimezone(IST).isoformat(),
+            "current_trading_date": trading_date.isoformat(),
+            "policy_session_date": policy.session_date.isoformat(),
+            "session_matches_trading_date": policy.session_date == trading_date,
+            "is_trading_day": NSE_CALENDAR.is_trading_day(trading_date),
+        }
+
+    def set_trading_date(self, date_str):
+        """Set the policy session date to a verified NSE trading date.
+
+        Does not confirm any broker eligibility. The operator must still confirm
+        MIS eligibility and cutoff separately before trading.
+        """
+        try:
+            day = date.fromisoformat(date_str)
+        except (TypeError, ValueError):
+            raise LiveCheckError("Enter the trading date in YYYY-MM-DD format.")
+        if not NSE_CALENDAR.is_trading_day(day):
+            raise LiveCheckError(
+                f"{day.isoformat()} is not an NSE cash trading day. "
+                "Review the date against the NSE holiday calendar."
+            )
+        with self._lock:
+            policy = self._policy()
+            data = json.loads(self.policy_path.read_bytes())
+            data["session_date"] = day.isoformat()
+            self.policy_path.write_text(json.dumps(data, indent=2))
+            return self.status()
+
+    def get_mis_policy(self):
+        """Return MIS policy configuration from the local policy file.
+
+        MIS eligibility is validated order-specifically through authenticated
+        RMS margin preflight, not as a daily blanket confirmation.
+        """
+        policy = self._policy()
+        eligibility = policy.broker_eligibility
+        return {
+            "session_date": policy.session_date.isoformat(),
+            "current_trading_date": current_trading_date(self.now()).isoformat(),
+            "mis_broker_cutoff_ist": eligibility.mis_broker_cutoff.isoformat(),
+            "eligibility_date_scoped": True,
+            "rms_preflight_required": True,
+        }
+
+    def set_mis_policy(self, payload):
+        """Set MIS policy configuration fields.
+
+        Only the broker cutoff may be configured here. MIS eligibility is
+        validated order-specifically through authenticated RMS margin preflight,
+        not as a daily manual confirmation.
+        """
+        allowed = {"mis_broker_cutoff_ist"}
+        if not set(payload) <= allowed:
+            raise LiveCheckError("Only the broker cutoff may be set here.")
+        with self._lock:
+            policy = self._policy()
+            data = json.loads(self.policy_path.read_bytes())
+            if "mis_broker_cutoff_ist" in payload:
+                try:
+                    cutoff = time.fromisoformat(str(payload["mis_broker_cutoff_ist"]))
+                except (TypeError, ValueError):
+                    raise LiveCheckError("Enter the broker cutoff in HH:MM IST format.")
+                data["mis_broker_cutoff_ist"] = cutoff.isoformat()
+            self.policy_path.write_text(json.dumps(data, indent=2))
+            return self.get_mis_policy()
 
     def status(self):
         view = self.journal.view()
@@ -227,12 +303,15 @@ class DashboardKotak:
                     withdrawable_balance = evidence.get("withdrawable")
         if view.get("funds") and not result["stale"]:
             funds = view["funds"]
-            _, cash, cash_source = verified_cash(funds, withdrawable_balance=withdrawable_balance)
+            cash, cash_source = reconcile_verified_cash(
+                funds, withdrawable_balance=withdrawable_balance,
+                journal=self.journal, now=self.now,
+            )
             result["available_cash"] = str(cash)
             result["available_cash_source"] = cash_source
             result["net_funds"] = funds["net"]
             result["reported_notional_cash"] = funds["cash"]
-            result["reported_collateral"] = funds["collateral"]
+            result["reported_collateral"] = funds.get("collateral")
         result["cash_reconciliation"] = {"status": "unavailable"}
         if self.policy_path.is_file() and self.journal.path.is_file():
             policy = self._policy()
@@ -243,6 +322,10 @@ class DashboardKotak:
                 result["capital"] = {key: str(value) for key, value in
                                      self.journal.capital(db, day, policy.budget, policy.fee_reserve).items()}
             result["session_date"] = day
+            result["current_trading_date"] = current_trading_date(self.now()).isoformat()
+            result["session_matches_trading_date"] = policy.session_date == current_trading_date(self.now())
+            result["mis_broker_cutoff_ist"] = policy.mis_broker_cutoff.isoformat()
+            result["rms_preflight_required"] = True
         return result
 
 

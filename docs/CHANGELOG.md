@@ -1,5 +1,25 @@
 # Changelog
 
+## December 17, 2026
+
+- Fixed the `margin_preview.py` variable-shadowing defect: `evidence` was reused for both the broker RMS response and the operator cash-evidence journal record, so an absent cash record shadowed the RMS fields and prevented verified cash from being computed. RMS fields are now read from `rms`, and verified cash is computed separately via `reconcile_verified_cash`. Verified cash is now returned from the margin preview and used in the funding check.
+- Added `Journal.save_cash_reconciliation`, `load_cash_reconciliation`, `invalidate_cash_reconciliation` and the `reconcile_verified_cash()` helper. Verified cash is reconciled once per India trading day and persisted; it is invalidated and recomputed against fresh broker data after any trade, order modification/cancellation, cash-evidence change (deposit/withdrawal/withdrawable balance), collateral change, or a new trading date. Persisted results are a display/cache aid; execution always recomputes verified cash from fresh broker Limits and margin responses. Net remains the buying-power cap for budget/display and never substitutes for verified cash in funding checks.
+- Quote diagnostics verified correct: `_quote_error` (margin preview) flags a quote older than 30s or on a different India date; `fresh_quote()` (live execution) flags a quote older than 60s or on a different session date, plus stale/crossed/mismatched-session messages.
+- Investigated programmatic MIS eligibility/cutoff verification: Kotak's available SDK methods have no eligibility or square-off-cutoff endpoint, so `mis_eligibility_confirmed` and `mis_cutoff_confirmed` remain operator confirmations revalidated daily via `Policy.require_mis_current()`. No broker confirmation is fabricated.
+- Confirmed budget configuration already exists from the dashboard: `POST /api/dashboard/kotak/budget` (`set_budget`) writes `live_budget:<date>` and caps the allocation against verified cash/Net. No separate manual policy-JSON edit is required for the ₹100 budget; the dashboard form accepts it directly.
+- Added regression tests for trading-day rollover: verified cash invalidation after a trade, after a new cash-evidence observation, on a new India date, and confirmation that verified cash does not carry forward to a new trading date.
+- Fixed verified cash reset to zero after a completed trade: `kotak_live.funds()` now computes `available_cash = Net - Collateral` per OpenAlgo (Collateral defaults to 0 when not reported), and `verified_cash()` prefers the broker's order-affordability `available_cash` when NotionalCash reads zero but Net still holds cash, e.g. after a trade blocks margin. Collateral-only balances still cannot fund a buy; CollateralValue is used only when NotionalCash is zero AND an operator-verified withdrawable balance matches it exactly with zero margin used. Verified cash updates automatically from fresh Limits after every trade via existing invalidation — no repeated manual verification required. Daily budget limits, Net caps, RMS preflight, and duplicate-order protection are preserved.
+- All 127 Python tests pass; all 14 Playwright e2e tests pass. LIVE_AUTO remains disabled; no real orders submitted.
+
+## December 17, 2026 (continued)
+
+- Corrected the Kotak funds parser in `kotak_live.py`: `CollateralValue` is the cash balance (not pledged collateral), `Collateral` is pledged-shares margin (never cash); available cash = Net - Collateral; returns `collateral_value`, `collateral`, `available_cash` fields. Updated `verified_cash()` and `funding_check()` in `live_execution.py` accordingly.
+- Added `NSE_CALENDAR` with weekend/holiday checking, `current_trading_date()` to auto-determine the current NSE trading date in IST, and `SessionConfig`/`BrokerEligibility` dataclasses separating daily session configuration from broker eligibility confirmations.
+- Added `Policy.mis_broker_cutoff` field (default 15:05 IST) for the independently verified broker square-off cutoff; internal safety cutoffs (`MIS_ENTRY_END`, `MIS_EXIT_WARNING`, `MIS_ESCALATE`) retained.
+- Added dashboard endpoints `GET/POST /api/dashboard/kotak/trading-date` and `GET/POST /api/dashboard/kotak/mis-policy` allowing the operator to set the session date to a verified NSE trading date and configure MIS policy fields directly from the dashboard. Dashboard UI updated to show trading date, policy session date, match status, MIS broker cutoff, and eligibility confirmations.
+- Added regression tests: `test_funds_parser_reports_collateral_value_as_cash_balance`, `test_same_day_pay_in_reflected_in_available_cash`, `test_same_day_pay_out_reduces_available_cash`, `test_pledged_share_collateral_never_counts_as_cash`, `test_utilized_margin_reduces_available_cash`, `test_trading_day_rollover_resets_cash_reconciliation`, `test_nse_calendar_skips_weekend`.
+- All 122 Python tests pass; all 14 Playwright e2e tests pass. LIVE_AUTO remains disabled; no real orders submitted.
+
 ## December 16, 2026
 
 - Restored the Git-ignored `.env` template with `NEO_CONSUMER_KEY`, `NEO_MOBILE_NUMBER`, `NEO_UCC` and `NEO_MPIN` keys so the dashboard can load Kotak credentials locally. Real values must be supplied by the operator and are never committed.
@@ -78,3 +98,23 @@ Kotak documents Limits Net as available margin/cash and CollateralValue as colla
 ### Broker buying power and live allocations
 
 The dashboard displays Limits Net as buying power. A fresh Net caps the uncommitted portion of a saved budget. Reserved and deployed capital still count against the total allocation. Saving a budget grants no order authority. Each buy checks fresh Limits and order-specific Margin with RMS and insufficient-funds validation. The full purchase price or required margin, whichever is higher, plus a reserve covering estimated charges must fit the budget and verified cash. A zero NotionalCash alone does not block allocation. Collateral remains excluded from cash verification. Do not use Net or avlCash alone as evidence of unencumbered cash.
+
+## Dashboard MIS session date
+
+Dashboard MIS now derives the effective IST session date for regular 2026 calendar days. The effective policy remains bound to order confirmation, and the broker cutoff cannot exceed 15:05 IST.
+
+## Supervised MIS sell reliability
+
+Dashboard MIS sell confirmation now performs a single mandatory fresh IP check near placement and removes the duplicate placement-check pass. Failed checks still prevent submission and require a fresh review.
+
+## MIS entry limits and duplicate orders
+
+Separated the configurable MIS daily entry limit from intent identity and per-entry exit protection. Existing policies default to one entry. Statement reconciliation now supports multiple pairs per date.
+
+## External MIS exit reconciliation
+
+Added authenticated local reconciliation for one unambiguous same-day external MIS exit. The journal links the verified broker fill to its entry and invalidates the cash reconciliation.
+
+## Post-trade cash verification
+
+Removed the missing-Collateral zero default. Corroborated alternate cash is checked against Net minus explicit Collateral and capped by avlCash. Used margin and payouts are applied once. Older reconciled snapshots are invalidated.

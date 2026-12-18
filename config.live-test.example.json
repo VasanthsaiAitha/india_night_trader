@@ -2,6 +2,7 @@
   "symbol": "EXAMPLE-EQ",
   "instrument_token": "0",
   "budget_inr": "200.00",
+  "mis_daily_entry_limit": 1,
   "fee_reserve_inr": "0.00",
   "tick_size_inr": "0.00",
   "lower_circuit_inr": "0.00",

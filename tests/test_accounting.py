@@ -29,7 +29,8 @@ class AccountingTests(unittest.TestCase):
         with closing(sqlite3.connect(self.journal.path)) as db, db:
             db.execute("INSERT INTO actions VALUES ('B','modify','test','CLOSED','17.61')")
             db.execute("DROP INDEX cnc_side")
-            db.execute("DROP INDEX mis_day_side")
+            db.execute("DROP INDEX mis_entry_exit")
+            db.execute("ALTER TABLE orders DROP COLUMN entry_order_key")
             db.execute("ALTER TABLE orders DROP COLUMN product")
             db.execute("CREATE UNIQUE INDEX old_side ON orders(side)")
         before = self.journal.view()

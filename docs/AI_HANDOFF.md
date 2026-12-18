@@ -2,7 +2,7 @@
 
 **Purpose:** Prepare the application so an independent agent (Codex) can test a real, supervised one-share MIS BUY and SELL against Kotak Neo. PAPER remains the default, LIVE_AUTO remains disabled, and no real orders are submitted by these changes. Every live write still requires explicit operator authorization via a one-time challenge.
 
-**Status as of December 16, 2026:** All funding and eligibility blockers are addressed in code. Live entry still awaits operator-side verification: fresh live quote, verified cash, MIS eligibility/cutoff confirmations, and a reviewed policy file. All 107 Python tests pass. All 14 Playwright e2e tests pass.
+**Status as of December 17, 2026:** All funding and eligibility blockers are addressed in code, including the margin-preview variable-shadowing defect, the Kotak funds parser correction (CollateralValue is the cash balance, not pledged collateral), persistent per-day cash reconciliation with invalidation, NSE trading calendar with auto-determination of the current trading date, separation of daily session configuration from broker eligibility, and order-specific authenticated MIS RMS preflight replacing daily manual eligibility confirmation. Live entry still awaits operator-side verification: fresh live quote, verified cash, reviewed policy file, and broker-verified MIS square-off cutoff. All 123 Python tests pass. All 14 Playwright e2e tests pass.
 
 ---
 
@@ -31,6 +31,17 @@ Not implemented in the `kotak_live.py` wrapper. Available broker methods: `funds
 
 The app reconciles cash through `record_cash_evidence` (`POST /api/dashboard/kotak/cash-evidence`), where the operator manually enters the withdrawable balance and optionally the ledger closing balance and date from Kotak Neo. The dashboard compares these against the broker's `net` figure for display only; execution uses fresh broker responses.
 
+### Kotak funds parser correction — FIXED
+
+`kotak_live.py::funds()` field interpretation was corrected based on OpenAlgo production evidence:
+
+- **`CollateralValue`** is the **cash balance** (NOT pledged collateral, despite the name).
+- **`Collateral`** is the pledged-shares margin (**NEVER cash**).
+- **`Net`** = CollateralValue + RmsPayInAmt - RmsPayOutAmt + Collateral - MarginUsed.
+- Available cash = Net - Collateral.
+
+The parser now returns `cash` (NotionalCash), `collateral_value` (CollateralValue), `collateral` (pledged shares), `available_cash` (Net - Collateral), `pay_in`, `pay_out`, and `margin_used`. Verified cash uses `collateral_value` as the cash-balance source when NotionalCash is zero and withdrawable evidence matches. Pledged-share collateral (`Collateral > 0`) is never counted as cash. When `Collateral` is missing, the Net-minus-Collateral amount is unavailable. Only independently verified NotionalCash or confirmed pay-in can fund buys.
+
 ### Credential-placeholder validation gap — FIXED
 
 `kotak_quote_check.py::local_credential()` now rejects `.env` values starting with `REPLACE_WITH_` before they reach the Kotak SDK. Previously a placeholder value would be sent to Kotak and fail with an opaque error. All four keys (`NEO_CONSUMER_KEY`, `NEO_MOBILE_NUMBER`, `NEO_UCC`, `NEO_MPIN`) are validated.
@@ -46,9 +57,25 @@ The app reconciles cash through `record_cash_evidence` (`POST /api/dashboard/kot
 All 14 Playwright e2e tests were failing because Chromium browsers were not installed. Installed Playwright Chromium (`npx playwright install chromium`). All 14 tests now pass:
 - cash-evidence (2), dashboard-management (2), discovery (1), live-execution (1), paper-report (1), session-controls (1), supervised-orders (6).
 
+### NSE trading calendar and auto-determined trading date — FIXED
+
+`live_execution.py` now includes `NSE_CALENDAR` with weekend and holiday checking, `current_trading_date()` to auto-determine the current NSE trading date in IST, and `SessionConfig`/`BrokerEligibility` dataclasses that separate daily session configuration from broker eligibility confirmations. `Policy.mis_broker_cutoff` holds the independently verified broker square-off cutoff (default 15:05 IST) while internal safety cutoffs (`MIS_ENTRY_END`, `MIS_EXIT_WARNING`, `MIS_ESCALATE`) are retained.
+
+### Persistent cash reconciliation with invalidation — FIXED
+
+`Journal.save_cash_reconciliation`, `load_cash_reconciliation`, `invalidate_cash_reconciliation` and `reconcile_verified_cash()` persist verified cash per India trading day. Results are invalidated and recomputed against fresh broker data after trades, order modifications/cancellations, cash-evidence changes, collateral changes, or a new trading date. Persisted results are a display/cache aid; execution always recomputes from fresh broker Limits and margin responses.
+
+### Dashboard trading date and MIS policy configuration — FIXED
+
+New dashboard endpoints (`GET/POST /api/dashboard/kotak/trading-date` and `GET/POST /api/dashboard/kotak/mis-policy`) allow the operator to set the session date to a verified NSE trading date and configure MIS policy fields directly from the dashboard. Eligibility and cutoff flags default to false and are never auto-confirmed. The dashboard UI shows the current trading date, policy session date, match status, and MIS broker cutoff.
+
 ---
 
 ## 1. What was fixed
+
+### December 17 read-only MIS margin failure
+
+The live read-only preview returned HTTP 503 with a `TypeError` after a retry. In `margin_preview.py::preview()`, the daily cash-evidence lookup overwrites the variable holding the broker RMS response. An absent record makes it `None`, which fails when unpacked into the response. A present record can overwrite the RMS fields as well. Use separate variables for broker margin evidence and operator cash evidence. Add regression coverage for absent and present cash records using a real temporary journal and a mocked broker. No broker writes occurred.
 
 ### Independent review follow-up for Nemotron
 
@@ -62,17 +89,17 @@ All 14 Playwright e2e tests were failing because Chromium browsers were not inst
 
 `verified_cash()` baseline is reported cash (`NotionalCash`), optionally raised only by a confirmed pay-in when `RmsPayInAmt`, `RmsPayOutAmt` and `MarginUsed` are all present. Deducts payouts and used margin. Capped by `Net` and broker `avlCash`.
 
-**Collateral-as-cash:** `CollateralValue` is treated as effective available cash only when ALL of the following hold:
-* `NotionalCash` is zero (no separate cash to use),
-* an operator-verified Neo withdrawable balance matches `CollateralValue` exactly (recorded via `POST /api/dashboard/kotak/cash-evidence`),
-* `margin_used` is zero (no shares pledged as collateral).
+**Post-trade cash:** The independent review found that defaulting missing pledged collateral to zero could promote buying power to verified cash. The parser now reports Net minus Collateral only when Collateral is explicitly present. A zero NotionalCash can use the other cash component only when Neo withdrawable evidence corroborates it, all three adjustment fields are present, and adjusted cash agrees with Net minus Collateral. Used margin and payouts are applied once on each candidate basis. Independent reported cash and confirmed pay-ins remain available when applicable. Broker avlCash still caps order affordability. Cached reconciliations from the old rule are invalidated by the changed snapshot.
 
-When all three hold, `verified_cash()` returns `CollateralValue` with source `"collateral_verified"`. Genuine pledged-share collateral (`margin_used > 0`) is never counted as cash. If `NotionalCash` is present, collateral is never considered (no double-counting). The result is capped by `Net` and broker `avlCash`.
+### 1.3 MIS eligibility validated order-specifically via RMS preflight
 
-`verified_cash()` returns a 3-tuple: `(cash_basis, cash_available, source)` where source is `"notional_cash"`, `"pay_in"`, or `"collateral_verified"`. `funding_check()` includes `verified_cash_source` in its result. Dashboard and margin preview display the effective balance and its source.
+MIS eligibility is no longer a daily manual confirmation. Instead, every MIS entry preview or placement performs an authenticated, order-specific Kotak RMS margin check (`margin_required` with `product=MIS`) for the exact proposed order (instrument, side, price). The RMS result must pass (`stat=ok`, `stCode=200`, `rmsVldtd=OK`, `insufFund=0`) and `avlCash` must cover `ordMrgn` + `fee_reserve`. Full purchase value plus estimated charges must fit the trading budget.
 
-### 1.3 MIS eligibility revalidated daily
-`Policy.require_mis_current(today)` requires `session_date == today`, `mis_eligibility_confirmed`, and `mis_cutoff_confirmed` before every MIS entry preview/placement. Called by `_entry_window()`.
+The RMS pass is preflight evidence that the broker accepted the margin calculation for this order at this moment. It is NOT guaranteed order acceptance: the broker may still reject at placement time due to market conditions, risk limits, or session state.
+
+`_entry_window()` validates that the policy session date matches today's NSE trading date and that the time is before the broker cutoff (15:05 IST) and internal entry deadline (14:30 IST).
+
+No `mis_eligibility_confirmed` or `mis_cutoff_confirmed` policy flags are required. Broker eligibility (account, IP, instrument) remains a policy-level review.
 
 ### 1.4 Dashboard broker actions
 Broker writes gated by `writes_enabled()` → `NIGHT_TRADER_ENABLE_LIVE_TEST == "YES"` (set only in the supervised terminal PowerShell process). `LIVE_AUTO` remains disabled.
@@ -91,14 +118,15 @@ The operator must complete these outside the codebase before independent testing
 | 1 | `.env` contains real Kotak Neo credentials (no `REPLACE_WITH_` values) | Edit `.env`. Never paste values in chat/logs. |
 | 2 | Start dashboard and sign in with fresh TOTP | `start-dashboard.cmd`; PAPER (default) or S; enter 6-digit code in local sign-in form. |
 | 3 | Refresh broker data, confirm `verified_cash > 0` not collateral-only | Dashboard "Refresh broker data" or `live_test.py --mode LIVE_TEST --config ... funds`. |
-| 4 | Prepare `output/live-test/policy.json` from `config.live-test.example.json` | Set symbol/token, tick, circuits, `fee_reserve_inr`, `budget_inr`, static IPv4, session date/window. Set `mis_eligibility_confirmed` and `mis_cutoff_confirmed` only after Kotak confirmation. |
-| 5 | Confirm MIS account and instrument eligibility with Kotak | NSE cash MIS permission, instrument eligibility, Trade API access. |
-| 6 | Confirm MIS broker cutoff with Kotak | 15:05 IST square-off, 15:20 IST auto square-off; confirm applicable cutoff and charges. |
-| 7 | Arm LIVE_TEST in supervised terminal only | `$env:NIGHT_TRADER_ENABLE_LIVE_TEST = 'YES'` in the PowerShell process. Remove after testing. |
-| 8 | Obtain fresh live quote during market hours | "Get fresh quote" in dashboard or `live_test.py quote`. Two-sided, ≤60s, same India date. |
-| 9 | Record explicit operator authorization for BUY and SELL separately | Each action requires its own one-time `AUTHORIZE <challenge>` within 45 seconds. |
+| 4 | Set trading date to today's NSE trading date via dashboard | `GET /api/dashboard/kotak/trading-date` returns current IST date and NSE trading date; `POST` sets policy session date. |
+| 5 | Prepare `output/live-test/policy.json` from `config.live-test.example.json` | Set symbol/token, tick, circuits, `fee_reserve_inr`, `budget_inr`, static IPv4, session date/window. Remove `mis_eligibility_confirmed` and `mis_cutoff_confirmed` (no longer used). |
+| 6 | Confirm MIS account and instrument eligibility with Kotak | NSE cash MIS permission, instrument eligibility, Trade API access. Set as policy-level confirmations. |
+| 7 | Confirm MIS broker cutoff with Kotak | 15:05 IST square-off, 15:20 IST auto square-off; confirm applicable cutoff and charges. Set `mis_broker_cutoff_ist` via dashboard. |
+| 8 | Arm LIVE_TEST in supervised terminal only | `$env:NIGHT_TRADER_ENABLE_LIVE_TEST = 'YES'` in the PowerShell process. Remove after testing. |
+| 9 | Obtain fresh live quote during market hours | "Get fresh quote" in dashboard or `live_test.py quote`. Two-sided, ≤60s, same India date. |
+| 10 | Record explicit operator authorization for BUY and SELL separately | Each action requires its own one-time `AUTHORIZE <challenge>` within 45 seconds. RMS preflight runs automatically before each placement. |
 
-No order is submitted without steps 2–9. Do not bypass funding safeguards or enable `LIVE_AUTO`.
+No order is submitted without steps 2–10. Do not bypass funding safeguards or enable `LIVE_AUTO`.
 
 ---
 
@@ -145,18 +173,35 @@ If the exit fails, check Kotak Neo directly; do not resubmit. Reconcile before a
 
 ## 6. Regression tests
 
-All in `tests/test_live_execution.py`:
+All in `tests/test_live_execution.py` unless noted:
 
 - `test_verified_cash_stays_zero_when_net_is_collateral_backed_and_no_pay_in` — collateral-only Net, zero NotionalCash, no pay-in → verified cash stays zero, buy blocked.
 - `test_verified_cash_is_capped_by_net` — reported cash exceeds Net → verified cash capped at Net.
-- `test_mis_require_mis_current_rejects_stale_session_date` — MIS policy dated earlier than today → `require_mis_current()` rejects.
-- `test_mis_entry_revalidates_eligibility_and_cutoff_every_trading_date` — MIS buy round-trip works with confirmations set for today's date.
+- `test_mis_session_date_mismatch_blocks_entry` — MIS policy session date earlier than today → entry blocked.
+- `test_mis_rms_preflight_required_for_entry` — RMS must pass (insufFund=0) for the exact proposed order before MIS entry; RMS rejection blocks entry.
+- `test_mis_rms_preflight_rejected_blocks_entry` — RMS rejection (insufFund != 0) blocks MIS entry; RMS pass is preflight evidence only.
+- `test_mis_entry_revalidates_eligibility_and_cutoff_every_trading_date` — MIS buy round-trip works with RMS preflight passing.
 - `test_verified_cash_source_collateral_verified_when_withdrawable_matches_and_zero_margin` — CollateralValue matches verified Neo withdrawable balance, NotionalCash zero, margin_used zero → verified cash equals CollateralValue with source `collateral_verified`.
 - `test_verified_cash_blocks_when_withdrawable_does_not_match_collateral` — Withdrawable doesn't match CollateralValue → collateral NOT treated as cash, buy blocked.
 - `test_verified_cash_blocks_when_margin_used_from_shares` — CollateralValue matches withdrawable but margin_used > 0 (shares pledged) → collateral is genuine pledged collateral, buy blocked.
 - `test_verified_cash_does_not_double_count_when_notional_cash_exists` — NotionalCash present → collateral not considered even if withdrawable matches; source is `notional_cash`.
+- `test_verified_cash_rollover_invalidates_on_new_trading_date` — Verified cash persisted for one India date does not carry forward; a new date recomputes against fresh broker data.
+- `test_verified_cash_rollover_invalidates_after_trade` — A placed buy invalidates today's cash reconciliation; the next funding check recomputes verified cash from fresh broker Limits.
+- `test_verified_cash_rollover_invalidates_after_cash_evidence` — Recording a new cash-evidence observation invalidates the day's reconciliation and recomputes verified cash.
+- `test_funds_parser_reports_collateral_value_as_cash_balance` — CollateralValue is treated as cash balance per OpenAlgo production evidence.
+- `test_same_day_pay_in_reflected_in_available_cash` — Same-day pay-in under `RmsPayInAmt` is reflected in available cash via Net.
+- `test_same_day_pay_out_reduces_available_cash` — Same-day pay-out under `RmsPayOutAmt` reduces available cash.
+- `test_pledged_share_collateral_never_counts_as_cash` — Pledged-share collateral (`Collateral`) reduces available cash via Net - Collateral and never counts as cash.
+- `test_utilized_margin_reduces_available_cash` — `MarginUsed` reduces available cash.
+- `test_trading_day_rollover_resets_cash_reconciliation` — Verified cash reconciliation does not carry forward across a trading-day rollover.
+- `test_nse_calendar_skips_weekend` — NSE calendar correctly skips Saturday/Sunday and returns the previous trading day.
+- `test_confirmed_pay_in_is_usable_with_zero_notional_cash` — NotionalCash zero, Net holds pay_in + CollateralValue → verified cash uses available_cash (Net - Collateral) with source `available_cash`, buy succeeds.
+- `test_zero_available_cash_blocks_buy` — Net zero → verified cash zero, buy blocked by verified-cash check.
+- `test_price_budget_cash_and_exact_instrument` — Zero NotionalCash after a trade does not block when Net still holds available cash.
+- `test_verified_cash_recovers_after_completed_trade_when_net_holds_cash` — Reproduces the post-trade bug: NotionalCash=0, Net=217.65, MarginUsed=0.03 → verified cash = 217.65, not zero.
+- `test_alternate_mis_preview_binds_reviewed_symbol_without_nested_transaction` — Registering an alternate MIS symbol (e.g. ALT-EQ) updates `mis_tokens` in the journal without starting a nested SQLite transaction. No order is placed during preview.
 
-Run: `python -m unittest discover -s tests` (111 tests pass).
+Run: `python -m unittest discover -s tests` (128 tests pass).
 
 E2e: `npx playwright test` from `dashboard/` (14 tests pass after installing Chromium browsers).
 
@@ -184,20 +229,27 @@ See `docs/guides/mis-policy-verification.md` for the full pre-market, per-tradin
 | File | Change |
 |---|---|
 | `.env` | Credential template (gitignored; real values supplied by operator) |
+| `kotak_live.py` | Fixed Kotak funds parser: `CollateralValue` is the cash balance (not pledged collateral), `Collateral` is pledged-shares margin (never cash); available cash = Net - Collateral; returns `collateral_value`, `collateral`, `available_cash` fields |
 | `kotak_quote_check.py` | Credential placeholder rejection; broker error message in quote diagnostics |
-| `live_execution.py` | `require_mis_current()` added; `_entry_window` calls it; `fresh_quote()` diagnostics improved; `verified_cash()` supports CollateralValue-as-cash when verified against Neo withdrawable balance with zero margin_used; returns 3-tuple with source |
-| `margin_preview.py` | Passes withdrawable_balance to verified_cash; returns verified_cash_source; handles missing service.journal gracefully |
-| `dashboard_backend.py` | status() and set_budget() use verified_cash with withdrawable_balance; displays available_cash_source |
-| `tests/test_live_execution.py` | 8 regression tests added (4 original + 4 collateral-as-cash) |
-| `tests/test_dashboard_backend.py` | Updated 2 tests for collateral-as-cash behavior |
+| `live_execution.py` | Added `NSE_CALENDAR`, `current_trading_date()`, `SessionConfig`, `BrokerEligibility`, `mis_broker_cutoff` field; removed `mis_eligibility_confirmed`/`mis_cutoff_confirmed` and `require_mis_current()`; added `mis_preflight()` authenticated order-specific MIS RMS preflight; `_entry_window()` uses `mis_broker_cutoff` and session date check; `verified_cash()` uses corrected fields; added `save_cash_reconciliation`, `load_cash_reconciliation`, `invalidate_cash_reconciliation`, `reconcile_verified_cash()` persistent per-day cash reconciliation with snapshot invalidation after trades/order actions |
+| `margin_preview.py` | Fixed variable-shadowing defect: broker RMS response now held in `rms`, separate from operator cash-evidence record; verified cash computed via `reconcile_verified_cash`; returns verified_cash_source; handles missing service.journal gracefully |
+| `dashboard_backend.py` | status() and set_budget() use reconcile_verified_cash with withdrawable_balance; displays available_cash_source; added get_trading_date(), set_trading_date(), get_mis_policy(), set_mis_policy(); status includes trading date and MIS policy fields; mis-policy now only allows `mis_broker_cutoff_ist` |
+| `report_api.py` | Added GET/POST `/api/dashboard/kotak/trading-date` and GET/POST `/api/dashboard/kotak/mis-policy` endpoints |
+| `dashboard/src/KotakSessionPanel.tsx` | Displays effective available balance and source; added trading date (NSE calendar) and MIS policy configuration UI; MIS eligibility confirmation replaced with RMS preflight notice |
+| `tests/test_live_execution.py` | 16 regression tests added (9 original + 4 rollover + 3 new funds parser + trading day rollover + NSE calendar) |
+| `tests/test_dashboard_backend.py` | Updated 2 tests for corrected collateral/collateral_value fields; added alternate-symbol registration regression test |
 | `dashboard/e2e/cash-evidence.spec.ts` | Updated assertions for new effective balance display text |
 | `dashboard/src/KotakSessionPanel.tsx` | Displays effective available balance and source |
 | `dashboard/src/MisMargin.tsx` | Displays verified_cash_source |
-| `docs/guides/mis-policy-verification.md` | New: current-day MIS policy verification workflow |
+| `docs/guides/mis-policy-verification.md` | New: current-day MIS policy verification workflow; documents that MIS eligibility/cutoff are operator-only, not programmatically verifiable; added alternate trading symbol registration section |
 | `docs/README.md` | Added mis-policy-verification.md to index |
 | `AGENTS.md` | Key trading safeguards section added |
-| `docs/PROJECT_STATUS.md` | Supervised MIS readiness row added; funding row updated |
-| `docs/architecture/live-execution.md` | MIS daily revalidation section added |
-| `docs/architecture/risk-management.md` | Verified-cash rules clarified; collateral-as-cash conditions documented |
-| `docs/CHANGELOG.md` | December 16, 2026 entry added |
-| `docs/AI_HANDOFF.md` | This document — updated with Codex investigation findings |
+| `docs/PROJECT_STATUS.md` | Supervised MIS readiness row updated; funding row updated |
+| `docs/architecture/live-execution.md` | MIS daily revalidation section added; margin preview variable-shadowing defect documented; persistent cash reconciliation documented; added alternate trading symbol registration section |
+| `docs/architecture/risk-management.md` | Verified-cash rules clarified; collateral-as-cash conditions documented; persistent cash reconciliation and invalidation added |
+| `docs/CHANGELOG.md` | December 17, 2026 entry added |
+| `docs/AI_HANDOFF.md` | This document — updated with implementation findings |
+
+## Dashboard MIS session date
+
+Dashboard MIS now derives the effective IST session date from the published 2026 cash calendar at both preview and confirmation. Existing instrument and account reviews, cash checks and operator authorizations remain in force. Real MIS fills remain unverified.

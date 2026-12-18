@@ -5,7 +5,7 @@ import sqlite3
 from accounting import estimate_charges
 from kotak_live import LiveCheckError, amount
 from kotak_quote_check import QuoteCheckError, read_rest_depth
-from live_execution import IST, verified_cash
+from live_execution import IST, reconcile_verified_cash
 
 
 def _parse_rupees(raw, label):
@@ -70,7 +70,7 @@ def preview(service, payload):
 
         price = limit if limit is not None else ask
         try:
-            evidence = broker.margin_evidence(token, "B", price, product="MIS")
+            rms = broker.margin_evidence(token, "B", price, product="MIS")
         except LiveCheckError:
             raise
         except Exception as exc:
@@ -78,7 +78,7 @@ def preview(service, payload):
 
         buy_fee, sell_fee = (amount(estimate_charges("MIS", side, price)["total"]) for side in "BS")
         reserve = max(engine.policy.fee_reserve, buy_fee + sell_fee)
-        needed = None if evidence["ordMrgn"] is None else max(price, amount(evidence["ordMrgn"])) + reserve
+        needed = None if rms["ordMrgn"] is None else max(price, amount(rms["ordMrgn"])) + reserve
         funds = {}
         cash = None
         cash_source = None
@@ -92,14 +92,15 @@ def preview(service, payload):
                 if journal is not None:
                     day = service.now().astimezone(IST).date().isoformat()
                     with journal.connect(read_only=True) as db:
-                        evidence = journal.setting(db, f"cash_evidence:{day}")
-                        if evidence:
-                            withdrawable_balance = evidence.get("withdrawable")
+                        cash_evidence = journal.setting(db, f"cash_evidence:{day}")
+                        if cash_evidence:
+                            withdrawable_balance = cash_evidence.get("withdrawable")
             except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, AttributeError):
                 withdrawable_balance = None
-            if evidence["avlCash"] is not None:
-                _, cash, cash_source = verified_cash(
-                    funds, amount(evidence["avlCash"]), withdrawable_balance=withdrawable_balance
+            if rms["avlCash"] is not None:
+                cash, cash_source = reconcile_verified_cash(
+                    funds, amount(rms["avlCash"]), withdrawable_balance=withdrawable_balance,
+                    journal=getattr(service, "journal", None), now=service.now,
                 )
         except LiveCheckError as exc:
             funding_error = str(exc)
@@ -113,14 +114,14 @@ def preview(service, payload):
             "limit": str(price), "quote_time": at.isoformat() if at else None,
             "bid": str(bid) if bid is not None else None,
             "ask": str(ask) if ask is not None else None, "quote_error": quote_error,
-            **evidence, "estimated_buy_fees": str(buy_fee), "estimated_purchase": str(price + buy_fee),
+            **rms, "estimated_buy_fees": str(buy_fee), "estimated_purchase": str(price + buy_fee),
             "estimated_exit_fees_same_price": str(sell_fee), "reserve": str(reserve),
             "required_cash": str(needed) if needed is not None else None,
             "verified_cash": str(cash) if cash is not None else None,
             "verified_cash_source": cash_source,
             "net": funds.get("net"), "reported_notional_cash": funds.get("cash"),
             "reported_collateral": funds.get("collateral"), "funding_error": funding_error,
-            "funded": bool(evidence["rms_passed"] and cash is not None and needed is not None
+            "funded": bool(rms["rms_passed"] and cash is not None and needed is not None
                            and (limit is not None or not quote_error) and min(budget, cash) >= needed),
             "eligibility": "One-share MIS margin estimate only. Account permission and execution checks are separate.",
         }

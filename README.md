@@ -63,3 +63,23 @@ Kotak documents Limits Net as available margin/cash and CollateralValue as colla
 ### Broker buying power and live allocations
 
 The dashboard displays Limits Net as buying power. A fresh Net caps the uncommitted portion of a saved budget. Reserved and deployed capital still count against the total allocation. Saving a budget grants no order authority. Each buy checks fresh Limits and order-specific Margin with RMS and insufficient-funds validation. The full purchase price or required margin, whichever is higher, plus a reserve covering estimated charges must fit the budget and verified cash. A zero NotionalCash alone does not block allocation. Collateral remains excluded from cash verification. Do not use Net or avlCash alone as evidence of unencumbered cash.
+
+## Dashboard MIS session date
+
+Supervised dashboard MIS derives the session date from the verified NSE calendar and IST clock. It requires exact-order authenticated RMS, fresh quotes, full verified cash, and separate operator authorization.
+
+## Supervised MIS sell reliability
+
+Dashboard MIS sell confirmation rechecks the covered position, quote, RMS and the broker-observed IP before placing an operator-authorized exit.
+
+## MIS entry limits and duplicate orders
+
+The local account policy can set mis_daily_entry_limit. It defaults to 1. Each completed and reconciled MIS round trip can be followed by another supervised entry within the configured count and cumulative cash budget.
+
+## External MIS exit reconciliation
+
+A verified direct Kotak Neo MIS exit can be reconciled through the local recovery endpoint without submitting any broker order.
+
+## Post-trade cash verification
+
+Cash funding requires a corroborated cash balance. Missing pledged collateral cannot turn Net into verified cash.

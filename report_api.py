@@ -6,6 +6,7 @@ from contextlib import suppress
 from datetime import datetime
 
 import dashboard_orders
+from mis_recovery import reconcile_exit
 from accounting import reconcile_cnc, reconcile_mis, record_statement_charges
 import json
 import os
@@ -188,8 +189,20 @@ def dashboard_kotak_status(request: Request):
     return dashboard_result(request.app.state.dashboard_kotak.status)
 
 
+@app.get("/api/dashboard/kotak/trading-date")
+def dashboard_kotak_trading_date(request: Request):
+    require_dashboard(request)
+    return dashboard_result(request.app.state.dashboard_kotak.get_trading_date)
+
+
+@app.get("/api/dashboard/kotak/mis-policy")
+def dashboard_kotak_mis_policy(request: Request):
+    require_dashboard(request)
+    return dashboard_result(request.app.state.dashboard_kotak.get_mis_policy)
+
+
 @app.post("/api/dashboard/kotak/{action}")
-async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnect", "budget", "quote", "cash-evidence"], request: Request):
+async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnect", "budget", "quote", "cash-evidence", "trading-date", "mis-policy"], request: Request):
     require_dashboard(request)
     service = request.app.state.dashboard_kotak
     if action == "cash-evidence":
@@ -209,6 +222,19 @@ async def dashboard_kotak_action(action: Literal["signin", "refresh", "disconnec
         if not isinstance(budget, str) or not re.fullmatch(r"[0-9]{1,7}(\.[0-9]{1,2})?", budget):
             raise HTTPException(status_code=422, detail="Enter a positive INR budget with up to two decimals.")
         return await asyncio.to_thread(dashboard_result, service.set_budget, budget)
+    if action == "trading-date":
+        if request.method == "GET":
+            return await asyncio.to_thread(dashboard_result, service.get_trading_date)
+        payload = await dashboard_json(request, limit=128)
+        date_str = payload.get("date")
+        if not isinstance(date_str, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_str):
+            raise HTTPException(status_code=422, detail="Enter a trading date in YYYY-MM-DD format.")
+        return await asyncio.to_thread(dashboard_result, service.set_trading_date, date_str)
+    if action == "mis-policy":
+        if request.method == "GET":
+            return await asyncio.to_thread(dashboard_result, service.get_mis_policy)
+        payload = await dashboard_json(request, limit=256)
+        return await asyncio.to_thread(dashboard_result, service.set_mis_policy, payload)
     if action == "disconnect":
         await asyncio.to_thread(service.close)
         return dashboard_result(service.status)
@@ -237,6 +263,20 @@ async def dashboard_order(action: Literal["preview", "confirm"], request: Reques
     payload = await dashboard_json(request, limit=512)
     operation = dashboard_orders.preview if action == "preview" else dashboard_orders.confirm
     return await asyncio.to_thread(dashboard_result, operation, request.app.state.dashboard_kotak, payload)
+
+
+def recover_mis_exit(service):
+    with service._lock:
+        engine = dashboard_orders.execution(service, "MIS")
+        service._session.require_reconciled_session()
+        service.review = None
+        return reconcile_exit(engine)
+
+
+@app.post("/api/dashboard/mis-recovery")
+async def dashboard_mis_recovery(request: Request):
+    require_dashboard(request)
+    return await asyncio.to_thread(dashboard_result, recover_mis_exit, request.app.state.dashboard_kotak)
 
 
 @app.get("/api/live-test")

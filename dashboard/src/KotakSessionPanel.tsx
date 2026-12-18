@@ -15,6 +15,12 @@ type Status = {
   reported_collateral?: string | null;
   funds_as_of: string | null;
   session_date?: string;
+  current_trading_date?: string;
+  session_matches_trading_date?: boolean;
+  mis_broker_cutoff_ist?: string;
+  rms_preflight_required?: boolean;
+  mis_eligibility_confirmed?: boolean;
+  mis_cutoff_confirmed?: boolean;
   capital: { allocated: string; reserved: string; deployed: string; remaining: string } | null;
   connected_here: boolean;
   session: { state: string; last_successful_request_at?: string; expires_at?: string | null;
@@ -133,6 +139,49 @@ export function KotakSessionPanel() {
           <option key={value} value={value} />)}</datalist>
         <Button type="submit" disabled={busy || !active}>Save live-test budget</Button>
       </form>
+    </>}
+    {status && <>
+      <h4>Trading date (NSE calendar)</h4>
+      <p>Current IST: {new Date(status.current_trading_date || '').toLocaleString(undefined, { timeZone: 'Asia/Kolkata' })}</p>
+      <p>NSE trading date: <strong>{status.current_trading_date ?? '—'}</strong>
+        {status.session_date && <span> · Policy session: {status.session_date}</span>}
+        {status.session_matches_trading_date === false && <span role="alert"> · Session date does not match today's trading date</span>}
+      </p>
+      {active && <>
+        <form onSubmit={event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const date = String(new FormData(form).get('date') ?? '');
+          void apply('trading-date', { date });
+        }}>
+          <InputField name="date" type="date" label="Set policy session date" required disabled={busy} />
+          <Button type="submit" disabled={busy || !active}>Set session date</Button>
+        </form>
+      </>}
+    </>}
+    {status && <>
+      <h4>MIS policy (order-specific RMS preflight)</h4>
+      <p>MIS eligibility is validated order-specifically through an authenticated
+        RMS margin check before each order. It is not a daily manual confirmation.</p>
+      <dl>
+        <div><dt>Broker cutoff (IST)</dt>
+          <dd>{status.mis_broker_cutoff_ist ?? '—'}</dd></div>
+        <div><dt>RMS preflight required</dt>
+          <dd>{status.rms_preflight_required === true ? 'Yes' : 'No'}</dd></div>
+      </dl>
+      {active && <>
+        <form onSubmit={event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          void apply('mis-policy', {
+            ...(new FormData(form).get('mis_broker_cutoff_ist') ? { mis_broker_cutoff_ist: String(new FormData(form).get('mis_broker_cutoff_ist')) } : {}),
+          });
+        }}>
+          <InputField name="mis_broker_cutoff_ist" type="time" label="Broker cutoff (IST)" defaultValue="15:05" disabled={busy} />
+          <p>Set broker cutoff only after verifying with Kotak. Internal safety cutoffs (14:30 entry, 14:45 exit) still apply.</p>
+          <Button type="submit" disabled={busy || !active}>Save MIS policy</Button>
+        </form>
+      </>}
     </>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
