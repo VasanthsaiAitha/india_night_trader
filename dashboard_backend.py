@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import re
 from threading import Lock
 
@@ -116,6 +116,198 @@ class DashboardKotak:
             engine = self._execution(policy)
             engine.broker.verify_instrument(policy.symbol, policy.token, policy.tick)
             return {"symbol": policy.symbol, **engine.fresh_quote()}
+
+    def historical_candles(self, token, interval, start, end):
+        with self._lock:
+            if self._session is None:
+                raise LiveCheckError("Sign in to Kotak before fetching history.")
+            with self.journal.connect() as db:
+                previous = self.journal.setting(db, "historical_cooldown", {})
+            if previous.get("retry_at") and datetime.fromisoformat(previous["retry_at"]) > self.now():
+                self._historical_attempt = {**previous, "deferred": True}
+                raise LiveCheckError("Broker rate limit. Historical cooldown is still active.")
+            gateway = self._session.connect(prompt=False)
+            self._historical_attempt = None
+            try:
+                return gateway._request("historical_data", neosymbol=f"nse_cm|{token}",
+                                        interval=interval, from_date=start.isoformat(),
+                                        to_date=end.isoformat())
+            finally:
+                diagnostic = getattr(self._session, "historical_diagnostic", None)
+                if diagnostic:
+                    self._historical_attempt = {**diagnostic, "interval": interval}
+                    if diagnostic.get("cooldown_seconds"):
+                        self._historical_attempt["retry_at"] = (
+                            self.now() + timedelta(seconds=diagnostic["cooldown_seconds"])
+                        ).isoformat()
+                        with self.journal.connect() as db:
+                            self.journal.save(db, "historical_cooldown", self._historical_attempt)
+
+    def historical_attempt(self):
+        return getattr(self, "_historical_attempt", None)
+
+    def daily_history_diagnostic(self, token, symbol, start, end):
+        return self.history_diagnostic(token, symbol, start, end, "D")
+
+    def history_diagnostic(self, token, symbol, start, end, interval):
+        """Request one daily or one-minute series and reconcile stored values.
+
+        Returns a dict with:
+        - http_status: the HTTP response code
+        - interval_requested: "D" or "1min"
+        - interval_echoed: what the broker returned in the interval field
+        - status: the top-level status field from the response
+        - candle_count: number of candles in data.candles (or -1)
+        - validation_result: "pass", "fail", or "skip"
+        - validation_error: the exact error message if validation failed
+        - raw_response_keys: sorted list of top-level response keys
+        - data_type: type of the data field
+        - stored: number of candles actually stored (0 if validation failed)
+        - rate_limited: whether the request was deferred by cooldown
+        - retry_after: any Retry-After value from the broker
+        - broker_codes: any broker error codes captured
+
+        Preserves the existing rate-limit cooldown. Stores candles only if all
+        validation checks pass. Sends one series request. Preserves
+        the December 4 holdout.
+        """
+        from historical_dashboard import broker_rows, expected_bars, SOURCE
+        from market_data_cache import HistoricalCache, _normalize_candle
+
+        # Enforce holdout: never request candles at or after the cutoff.
+        from backtest import DEFAULT_HOLDOUT_FROM
+        if end >= DEFAULT_HOLDOUT_FROM:
+            end = DEFAULT_HOLDOUT_FROM - timedelta(days=1)
+        if start > end:
+            raise LiveCheckError("Date range is empty after holdout enforcement.")
+
+        result = {
+            "token": token,
+            "symbol": symbol,
+            "interval_requested": interval,
+            "from_date": start.isoformat(),
+            "to_date": end.isoformat(),
+            "http_status": None,
+            "interval_echoed": None,
+            "status": None,
+            "candle_count": -1,
+            "validation_result": "skip",
+            "validation_error": None,
+            "raw_response_keys": [],
+            "data_type": None,
+            "stored": 0,
+            "rate_limited": False,
+            "retry_after": None,
+            "broker_codes": {},
+        }
+
+        with self._lock:
+            if self._session is None:
+                raise LiveCheckError("Sign in to Kotak before fetching history.")
+
+            # Preserve existing rate-limit cooldown check.
+            with self.journal.connect() as db:
+                previous = self.journal.setting(db, "historical_cooldown", {})
+            if previous.get("retry_at") and datetime.fromisoformat(previous["retry_at"]) > self.now():
+                result["rate_limited"] = True
+                result["retry_after"] = previous.get("retry_after")
+                result["broker_codes"] = previous.get("broker_codes", {})
+                self._historical_attempt = {**previous, "deferred": True}
+                raise LiveCheckError("Broker rate limit. Historical cooldown is still active.")
+
+            gateway = self._session.connect(prompt=False)
+            self._historical_attempt = None
+
+            try:
+                payload = gateway._request(
+                    "historical_data",
+                    neosymbol=f"nse_cm|{token}",
+                    interval=interval,
+                    from_date=start.isoformat(),
+                    to_date=end.isoformat(),
+                )
+            finally:
+                diagnostic = getattr(self._session, "historical_diagnostic", None)
+                if diagnostic:
+                    self._historical_attempt = {**diagnostic, "interval": interval}
+                    if diagnostic.get("cooldown_seconds"):
+                        self._historical_attempt["retry_at"] = (
+                            self.now() + timedelta(seconds=diagnostic["cooldown_seconds"])
+                        ).isoformat()
+                        with self.journal.connect() as db:
+                            self.journal.save(db, "historical_cooldown", self._historical_attempt)
+
+            # Capture structural diagnostics from the response.
+            result["http_status"] = getattr(self._session, "http", None)
+            if isinstance(payload, dict):
+                result["raw_response_keys"] = sorted(payload.keys())
+                result["status"] = str(payload.get("status", payload.get("stat", "")))[:32]
+                result["interval_echoed"] = str(payload.get("interval", ""))[:16]
+                data = payload.get("data")
+                result["data_type"] = type(data).__name__
+                if isinstance(data, dict):
+                    candles = data.get("candles")
+                    result["candle_count"] = len(candles) if isinstance(candles, list) else -1
+
+            # Capture broker codes from diagnostic.
+            diag = self._historical_attempt or {}
+            result["broker_codes"] = diag.get("broker_codes", {})
+            result["retry_after"] = diag.get("retry_after")
+
+            # Validate using the same broker_rows logic as the pilot.
+            try:
+                expected = expected_bars(start, end, interval)
+                outside_dates = []
+                rows, ignored = broker_rows(payload, interval, expected, outside_dates=outside_dates)
+                result.update(ignored=ignored, outside_session_dates=outside_dates,
+                              expected=len(expected))
+
+                # All structural checks passed. Store candles.
+                cache = HistoricalCache()
+                try:
+                    def cached():
+                        return {bar.trade_timestamp: bar for bar in cache.load_candles(
+                            symbol, token, from_date=start, to_date=end, source=SOURCE)
+                                if bar.trade_timestamp in expected}
+
+                    def compare_prices(actual, reference):
+                        matches = existing = 0
+                        for row in rows:
+                            try:
+                                bar = _normalize_candle(symbol, token, row)
+                            except ValueError:
+                                continue
+                            other = actual.get(bar.trade_timestamp)
+                            if other is not None:
+                                existing += 1
+                                if all(getattr(bar, field) == getattr(other, field) for field in reference):
+                                    matches += 1
+                        return dict(compared=existing, matched=matches)
+
+                    fields = ("open", "high", "low", "close", "volume")
+                    before = cached()
+                    result["previous_ohlcv"] = compare_prices(before, fields)
+                    store_result = cache.store_candles(symbol, token, rows, SOURCE)
+                    after = cached()
+                    result["stored"] = store_result["stored"]
+                    result["storage_rejected"] = store_result["skipped"]
+                    result["stored_ohlcv"] = compare_prices(after, fields)
+                    result["present"] = len(after)
+                    result["missing"] = len(expected.keys() - after.keys())
+                    result["first_timestamp"] = min(after).isoformat() if after else None
+                    result["last_timestamp"] = max(after).isoformat() if after else None
+                    result["validation_result"] = "pass"
+                    result["validation_error"] = None
+                finally:
+                    cache.close()
+            except ValueError as exc:
+                result["validation_result"] = "fail"
+                result["validation_error"] = str(exc)
+            except Exception as exc:
+                result["validation_result"] = "fail"
+                result["validation_error"] = f"{type(exc).__name__}: {exc}"
+
+        return result
 
     def paper_quotes(self, symbols):
         with self._lock:

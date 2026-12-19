@@ -19,14 +19,17 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Sequence
 
 from market_data_cache import (
     Candle,
     HistoricalCache,
+    SESSION_CLOSE,
+    SESSION_OPEN,
 )
+from night_trader import IST
 
 
 @dataclass(frozen=True)
@@ -93,14 +96,18 @@ def _typical_price_paise(candle: Candle) -> float:
 class OpeningRangeStrategy(Strategy):
     """Opening-range breakout strategy.
 
-    The opening range is the high/low of the first ``opening_minutes`` candles
-    of the session. A BUY signal fires when the most recent completed candle
-    closes above the range high; a SELL signal fires when it closes below the
-    range low. Stop is the range midpoint; target is entry +- 2x range width.
+    The opening range is the high/low of traded candles in the regular
+    09:15-09:29 IST window (``opening_minutes`` starting at the 09:15 open) for
+    the evaluation session. A BUY signal fires when a completed candle after
+    the opening window closes above the range high; a SELL signal fires when it
+    closes below the range low. Stop is the range midpoint; target is
+    entry +- 2x range width. Sparse trade-minute data is supported: no-trade
+    minutes are not fabricated, and a session with no traded candles in the
+    opening window has no defined range (HOLD).
     """
 
     name = "opening_range"
-    description = ("Opening-range breakout: first-N-minutes range, breakout "
+    description = ("Opening-range breakout: 09:15-09:29 IST range, breakout "
                    "above range high = BUY, below range low = SELL.")
     min_candles = 16
 
@@ -108,27 +115,45 @@ class OpeningRangeStrategy(Strategy):
         self.opening_minutes = opening_minutes
         self.target_multiplier = target_multiplier
 
-    def indicators(self, candles: Sequence[Candle]) -> dict:
-        if len(candles) < self.opening_minutes:
+    def _indicator_for(self, candles: Sequence[Candle],
+                       trade_date: date | None = None) -> dict:
+        if not candles:
             return {"opening_range": None}
+        session_date = trade_date or candles[-1].trade_date
         rng = HistoricalCache.opening_range(
-            candles, opening_minutes=self.opening_minutes
+            candles, opening_minutes=self.opening_minutes,
+            trade_date=session_date,
         )
         return {"opening_range": rng}
 
+    def indicators(self, candles: Sequence[Candle]) -> dict:
+        return self._indicator_for(candles)
+
     def signal(self, symbol: str, token: str, candles: Sequence[Candle],
                as_of: date) -> Signal:
-        ind = self.indicators(candles)
+        ind = self._indicator_for(candles, as_of)
         rng = ind["opening_range"]
-        if not rng or len(candles) < self.opening_minutes + 1:
+        if not candles or rng is None:
             return Signal(
                 symbol=symbol, token=token, side="HOLD", confidence=0.0,
                 entry_paise=None, stop_paise=None, target_paise=None,
                 indicators=ind,
-                reason="Insufficient candles for opening-range evaluation.",
+                reason="No traded candles in the 09:15-09:29 IST opening range.",
                 as_of=as_of,
             )
         current = candles[-1]
+        opening_end = (datetime.combine(as_of, SESSION_OPEN)
+                       + timedelta(minutes=self.opening_minutes)).time()
+        current_local = current.trade_timestamp.astimezone(IST)
+        if (current.trade_date != as_of
+                or not (opening_end <= current_local.time() < SESSION_CLOSE)):
+            return Signal(
+                symbol=symbol, token=token, side="HOLD", confidence=0.0,
+                entry_paise=None, stop_paise=None, target_paise=None,
+                indicators=ind,
+                reason="Opening range is not complete for this session.",
+                as_of=as_of,
+            )
         range_high = rng["high"]
         range_low = rng["low"]
         midpoint = rng["midpoint"]
@@ -275,8 +300,13 @@ class VWAPStrategy(Strategy):
 
     def indicators(self, candles: Sequence[Candle]) -> dict:
         from market_data_cache import HistoricalCache
+        # VWAP resets each session; use the most recent session's VWAP.
+        vwap = None
+        if candles:
+            last_date = candles[-1].trade_date
+            vwap = HistoricalCache.session_vwap(candles, last_date)
         return {
-            "vwap": HistoricalCache.vwap(candles),
+            "vwap": vwap,
             "rsi": HistoricalCache.rsi(candles, window=self.rsi_window),
             "atr": HistoricalCache.atr(candles, window=self.atr_window),
         }

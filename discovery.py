@@ -148,8 +148,15 @@ class Discovery(BrokerRequests):
         arbitrary token order. Symbols absent from the current master are
         skipped. Open positions are preserved: ranking only orders candidate
         evaluation, it never forces dropping an existing position.
+
+        An empty list means no symbols are eligible — discovery returns no
+        candidates rather than falling back to token order.
         """
         self.ranking_order = list(tokens)
+        # Clear stale samples from previous rankings so they are not
+        # evaluated against the new (possibly empty) shortlist.
+        self.samples.clear()
+        self.cursor = 0
 
     def scan(self, budget, cap):
         budget, cap = Decimal(str(budget)), Decimal(str(cap))
@@ -161,9 +168,15 @@ class Discovery(BrokerRequests):
                 self.load(day)
             universe = self.data["instruments"]
             if time.monotonic() >= self.next_batch:
-                if self.ranking_order:
+                if self.ranking_order is not None:
+                    # Ranking order is set (even if empty): use it exclusively.
                     ordered = [t for t in self.ranking_order if t in universe]
                     pool = ordered
+                    # Filter saved samples to only those in the active ranking.
+                    if self.samples:
+                        active = set(ordered)
+                        self.samples = {t: q for t, q in self.samples.items()
+                                        if t in active}
                 else:
                     pool = sorted(universe)
                 if not pool:
@@ -206,7 +219,7 @@ class Discovery(BrokerRequests):
 
 
 def build_ranked_discovery(cache, instruments, config=None, *, as_of=None,
-                           lookback_days=90):
+                           lookback_days=90, include_rejected=False):
     """Wire a MarketRanker into a Discovery instance.
 
     The returned discovery scans the universe in market-driven ranking priority
@@ -216,13 +229,20 @@ def build_ranked_discovery(cache, instruments, config=None, *, as_of=None,
 
     Open positions are preserved: ranking only orders candidate evaluation, it
     never forces dropping an existing position.
+
+    By default, only shortlisted symbols are included in the scan queue. Set
+    ``include_rejected=True`` to also scan rejected symbols (lower priority).
     """
     from market_ranking import MarketRanker
 
     ranker = MarketRanker(cache, instruments, config=config, as_of=as_of,
                           lookback_days=lookback_days)
     result = ranker.rank()
-    order = [s.token for s in result.shortlist] + [s.token for s in result.rejected]
+    # Only include shortlisted symbols by default; rejected symbols are excluded
+    # from the scan queue to avoid wasting API calls on screened-out instruments.
+    order = [s.token for s in result.shortlist]
+    if include_rejected:
+        order.extend(s.token for s in result.rejected)
     disc = Discovery()
     disc.set_ranking_order(order)
     return disc, result

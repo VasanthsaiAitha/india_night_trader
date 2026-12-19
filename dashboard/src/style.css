@@ -109,3 +109,21 @@ form [role="status"] { margin-top: .5rem; }
 }
 
 .session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+
+/* Strategy Intelligence styles */
+.strategy-intelligence { display: grid; gap: 1rem; }
+.strategy-intelligence .data-label { color: #88e1bd; font-size: .85rem; }
+.strategy-intelligence .selected { background: #1a2a4a; }
+.strategy-intelligence .signal-error { color: #ff9b9b; }
+.strategy-intelligence .charges-note { color: #8899aa; font-size: .8rem; font-style: italic; }
+.strategy-intelligence .data-source-note { color: #8899aa; font-size: .8rem; }
+.strategy-intelligence h3 { font-size: 1rem; margin: .75rem 0 .5rem; color: #a6c3f0; }
+.strategy-intelligence .ui-data-table tr { cursor: default; }
+.strategy-intelligence .ui-data-table tbody tr:hover { background: #162040; }
+
+/* Daily History Diagnostic styles */
+.diagnostic-table { width: 100%; border-collapse: collapse; margin: .5rem 0; font-size: .85rem; }
+.diagnostic-table td { padding: .3rem .5rem; border-bottom: 1px solid #35455f; }
+.diagnostic-table td:first-child { color: #8899aa; white-space: nowrap; width: 12rem; }
+.diag-pass { color: #78edac; }
+.diag-fail { color: #ff9b9b; }

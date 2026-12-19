@@ -66,6 +66,12 @@ HOLDOUT_FROM = date(2026, 12, 4)
 # rupees (a source contract violation) and are rejected at the boundary.
 MAX_REASONABLE_PRICE_RUPEES = 1_00_000.0
 
+# Price unit required at the ingestion boundary. Sources must declare whether
+# prices are in rupees or paise; the cache converts rupees to paise exactly once.
+PRICE_UNIT_RUPEES = "rupees"
+PRICE_UNIT_PAISE = "paise"
+VALID_PRICE_UNITS = {PRICE_UNIT_RUPEES, PRICE_UNIT_PAISE}
+
 
 class CandleError(ValueError):
     """Raised when a historical candle fails validation."""
@@ -128,9 +134,10 @@ class SourceStats:
 class HistoricalSource(ABC):
     """A source of historical OHLCV candles.
 
-    Implementations return prices in **rupees** (not paise) and volumes as whole
-    shares. The cache converts rupees to paise exactly once in
-    :func:`_normalize_candle`.
+    Sources should declare every raw row's ``unit`` as ``"rupees"`` or
+    ``"paise"``. The cache converts rupees to paise exactly once in
+    :func:`_normalize_candle` and rejects rows without a valid unit.
+    Volumes are whole shares.
     """
 
     @property
@@ -145,18 +152,18 @@ class HistoricalSource(ABC):
 
     @abstractmethod
     def fetch_daily(self, symbol: str, token: str, from_date: date, to_date: date) -> list[dict]:
-        """Return daily raw candle dicts with keys date, open, high, low, close, volume.
+        """Return daily raw candle dicts with keys date, open, high, low, close, volume, unit.
 
-        ``date`` is an ISO-8601 calendar date. Prices are rupees.
+        ``date`` is an ISO-8601 calendar date; ``unit`` declares rupees or paise.
         """
 
     @abstractmethod
     def fetch_intraday(
         self, symbol: str, token: str, from_timestamp: datetime, to_timestamp: datetime
     ) -> list[dict]:
-        """Return intraday raw candle dicts with keys timestamp, open, high, low, close, volume.
+        """Return intraday raw candle dicts with keys timestamp, open, high, low, close, volume, unit.
 
-        ``timestamp`` is an ISO-8601 UTC datetime. Prices are rupees.
+        ``timestamp`` is an ISO-8601 UTC datetime; ``unit`` declares rupees or paise.
         """
 
 
@@ -242,21 +249,29 @@ class KotakHistoricalSource(HistoricalSource):
 
 
 class NseHistoricalSource(HistoricalSource):
-    """Best-effort free NSE daily candles via httpx.
+    """NSE daily candles via httpx — **PROHIBITED for automated collection**.
 
-    NSE's published terms of use restrict systematic automated collection and its
-    website states scripted downloads/scraping are not permitted. This source is
-    therefore best-effort and **not authorized for unattended production use**.
-    Obtain written authorization or use a properly licensed source before
-    depending on it. It raises a clear error on non-JSON responses instead of
-    fabricating data.
+    NSE's published circular (NSE/CMTR/71775 and website terms) prohibits
+    scripted website downloads and scraping. An ``authorize_nse=True`` flag
+    records an operator assertion but does not grant or verify data-source
+    permission under NSE's terms.
 
-    Prices returned by NSE are rupees; this source does NOT pre-convert to paise.
+    This class is retained for documentation and testing of the ingestion
+    boundary only. For production use, obtain historical data from a source
+    whose written terms permit the intended research and PAPER use (e.g.
+    Kotak Neo after authentication, or an operator-supplied CSV).
     """
 
     BASE_URL = "https://www.nseindia.com/api/historical/cm/equity"
 
-    def __init__(self, client=None, headers=None):
+    def __init__(self, client=None, headers=None, authorize_nse=False):
+        if not authorize_nse:
+            raise CandleError(
+                "NseHistoricalSource is disabled. NSE's published terms prohibit "
+                "scripted website downloads and scraping. Use a source whose "
+                "written terms permit the intended collection (e.g. Kotak Neo "
+                "or operator-supplied CSV)."
+            )
         import httpx
 
         self._client = client or httpx.Client(timeout=20, follow_redirects=True)
@@ -311,7 +326,7 @@ class NseHistoricalSource(HistoricalSource):
                 at = datetime.strptime(str(row.get("CH_TIMESTAMP") or row.get("date")), "%d-%b-%Y").date()
             except (ValueError, TypeError, AttributeError) as exc:
                 raise CandleError(f"NSE returned an unparseable candle date: {row!r}") from exc
-            # Prices are returned in rupees (NOT paise). The cache converts once.
+            # Prices are returned in rupees; declare the unit explicitly.
             candles.append(
                 {
                     "date": at.isoformat(),
@@ -320,6 +335,7 @@ class NseHistoricalSource(HistoricalSource):
                     "low": row.get("CH_TRADE_LOW_PRICE"),
                     "close": row.get("CH_CLOSING_PRICE"),
                     "volume": int(row.get("CH_TOTAL_TRADED_QUANTITY") or 0),
+                    "unit": PRICE_UNIT_RUPEES,
                 }
             )
         return candles
@@ -371,8 +387,10 @@ def _normalize_candle(symbol: str, token: str, row: dict) -> Candle:
     """Normalize one raw candle row into a :class:`Candle` (prices in paise).
 
     This is the **single** rupees->paise conversion point. ``row`` must supply
-    prices in rupees under ``open``/``high``/``low``/``close`` and a date under
-    ``date`` or a timestamp under ``timestamp``/``at``.
+    prices and a ``unit`` field declaring whether they are in rupees or paise.
+    Prices declared as rupees are converted to paise exactly once here; prices
+    declared as paise are stored directly. A missing or unknown unit is rejected
+    to prevent silent 100x price distortion.
     """
     raw_date = row.get("date")
     raw_ts = row.get("timestamp") or row.get("at")
@@ -388,10 +406,31 @@ def _normalize_candle(symbol: str, token: str, row: dict) -> Candle:
     else:
         raise CandleError("candle row has no date or timestamp")
 
-    open_paise = paise(_validate_price_rupees(row.get("open"), "open"))
-    high_paise = paise(_validate_price_rupees(row.get("high"), "high"))
-    low_paise = paise(_validate_price_rupees(row.get("low"), "low"))
-    close_paise = paise(_validate_price_rupees(row.get("close"), "close"))
+    unit = row.get("unit")
+    if unit not in VALID_PRICE_UNITS:
+        raise CandleError(
+            f"candle row missing or invalid price unit (expected one of "
+            f"{sorted(VALID_PRICE_UNITS)}, got {unit!r}); "
+            "sources must declare whether prices are rupees or paise."
+        )
+
+    if unit == PRICE_UNIT_RUPEES:
+        open_paise = paise(_validate_price_rupees(row.get("open"), "open"))
+        high_paise = paise(_validate_price_rupees(row.get("high"), "high"))
+        low_paise = paise(_validate_price_rupees(row.get("low"), "low"))
+        close_paise = paise(_validate_price_rupees(row.get("close"), "close"))
+    else:
+        # Prices already in paise: validate range, then store directly.
+        def _paise_value(value, field):
+            price = Decimal(str(value))
+            if not price.is_finite() or price <= 0:
+                raise CandleError(f"{field} must be a positive paise price, got {value!r}")
+            return int(price)
+
+        open_paise = _paise_value(row.get("open"), "open")
+        high_paise = _paise_value(row.get("high"), "high")
+        low_paise = _paise_value(row.get("low"), "low")
+        close_paise = _paise_value(row.get("close"), "close")
 
     return Candle(
         symbol=symbol,
@@ -471,6 +510,27 @@ class HistoricalCache:
         stored INTEGER NOT NULL DEFAULT 0,
         errors TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS daily_absences (
+        symbol TEXT NOT NULL,
+        token TEXT NOT NULL,
+        trade_date TEXT NOT NULL,
+        source TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, token, trade_date, source)
+    );
+    CREATE INDEX IF NOT EXISTS idx_daily_absences_symbol_date
+        ON daily_absences(symbol, token, trade_date);
+    CREATE TABLE IF NOT EXISTS minute_absences (
+        symbol TEXT NOT NULL,
+        token TEXT NOT NULL,
+        trade_timestamp TEXT NOT NULL,
+        trade_date TEXT NOT NULL,
+        source TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL,
+        PRIMARY KEY (symbol, token, trade_timestamp, source)
+    );
+    CREATE INDEX IF NOT EXISTS idx_minute_absences_symbol_date
+        ON minute_absences(symbol, token, trade_date);
     """
 
     def __init__(self, path: Optional[Path] = None, source: Optional[HistoricalSource] = None):
@@ -485,6 +545,34 @@ class HistoricalCache:
     def _init_db(self) -> None:
         with self._connect() as db:
             db.executescript(self.SCHEMA)
+            self._migrate_legacy_schema(db)
+
+    def _migrate_legacy_schema(self, db) -> None:
+        """Migrate legacy cache databases that predate the trade_timestamp column.
+
+        Older caches stored one daily candle per (symbol, token, trade_date) with
+        no trade_timestamp. Add the column and backfill it from trade_date so the
+        schema is consistent across old and new databases.
+        """
+        try:
+            cols = {row[1] for row in db.execute("PRAGMA table_info(candles)")}
+        except sqlite3.OperationalError:
+            return
+        if "trade_timestamp" not in cols:
+            db.execute("ALTER TABLE candles ADD COLUMN trade_timestamp TEXT NOT NULL DEFAULT ''")
+            db.execute(
+                "UPDATE candles SET trade_timestamp = trade_date || 'T00:00:00+00:00' "
+                "WHERE trade_timestamp = '' OR trade_timestamp IS NULL"
+            )
+            db.execute(
+                "DROP INDEX IF EXISTS idx_candles_symbol_date"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_candles_symbol_date ON candles(symbol, token, trade_date)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_candles_symbol_ts ON candles(symbol, token, trade_timestamp)"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         db = getattr(self._local, "db", None)
@@ -589,9 +677,185 @@ class HistoricalCache:
                         ),
                     )
                     stored += 1
+                    if candle.trade_timestamp == datetime.combine(
+                        candle.trade_date, dtime(0), tzinfo=timezone.utc
+                    ):
+                        db.execute(
+                            """DELETE FROM daily_absences
+                               WHERE symbol=? AND token=? AND trade_date=? AND source=?""",
+                            (
+                                candle.symbol, candle.token, candle.trade_date.isoformat(),
+                                source_name,
+                            ),
+                        )
+                    db.execute(
+                        """DELETE FROM minute_absences
+                           WHERE symbol=? AND token=? AND trade_timestamp=? AND source=?""",
+                        (
+                            candle.symbol, candle.token,
+                            candle.trade_timestamp.isoformat(), source_name,
+                        ),
+                    )
                 self._refresh_coverage(db, symbol, token)
                 db.commit()
         return {"stored": stored, "skipped": skipped, "issues": issues}
+
+    def record_daily_absences(
+        self,
+        symbol: str,
+        token: str,
+        dates: Sequence[date],
+        source_name: str,
+    ) -> int:
+        """Persist trading dates a successful source response omitted.
+
+        This records absence metadata only; it never creates a candle. Dates
+        that already have a daily candle from the same source are ignored.
+        """
+        now = datetime.now(IST).isoformat()
+        normalized = sorted({_parse_date(value) for value in dates})
+        recorded = 0
+        with self._lock:
+            with self._connect() as db:
+                for trade_date in normalized:
+                    if not NSE_CALENDAR.is_trading_day(trade_date):
+                        continue
+                    exists = db.execute(
+                        """SELECT 1 FROM candles
+                           WHERE symbol=? AND token=? AND trade_date=? AND source=?
+                             AND trade_timestamp = trade_date || 'T00:00:00+00:00'
+                           LIMIT 1""",
+                        (symbol, token, trade_date.isoformat(), source_name),
+                    ).fetchone()
+                    if exists:
+                        db.execute(
+                            """DELETE FROM daily_absences
+                               WHERE symbol=? AND token=? AND trade_date=? AND source=?""",
+                            (symbol, token, trade_date.isoformat(), source_name),
+                        )
+                        continue
+                    db.execute(
+                        """INSERT INTO daily_absences
+                               (symbol, token, trade_date, source, confirmed_at)
+                           VALUES(?,?,?,?,?)
+                           ON CONFLICT(symbol, token, trade_date, source) DO UPDATE SET
+                           confirmed_at=excluded.confirmed_at""",
+                        (symbol, token, trade_date.isoformat(), source_name, now),
+                    )
+                    recorded += 1
+                db.commit()
+        return recorded
+
+    def confirmed_daily_absences(
+        self,
+        symbol: str,
+        token: str,
+        source_name: str,
+        from_date: Optional[date] = None,
+        to_date: Optional[date] = None,
+    ) -> list[date]:
+        """Return persisted broker-confirmed absent trading dates, oldest first."""
+        clauses = ["symbol=?", "token=?", "source=?"]
+        params: list = [symbol, token, source_name]
+        if from_date is not None:
+            clauses.append("trade_date >= ?")
+            params.append(_parse_date(from_date).isoformat())
+        if to_date is not None:
+            clauses.append("trade_date <= ?")
+            params.append(_parse_date(to_date).isoformat())
+        where = " AND ".join(clauses)
+        with self._lock:
+            with self._connect() as db:
+                rows = db.execute(
+                    f"""SELECT trade_date FROM daily_absences
+                        WHERE {where} ORDER BY trade_date""",
+                    params,
+                ).fetchall()
+        return [_parse_date(row[0]) for row in rows]
+
+    def record_minute_absences(
+        self,
+        symbol: str,
+        token: str,
+        timestamps: Sequence[datetime],
+        source_name: str,
+    ) -> int:
+        """Persist regular-session minute timestamps a successful response omitted.
+
+        Only minute-aligned instants during an NSE regular session on a trading
+        day are eligible. This records metadata only; it never creates a candle.
+        Timestamps that already have a stored candle from the same source are
+        skipped (and any matching absence is removed).
+        """
+        now = datetime.now(IST).isoformat()
+        eligible = set()
+        for value in timestamps:
+            at = _parse_timestamp(value)
+            local = at.astimezone(IST)
+            if at.second or at.microsecond:
+                continue
+            if not NSE_CALENDAR.is_trading_day(local.date()):
+                continue
+            if not (SESSION_OPEN <= local.time() < SESSION_CLOSE):
+                continue
+            eligible.add(at)
+        recorded = 0
+        with self._lock:
+            with self._connect() as db:
+                for at in sorted(eligible):
+                    trade_date = at.astimezone(IST).date().isoformat()
+                    stamp = at.isoformat()
+                    exists = db.execute(
+                        """SELECT 1 FROM candles
+                           WHERE symbol=? AND token=? AND trade_timestamp=? AND source=?
+                           LIMIT 1""",
+                        (symbol, token, stamp, source_name),
+                    ).fetchone()
+                    if exists:
+                        db.execute(
+                            """DELETE FROM minute_absences
+                               WHERE symbol=? AND token=? AND trade_timestamp=? AND source=?""",
+                            (symbol, token, stamp, source_name),
+                        )
+                        continue
+                    db.execute(
+                        """INSERT INTO minute_absences
+                               (symbol, token, trade_timestamp, trade_date, source, confirmed_at)
+                           VALUES(?,?,?,?,?,?)
+                           ON CONFLICT(symbol, token, trade_timestamp, source)
+                           DO UPDATE SET confirmed_at=excluded.confirmed_at""",
+                        (symbol, token, stamp, trade_date, source_name, now),
+                    )
+                    recorded += 1
+                db.commit()
+        return recorded
+
+    def confirmed_minute_absences(
+        self,
+        symbol: str,
+        token: str,
+        source_name: str,
+        from_date: Optional[date] = None,
+        to_date: Optional[date] = None,
+    ) -> list[datetime]:
+        """Return persisted no-trade minute timestamps (UTC), oldest first."""
+        clauses = ["symbol=?", "token=?", "source=?"]
+        params: list = [symbol, token, source_name]
+        if from_date is not None:
+            clauses.append("trade_date >= ?")
+            params.append(_parse_date(from_date).isoformat())
+        if to_date is not None:
+            clauses.append("trade_date <= ?")
+            params.append(_parse_date(to_date).isoformat())
+        where = " AND ".join(clauses)
+        with self._lock:
+            with self._connect() as db:
+                rows = db.execute(
+                    f"""SELECT trade_timestamp FROM minute_absences
+                        WHERE {where} ORDER BY trade_timestamp""",
+                    params,
+                ).fetchall()
+        return [_parse_timestamp(row[0]) for row in rows]
 
     # ------------------------------------------------------------------ load
 
@@ -603,6 +867,8 @@ class HistoricalCache:
         to_timestamp: Optional[datetime] = None,
         from_date: Optional[date] = None,
         to_date: Optional[date] = None,
+        source: Optional[str] = None,
+        daily_only: bool = False,
     ) -> list[Candle]:
         """Return validated candles within bounds, oldest first.
 
@@ -612,6 +878,11 @@ class HistoricalCache:
         """
         clauses = ["symbol=?", "token=?"]
         params: list = [symbol, token]
+        if source is not None:
+            clauses.append("source=?")
+            params.append(source)
+        if daily_only:
+            clauses.append("trade_timestamp = trade_date || 'T00:00:00+00:00'")
         if from_timestamp is not None:
             if isinstance(from_timestamp, str):
                 from_timestamp = _parse_timestamp(from_timestamp)
@@ -650,8 +921,9 @@ class HistoricalCache:
     def load_candles_daily(
         self, symbol: str, token: str, from_date: date, to_date: date
     ) -> list[Candle]:
-        """Convenience: all cached candles for a symbol on [from_date, to_date]."""
-        return self.load_candles(symbol, token, from_date=from_date, to_date=to_date)
+        """Load daily bars, excluding timestamped intraday observations."""
+        return self.load_candles(symbol, token, from_date=from_date, to_date=to_date,
+                                 daily_only=True)
 
     def has_candle(self, symbol: str, token: str, trade_timestamp: datetime) -> bool:
         with self._lock:
@@ -962,6 +1234,39 @@ class HistoricalCache:
             },
         }
 
+    @staticmethod
+    def load_nse_instruments(master_path: Optional[Path] = None) -> Mapping[str, dict]:
+        """Load the NSE instrument universe from the most recent cached master.
+
+        Returns a mapping of token -> instrument dict with keys: symbol, token,
+        tick, isin, name. Uses the most recent cached master file from
+        output/discovery/ if no explicit path is provided.
+
+        Raises FileNotFoundError if no cached master is available.
+        """
+        import json
+        from pathlib import Path
+
+        if master_path is None:
+            # Find the most recent master file in output/discovery/
+            discovery_dir = Path(__file__).resolve().parent / "output" / "discovery"
+            if not discovery_dir.exists():
+                raise FileNotFoundError(
+                    "No cached NSE master available. Run discovery first to fetch the master."
+                )
+            master_files = sorted(discovery_dir.glob("*.json"), reverse=True)
+            if not master_files:
+                raise FileNotFoundError(
+                    "No cached NSE master available. Run discovery first to fetch the master."
+                )
+            master_path = master_files[0]
+
+        data = json.loads(master_path.read_text(encoding="utf8"))
+        instruments = data.get("instruments", {})
+        if not instruments:
+            raise ValueError(f"Cached master {master_path} contains no instruments.")
+        return instruments
+
     # ------------------------------------------------------------------ validation
 
     def validate_range(self, symbol: str, token: str, from_date: date, to_date: date) -> list[CandleIssue]:
@@ -1096,21 +1401,40 @@ class HistoricalCache:
 
     @staticmethod
     def opening_range(
-        candles: Sequence[Candle], opening_minutes: int = 15
+        candles: Sequence[Candle], opening_minutes: int = 15,
+        trade_date: Optional[date] = None,
     ) -> Optional[dict]:
-        """Opening-range high/low from the first ``opening_minutes`` intraday candles.
+        """Opening-range high/low from the regular opening time window.
 
-        Candles must be ordered oldest first and cover the session from its open.
-        Returns None when fewer than ``opening_minutes`` candles are available.
+        The range uses candles for one session (``trade_date`` when supplied,
+        otherwise the last candle's date) whose India-time timestamps fall in
+        ``[09:15, 09:15 + opening_minutes)``. It does not assume the first N
+        returned bars belong to the opening window, which matters for sparse
+        trade-minute data or multi-session histories.
+
+        Returns None when no candle in the session falls inside the window.
         """
-        if len(candles) < opening_minutes:
+        if not candles:
             return None
-        range_bars = candles[:opening_minutes]
-        try:
-            range_high = max(c.high for c in range_bars)
-            range_low = min(c.low for c in range_bars)
-        except ValueError:
+        session_date = trade_date or candles[-1].trade_date
+        opening_start = datetime.combine(session_date, SESSION_OPEN)
+        opening_end = opening_start + timedelta(minutes=opening_minutes)
+        start_time = opening_start.time()
+        end_time = opening_end.time() if opening_end.date() == session_date else None
+        range_bars = []
+        for candle in candles:
+            if candle.trade_date != session_date:
+                continue
+            local_time = candle.trade_timestamp.astimezone(IST).time()
+            if local_time < start_time:
+                continue
+            if end_time is not None and local_time >= end_time:
+                continue
+            range_bars.append(candle)
+        if not range_bars:
             return None
+        range_high = max(c.high for c in range_bars)
+        range_low = min(c.low for c in range_bars)
         midpoint = (range_high + range_low) / 2.0
         width = range_high - range_low
         return {
@@ -1119,6 +1443,7 @@ class HistoricalCache:
             "midpoint": midpoint,
             "width": width,
             "minutes": opening_minutes,
+            "bars": len(range_bars),
         }
 
 
@@ -1190,18 +1515,17 @@ def main(argv=None) -> int:
                         help="Lookback days for a refresh window.")
     parser.add_argument("--max-symbols", type=int, default=None,
                         help="Limit universe refresh (dry-run friendly).")
-    parser.add_argument("--source", choices=["kotak", "nse"], default="nse",
-                        help="Historical source (kotak requires authentication).")
+    parser.add_argument("--source", choices=["kotak"], default="kotak",
+                        help="Historical source. Currently only kotak (requires "
+                             "authentication) is supported. NSE automated collection "
+                             "is prohibited by NSE's published terms.")
     args = parser.parse_args(argv)
 
     cache = HistoricalCache()
     to_date = current_trading_date()
     from_date = to_date - timedelta(days=args.days)
 
-    if args.source == "nse":
-        source = NseHistoricalSource()
-    else:
-        raise SystemExit("The kotak source requires authenticated fetch callables; use the library API.")
+    raise SystemExit("The kotak source requires authenticated fetch callables; use the library API.")
 
     if args.symbol and args.token:
         result = cache.update_daily(args.symbol, args.token, source, from_date, to_date)

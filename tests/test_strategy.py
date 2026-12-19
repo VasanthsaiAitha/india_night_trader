@@ -14,11 +14,27 @@ from strategy import (
     Signal,
 )
 from market_data_cache import Candle
-from night_trader import paise
+from night_trader import IST, paise
 
 
 def ts(year, month, day, hour=0, minute=0, second=0):
     return datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+
+
+def make_intraday_candles(base, count=30, symbol="REL-EQ", token="12345",
+                          start_price=24.0, start_hour=9, start_minute=15):
+    """``count`` consecutive 1-minute candles for one session (IST start)."""
+    start = datetime(base.year, base.month, base.day, start_hour, start_minute,
+                     tzinfo=IST).astimezone(timezone.utc)
+    candles = []
+    for idx in range(count):
+        price = start_price + idx * 0.05
+        candles.append(Candle(
+            symbol, token, start + timedelta(minutes=idx), base,
+            paise(price), paise(price + 0.10), paise(price - 0.10),
+            paise(price + 0.05), 100000 + idx * 1000,
+        ))
+    return candles
 
 
 def make_candles(base, count, symbol="REL-EQ", token="12345", start_price=24.0):
@@ -75,17 +91,16 @@ class OpeningRangeTests(unittest.TestCase):
     def setUp(self):
         self.base = date(2026, 12, 18)
         self.strategy = OpeningRangeStrategy(opening_minutes=15)
-        # Flat price within range: last close stays inside the opening range.
-        self.candles = make_candles(self.base, 30, start_price=24.0)
+        # Flat opening range: last close stays inside the opening range.
+        self.candles = make_intraday_candles(self.base, 30, start_price=24.0)
 
     def test_hold_when_inside_range(self):
         # Flat candles: open=high=low=close=24.00 for every bar, so the last
         # close is inside the opening range.
-        candles = [
-            Candle("REL-EQ", "12345", ts(2026, 12, i), date(2026, 12, i),
-                   paise(24.0), paise(24.1), paise(23.9), paise(24.0), 100000)
-            for i in range(1, 31)
-        ]
+        start = datetime(2026, 12, 18, 9, 15, tzinfo=IST).astimezone(timezone.utc)
+        candles = [Candle("REL-EQ", "12345", start + timedelta(minutes=i), self.base,
+                          paise(24.0), paise(24.1), paise(23.9), paise(24.0), 100000)
+                   for i in range(30)]
         sig = self.strategy.signal("REL-EQ", "12345", candles, self.base)
         self.assertEqual(sig.side, "HOLD")
         self.assertEqual(sig.confidence, 0.0)
@@ -124,7 +139,7 @@ class OpeningRangeTests(unittest.TestCase):
         self.assertGreater(sig.entry_paise, sig.target_paise)
 
     def test_insufficient_candles(self):
-        candles = make_candles(self.base, 10)
+        candles = make_intraday_candles(self.base, 10)
         sig = self.strategy.signal("REL-EQ", "12345", candles, self.base)
         self.assertEqual(sig.side, "HOLD")
 
@@ -134,6 +149,48 @@ class OpeningRangeTests(unittest.TestCase):
         self.assertIsNotNone(ind["opening_range"])
         self.assertIn("high", ind["opening_range"])
         self.assertIn("low", ind["opening_range"])
+
+    def test_opening_range_uses_ist_window_not_first_bars(self):
+        # Bars outside 09:15-09:29 IST must not affect the opening range.
+        start = datetime(2026, 12, 18, 9, 10, tzinfo=IST).astimezone(timezone.utc)
+        candles = []
+        for i in range(25):
+            at = start + timedelta(minutes=i)
+            local = at.astimezone(IST)
+            in_window = (9, 15) <= (local.hour, local.minute) < (9, 30)
+            high = paise(25.0 if in_window else (30.0 if local.minute < 15 else 26.0))
+            low = paise(24.0 if in_window else 10.0)
+            candles.append(Candle("REL-EQ", "12345", at, self.base,
+                                  paise(24.5), high, low, paise(24.6), 100000))
+        ind = self.strategy.indicators(candles)
+        rng = ind["opening_range"]
+        self.assertIsNotNone(rng)
+        self.assertEqual(rng["high"], paise(25.0))
+        self.assertEqual(rng["low"], paise(24.0))
+        # Only the 15 one-minute bars in the window are counted.
+        self.assertEqual(rng["bars"], 15)
+
+    def test_sparse_trade_minutes_within_window_are_supported(self):
+        # No-trade minutes are absent from the series; the window still uses
+        # the traded bars inside 09:15-09:29 IST.
+        start = datetime(2026, 12, 18, 9, 15, tzinfo=IST).astimezone(timezone.utc)
+        offsets = [0, 4, 8, 12, 14, 16]  # 09:15..09:29 range + 09:31 breakout
+        highs = [24.5, 24.6, 24.7, 24.4, 24.3, 25.2]
+        lows = [24.1, 24.0, 24.1, 23.9, 24.0, 24.8]
+        closes = [24.3, 24.4, 24.5, 24.2, 24.2, 25.0]
+        candles = [
+            Candle("REL-EQ", "12345", start + timedelta(minutes=off),
+                   self.base, paise(24.2), paise(hi), paise(lo), paise(cl),
+                   100000)
+            for off, hi, lo, cl in zip(offsets, highs, lows, closes)
+        ]
+        ind = self.strategy.indicators(candles)
+        rng = ind["opening_range"]
+        self.assertEqual(rng["bars"], 5)
+        self.assertEqual(rng["high"], paise(24.7))
+        self.assertEqual(rng["low"], paise(23.9))
+        sig = self.strategy.signal("REL-EQ", "12345", candles, self.base)
+        self.assertEqual(sig.side, "BUY")
 
 
 class MomentumTests(unittest.TestCase):

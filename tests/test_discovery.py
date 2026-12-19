@@ -128,6 +128,7 @@ class DiscoveryRankingIntegrationTests(unittest.TestCase):
         from market_data_cache import Candle
         from night_trader import paise
         from datetime import timedelta
+        from market_ranking import DEFAULT_CONFIG
 
         base = date(2026, 12, 18)
         days = []
@@ -139,7 +140,8 @@ class DiscoveryRankingIntegrationTests(unittest.TestCase):
         days.reverse()
         candles = []
         for idx, d in enumerate(days):
-            price = 24.0 + idx * 0.05
+            # Use prices that stay within the default max_price_inr of 25.0
+            price = 20.0 + idx * 0.05  # Starts at 20.0, ends at 21.20
             candles.append(Candle("REL-EQ", "1", datetime(d.year, d.month, d.day, tzinfo=timezone.utc), d,
                                   paise(price), paise(price + 0.10), paise(price - 0.10),
                                   paise(price + 0.05), 100000 + idx * 1000))
@@ -148,11 +150,23 @@ class DiscoveryRankingIntegrationTests(unittest.TestCase):
             "1": {"symbol": "REL-EQ", "token": "1", "name": "RELIANCE"},
             "2": {"symbol": "XYZ-EQ", "token": "2", "name": "XYZ"},
         }
-        disc, result = build_ranked_discovery(cache, instruments, as_of=base)
-        # Ranking order should contain both tokens.
+        # Use a config with smaller shortlist bounds and lower completeness requirement for testing
+        # (default requires 50+ stocks and 80% completeness over 90-day lookback)
+        test_config = dict(DEFAULT_CONFIG, min_shortlist=1, max_shortlist=2, min_completeness=0.30)
+
+        # Test with include_rejected=True to verify both symbols are in the order
+        disc, result = build_ranked_discovery(cache, instruments, config=test_config, as_of=base, include_rejected=True)
+        # Ranking order should contain both tokens (shortlist + rejected).
         self.assertEqual(set(disc.ranking_order), {"1", "2"})
         self.assertEqual(result.universe_size, 2)
         self.assertEqual(len(result.shortlist) + len(result.rejected), 2)
+
+        # Test default behavior (include_rejected=False) - only shortlisted symbols
+        disc2, result2 = build_ranked_discovery(cache, instruments, config=test_config, as_of=base)
+        # Only REL-EQ (token "1") has candles, so only it should be in the ranking order
+        self.assertIn("1", disc2.ranking_order)
+        # XYZ-EQ (token "2") has no candles, so it should be rejected and excluded
+        self.assertNotIn("2", disc2.ranking_order)
 
 
 if __name__ == "__main__":

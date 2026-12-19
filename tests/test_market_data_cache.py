@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from market_data_cache import (
     Candle,
+    CandleError,
     CandleIssue,
     HistoricalCache,
     HistoricalSource,
@@ -31,10 +32,10 @@ def ts(year, month, day, hour=0, minute=0, second=0):
 
 
 def make_candle_row(trade_date, open_=24.00, high=24.20, low=23.90, close=24.10,
-                    volume=100000, timestamp=None):
+                    volume=100000, timestamp=None, unit="rupees"):
     """Prices are rupees as a source would send them; cache stores paise once."""
     row = {"date": trade_date.isoformat(), "open": open_, "high": high,
-           "low": low, "close": close, "volume": volume}
+           "low": low, "close": close, "volume": volume, "unit": unit}
     if timestamp is not None:
         row["timestamp"] = timestamp.isoformat()
     return row
@@ -215,7 +216,8 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(result["issues"][0].kind, "duplicate")
 
     def test_future_candle_not_stored(self):
-        future = self.base + timedelta(days=1)
+        # Derive a date that is always in the future relative to the test run.
+        future = datetime.now(timezone.utc).date() + timedelta(days=1)
         result = self.cache.store_candles("REL-EQ", "12345",
                                           [make_candle_row(future)], "fake")
         self.assertEqual(result["stored"], 0)
@@ -236,6 +238,19 @@ class CacheTests(unittest.TestCase):
         to_date = datetime.strptime(candles[-1]["date"], "%Y-%m-%d").date()
         missing = self.cache.missing_trading_dates("REL-EQ", "12345", from_date, to_date)
         self.assertEqual(len(missing), 2)
+
+    def test_daily_absence_is_source_scoped_and_cleared_by_later_candle(self):
+        saturday = date(2026, 12, 19)
+        self.assertEqual(self.cache.record_daily_absences(
+            "REL-EQ", "12345", [self.base, saturday], "fake"), 1)
+        self.assertEqual(self.cache.confirmed_daily_absences(
+            "REL-EQ", "12345", "fake", date(2026, 12, 1), self.base), [self.base])
+        self.assertEqual(self.cache.confirmed_daily_absences(
+            "REL-EQ", "12345", "other", date(2026, 12, 1), self.base), [])
+        row = make_candle_row(self.base)
+        self.cache.store_candles("REL-EQ", "12345", [row], "fake")
+        self.assertEqual(self.cache.confirmed_daily_absences(
+            "REL-EQ", "12345", "fake", date(2026, 12, 1), self.base), [])
 
     def test_missing_intraday_timestamps(self):
         rows = consecutive_intraday_minutes(self.base, 30)
@@ -426,6 +441,55 @@ class CacheTests(unittest.TestCase):
                           100000) for i in range(1, 5)]
         self.assertIsNone(HistoricalCache.opening_range(candles, opening_minutes=15))
 
+    def test_opening_range_uses_ist_window_and_session_date(self):
+        day = date(2026, 12, 18)
+        start = datetime(2026, 12, 18, 9, 10, tzinfo=IST).astimezone(timezone.utc)
+        candles = []
+        for i in range(25):
+            at = start + timedelta(minutes=i)
+            local = at.astimezone(IST)
+            in_window = (9, 15) <= (local.hour, local.minute) < (9, 30)
+            high = paise(25.0 if in_window else (30.0 if local.minute < 15 else 26.0))
+            low = paise(24.0 if in_window else 10.0)
+            candles.append(Candle("REL-EQ", "12345", at, day,
+                                  paise(24.5), high, low, paise(24.6), 100000))
+        rng = HistoricalCache.opening_range(candles, opening_minutes=15, trade_date=day)
+        self.assertIsNotNone(rng)
+        self.assertEqual((rng["high"], rng["low"], rng["bars"]),
+                         (paise(25.0), paise(24.0), 15))
+
+    def test_opening_range_sparse_window_bars(self):
+        day = date(2026, 12, 18)
+        start = datetime(2026, 12, 18, 9, 15, tzinfo=IST).astimezone(timezone.utc)
+        candles = [
+            Candle("REL-EQ", "12345", start + timedelta(minutes=off), day,
+                   paise(24.2), paise(high), paise(low), paise(24.2), 100000)
+            for off, high, low in ((0, 24.5, 24.1), (4, 24.7, 23.9),
+                                   (14, 24.4, 24.0), (15, 25.5, 24.8))
+        ]
+        rng = HistoricalCache.opening_range(candles, opening_minutes=15, trade_date=day)
+        self.assertEqual((rng["high"], rng["low"], rng["bars"]),
+                         (paise(24.7), paise(23.9), 3))
+
+    def test_minute_absence_is_source_scoped_and_cleared_by_later_candle(self):
+        self.base = date(2026, 12, 18)
+        at = datetime(2026, 12, 18, 9, 16, tzinfo=IST).astimezone(timezone.utc)
+        off_session = datetime(2026, 12, 18, 9, 10, tzinfo=IST).astimezone(timezone.utc)
+        saturday = datetime(2026, 12, 19, 9, 16, tzinfo=IST).astimezone(timezone.utc)
+        recorded = self.cache.record_minute_absences(
+            "REL-EQ", "12345", [at, off_session, saturday,
+                                at + timedelta(seconds=30)], "fake")
+        self.assertEqual(recorded, 1)
+        self.assertEqual(self.cache.confirmed_minute_absences(
+            "REL-EQ", "12345", "fake", self.base, self.base), [at])
+        self.assertEqual(self.cache.confirmed_minute_absences(
+            "REL-EQ", "12345", "other", self.base, self.base), [])
+        # Storing the real candle clears the confirmed absence.
+        row = make_candle_row(self.base, timestamp=at)
+        self.cache.store_candles("REL-EQ", "12345", [row], "fake")
+        self.assertEqual(self.cache.confirmed_minute_absences(
+            "REL-EQ", "12345", "fake", self.base, self.base), [])
+
     def test_compute_indicators(self):
         candles = [Candle("REL-EQ", "12345", ts(2026, 12, i), date(2026, 12, i),
                           paise(24.00 + i * 0.01), paise(24.40 + i * 0.01),
@@ -477,8 +541,12 @@ class SourceTests(unittest.TestCase):
                               datetime(2026, 12, 18, 9, 16, tzinfo=IST).astimezone(timezone.utc))
         self.assertEqual(source.intraday_call_count, 1)
 
-    def test_nse_source_has_best_effort_name(self):
-        source = NseHistoricalSource()
+    def test_nse_source_disabled_by_default(self):
+        with self.assertRaises(CandleError):
+            NseHistoricalSource()
+
+    def test_nse_source_enabled_with_authorization(self):
+        source = NseHistoricalSource(authorize_nse=True)
         self.assertEqual(source.name, "nse")
         source._client.close()
 

@@ -238,10 +238,17 @@ A persistent SQLite OHLCV cache at `output/market-data/historical_cache.sqlite3`
 Incremental daily/intraday updates fetch only missing trading dates or session minutes. Rate limiter
 with Retry-After support. Validation rejects missing, duplicate, invalid OHLC, negative-volume,
 future candles and paise-mislabeled-as-rupees prices. Indicators: average volume, ATR (Wilder),
-volatility, RSI, EMA, VWAP and opening-range (high/low/midpoint/width). Per-symbol and universe
-data-coverage tracking. Look-ahead bias is prevented: candle loads are bounded by the requested end
+volatility, RSI, EMA, VWAP and opening-range (high/low/midpoint/width; 09:15-09:29 IST session
+window with sparse traded bars supported). Per-symbol and universe data-coverage tracking.
+Look-ahead bias is prevented: candle loads are bounded by the requested end
 timestamp/date, and indicators never read ahead. Single rupees->paise conversion at the source
 boundary (`_normalize_candle`).
+
+`daily_absences` and `minute_absences` persist broker-confirmed omitted timestamps as metadata only
+(no fabricated candles). Daily absences require >=80% returned coverage, no malformed/invalid rows
+and a fresh latest bar; minute absences (full mode) require a non-empty, malformed-free 1-minute
+chunk and per-day reconciliation with the cached daily bar (exact high/low, summed volume within
+1% of a positive daily volume). A later stored candle deletes the matching absence.
 
 ### 8.2 Market-driven ranking & screening (`market_ranking.py`)
 
@@ -257,17 +264,24 @@ stock?" dashboard section (integration planned).
 A pure, read-only `Strategy` base class with registered strategies: `opening_range`,
 `momentum` and `vwap`. Each strategy computes indicator values and proposes entry/stop/target
 signals from candles up to and including the evaluation bar — no look-ahead bias, no order
-placement. Future strategies register in `STRATEGY_REGISTRY`.
+placement. `OpeningRangeStrategy` uses traded bars in the 09:15-09:29 IST window on the session
+date, supports sparse trade-minute data, returns HOLD when the window has no traded bars, and only
+signals after the window end (09:30 IST) on a same-session completed candle. Future strategies
+register in `STRATEGY_REGISTRY`.
 
 ### 8.4 Historical replay & backtesting (`backtest.py`)
 
-Day-by-day replay over cached candles with simulated fills, adverse slippage and NSE transaction
-charges via `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and average R.
-Execution is causal: entry at the signal candle's close plus slippage, then stop/target evaluated on
-subsequent bars (stop before target; gap-through-stop fills at the gap price), with unclosed positions
-marked-to-market at the final close. Zero-sized positions are rejected (no minimum share forced).
-A configurable holdout window (default 2026-12-04) is excluded from backtesting and reserved for
-untouched evaluation (per the existing strategy-validation holdout split).
+Per-bar walk-forward replay over cached intraday candles within each session. A signal on
+completed bar `i` enters at bar `i+1`'s open only when that bar is in the same session and before
+the MIS cutoff (15:05 IST); a final-bar signal never enters the next session. Exits resolve on
+subsequent bars (stop before target; gap-through-stop fills at the open; adverse slippage is
+applied to entry and exit fills). Any open position is force-closed at the last pre-cutoff bar,
+never carried overnight; at most one entry per symbol per session is taken. Zero-sized positions
+are rejected. Capital is reserved across concurrent open positions. Performance metrics (win
+rate, avg R, P&L) are calculated over completed round trips, not fill legs. Fee estimates use
+`accounting.estimate_charges`. A configurable holdout window (default 2026-12-04) is excluded
+from backtesting and reserved for untouched evaluation. Reads are bounded before the holdout
+cutoff; the cutoff cannot be moved later for a training run.
 
 ### 8.5 Safeguards preserved
 
@@ -275,7 +289,9 @@ untouched evaluation (per the existing strategy-validation holdout split).
 - `live_execution.py`, `kotak_live.py`, `dashboard_orders.py`, `accounting.py` unchanged — live
   execution workflow and Sunday's supervised MIS testing workflow preserved.
 - No paid APIs, no live-news dependencies, no Ollama integration.
-- All 204 backend tests pass.
+- NSE historical source disabled by default (`NseHistoricalSource` requires
+  explicit `authorize_nse=True`; NSE terms restrict automated collection).
+- All 207 backend tests pass.
 
 ---
 
@@ -308,18 +324,27 @@ untouched evaluation (per the existing strategy-validation holdout split).
 | `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons |
 | `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies |
 | `discovery.py` | Added `set_ranking_order()` and `build_ranked_discovery()` to wire market-driven ranking into the discovery workflow (candidate evaluation ordered by ranking score instead of arbitrary token order; open positions preserved; scan reports `sampled` vs `master` universe size). |
-| `market_data_cache.py` | New: persistent SQLite OHLCV cache (daily + intraday timestamped candles), pluggable sources (Kotak/NSE), single rupees->paise conversion, indicators, coverage tracking, point-in-time loading, no look-ahead bias |
-| `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons; point-in-time as_of and lookback window |
-| `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies |
-| `backtest.py` | New: historical replay/backtesting with slippage, transaction charges and holdout protection |
-| `tests/test_market_data_cache.py` | New: 40 backend tests for the cache |
+| `market_data_cache.py` | New: persistent SQLite OHLCV cache (daily + intraday timestamped candles), pluggable sources (Kotak/NSE), single rupees->paise conversion at ingestion boundary with explicit `unit` field, indicators, coverage tracking, point-in-time loading, no look-ahead bias, legacy schema migration, NSE source disabled by default |
+| `market_ranking.py` | New: market-driven scorer/screener producing a 50-100 stock shortlist with per-stock scores and rejection reasons; point-in-time as_of and lookback window; holdout-aware coverage gates |
+| `strategy.py` | New: extensible strategy interface with opening_range/momentum/vwap strategies; session-reset VWAP |
+| `backtest.py` | New: historical replay/backtesting with slippage, transaction charges, next-bar entry, exit slippage, session-exit enforcement, capital reservation, round-trip metrics, holdout protection |
+| `report_api.py` | Wired market-driven ranking into the PAPER discovery endpoint (`POST /api/dashboard/discovery`) |
+| `tests/test_market_data_cache.py` | New: 41 backend tests for the cache |
 | `tests/test_market_ranking.py` | New: 12 backend tests for ranking/screening |
 | `tests/test_strategy.py` | New: 13 backend tests for the strategy interface |
-| `tests/test_backtest.py` | New: 7 backend tests for backtesting |
+| `tests/test_backtest.py` | New: 9 backend tests for backtesting |
 | `tests/test_discovery.py` | Updated: 8 ranking/integration tests added |
-| `docs/CHANGELOG.md` | December 18, 2026 entry added |
+| `docs/CHANGELOG.md` | December 18, 2026 entry added (initial + defect fixes) |
 | `docs/AI_HANDOFF.md` | This document — updated with discovery/ranking/strategy/backtest sections |
 
 ## Dashboard MIS session date
 
 Dashboard MIS now derives the effective IST session date from the published 2026 cash calendar at both preview and confirmation. Existing instrument and account reviews, cash checks and operator authorizations remain in force. Real MIS fills remain unverified.
+
+### Historical dashboard pilot handoff
+
+Use Strategy Intelligence → Historical Data after authenticating and confirming Kotak permits historical collection, storage and PAPER research. Run the 40-stock pilot and review timestamp freshness, gaps and rate-limit failures. Full mode requests daily then one-minute bars; comparison runs only for symbols with complete minute coverage (stored trade bars plus broker-confirmed no-trade minutes reconciled to the cached daily bar; no fabricated candles). Daily-only mode never requests one-minute data. Live daily-only batches 1-40 are verified. A first live full-mode batch 1 (read-only, December 19, 2026) returned `partial`: daily 59/59 reused, one-minute 1,772/3,375 present with 5 skipped rows, 0 confirmed no-trade minutes, 1,603 unresolved and no strategy comparison; 3 of 9 sessions fail reconciliation and multi-day vs single-day broker payloads differed slightly. Real-data strategy comparison therefore remains unverified. The existing archived three-symbol data was not imported. Do not present the mocked comparison as a real-data result, or publish raw broker responses or authentication details.
+
+For a throttled historical fetch, check Broker request diagnostics in Historical Data. The one-stock probe stops on a throttle, stores the cooldown locally and retains candles already written. Do not assume the old generic rate-limited classification proves an exact broker code or a specific Retry-After value. Keep broker monitoring enabled.
+
+Run the daily reconciliation and one-minute diagnostic separately using the existing signed-in PAPER dashboard. If throttled, honor the persisted cooldown. The 21 previously stored daily bars covered the full regular calendar, but the original rejected row was not retained.

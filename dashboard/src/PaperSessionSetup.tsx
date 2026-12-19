@@ -38,7 +38,7 @@ type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
   sessions: Record<string, typeof session>;
 };
 
-export function PaperSessionSetup() {
+export function PaperSessionSetup({ showControls = true }: { showControls?: boolean }) {
   const [automatic,setAutomatic] = useState(false);
   const [scan,setScan] = useState<Scan>();
   const [cap,setCap] = useState(1000000);
@@ -200,7 +200,7 @@ export function PaperSessionSetup() {
         {message && <p role="status">{message}</p>}
       </form>
     </Card>
-    <PaperSessionControls key={revision} />
+    {showControls && <PaperSessionControls key={revision} />}
     </>
   );
 }

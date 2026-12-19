@@ -10,6 +10,8 @@ import { isPaperReport, type Report } from './report';
 import { LiveExecutionTest } from './LiveExecutionTest';
 import { PaperSessionControls } from './PaperSessionControls';
 import { PaperSessionSetup } from './PaperSessionSetup';
+import { StrategyIntelligence } from './StrategyIntelligence';
+import { HistoricalData } from './HistoricalData';
 import './style.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -67,7 +69,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [side, setSide] = useState('all');
-  const [view, setView] = useState<'report' | 'setup' | 'live'>('report');
+  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence'>('report');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -124,11 +126,13 @@ function App() {
         <Button type="button" aria-pressed={view === 'report'} onClick={() => setView('report')}>Session report</Button>
         <Button type="button" aria-pressed={view === 'setup'} onClick={() => setView('setup')}>Paper Session Setup</Button>
         <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
+        <Button aria-pressed={view === 'intelligence'} onClick={() => setView('intelligence')}>Strategy Intelligence</Button>
       </nav>
-      <div hidden={view !== 'setup'}><PaperSessionSetup /></div>
+      <div hidden={view !== 'setup'}><PaperSessionSetup showControls={view === 'setup'} /></div>
       {view === 'live' && <LiveExecutionTest />}
+      {view === 'intelligence' && <><HistoricalData /><StrategyIntelligence /></>}
       <div hidden={view !== 'report'}>
-      <PaperSessionControls />
+      {view === 'report' && <PaperSessionControls />}
       {error && <p role="alert">{error}{report && ' Showing the last loaded report.'}</p>}
       {!report && !error && <p role="status">Loading paper report…</p>}
       {report && <>
