@@ -99,6 +99,11 @@ class Discovery(BrokerRequests):
         self.client = self.day = None
         self.cursor = 0
         self.samples = {}
+        # Market-driven ranking order (list of symbols in priority order). When
+        # set, discovery scans the universe in this order instead of arbitrary
+        # token order, replacing token-ordered discovery with market-driven
+        # ranking. Set via set_ranking_order() or build_ranked_discovery().
+        self.ranking_order = None
 
     def observe(self, response):
         self.http = response.status_code
@@ -136,6 +141,23 @@ class Discovery(BrokerRequests):
         self.data, self.day, self.cursor, self.samples = data, day, 0, {}
         self.health["master"] = "daily cache ready"
 
+    def set_ranking_order(self, tokens):
+        """Set the market-driven scanning order (list of symbols in priority order).
+
+        When set, discovery scans the universe in this order instead of
+        arbitrary token order. Symbols absent from the current master are
+        skipped. Open positions are preserved: ranking only orders candidate
+        evaluation, it never forces dropping an existing position.
+
+        An empty list means no symbols are eligible — discovery returns no
+        candidates rather than falling back to token order.
+        """
+        self.ranking_order = list(tokens)
+        # Clear stale samples from previous rankings so they are not
+        # evaluated against the new (possibly empty) shortlist.
+        self.samples.clear()
+        self.cursor = 0
+
     def scan(self, budget, cap):
         budget, cap = Decimal(str(budget)), Decimal(str(cap))
         if not (0 < budget <= 10**9 and 0 < cap <= 10**9):
@@ -146,8 +168,27 @@ class Discovery(BrokerRequests):
                 self.load(day)
             universe = self.data["instruments"]
             if time.monotonic() >= self.next_batch:
-                batch = sorted(universe)[self.cursor:self.cursor+10]
-                self.next_batch = time.monotonic()+3
+                if self.ranking_order is not None:
+                    # Ranking order is set (even if empty): use it exclusively.
+                    ordered = [t for t in self.ranking_order if t in universe]
+                    pool = ordered
+                    # Filter saved samples to only those in the active ranking.
+                    if self.samples:
+                        active = set(ordered)
+                        self.samples = {t: q for t, q in self.samples.items()
+                                        if t in active}
+                else:
+                    pool = sorted(universe)
+                if not pool:
+                    self.samples.clear()
+                    self.cursor = 0
+                    self.next_batch = time.monotonic() + 3
+                    raise ValueError("Universe is empty")
+                batch = pool[self.cursor:self.cursor + 10]
+                if not batch:
+                    self.cursor = 0
+                    batch = pool[self.cursor:self.cursor + 10]
+                self.next_batch = time.monotonic() + 3
                 try:
                     rows = self._request(None, "quotes", instrument_tokens=[
                         dict(exchange_segment="nse_cm", instrument_token=t) for t in batch], quote_type="all")
@@ -157,8 +198,8 @@ class Discovery(BrokerRequests):
                     for q in rows:
                         t = str(q["exchange_token"])
                         found[t] = None if t in found else q
-                    self.samples.update({t:found.get(t) for t in batch})
-                    self.cursor = (self.cursor+len(batch)) % len(universe)
+                    self.samples.update({t: found.get(t) for t in batch})
+                    self.cursor = (self.cursor + len(batch)) % len(pool)
                 except Exception:
                     self.samples.clear()
                     raise
@@ -170,10 +211,41 @@ class Discovery(BrokerRequests):
                     reasons[result] += 1
                 else:
                     candidates.append(result)
-            candidates.sort(key=lambda x:(x["score"], -x["volume"], x["symbol"]))
+            candidates.sort(key=lambda x: (x["score"], -x["volume"], x["symbol"]))
             return dict(rows=self.data["rows"], discovered=len(universe), scanned=len(self.samples),
                         rejected=sum(reasons.values()), reasons=reasons, candidates=candidates,
-                        health=dict(self.health), as_of=now.isoformat())
+                        health=dict(self.health), as_of=now.isoformat(),
+                        sampled=len(self.samples), master=len(universe))
+
+
+def build_ranked_discovery(cache, instruments, config=None, *, as_of=None,
+                           lookback_days=90, include_rejected=False):
+    """Wire a MarketRanker into a Discovery instance.
+
+    The returned discovery scans the universe in market-driven ranking priority
+    order instead of arbitrary token order. Returns ``(discovery, result)``
+    where ``result`` is the full MarketRanker output (shortlist, rejected,
+    per-stock scores and rejection reasons).
+
+    Open positions are preserved: ranking only orders candidate evaluation, it
+    never forces dropping an existing position.
+
+    By default, only shortlisted symbols are included in the scan queue. Set
+    ``include_rejected=True`` to also scan rejected symbols (lower priority).
+    """
+    from market_ranking import MarketRanker
+
+    ranker = MarketRanker(cache, instruments, config=config, as_of=as_of,
+                          lookback_days=lookback_days)
+    result = ranker.rank()
+    # Only include shortlisted symbols by default; rejected symbols are excluded
+    # from the scan queue to avoid wasting API calls on screened-out instruments.
+    order = [s.token for s in result.shortlist]
+    if include_rejected:
+        order.extend(s.token for s in result.rejected)
+    disc = Discovery()
+    disc.set_ranking_order(order)
+    return disc, result
 
 
 discovery = Discovery()

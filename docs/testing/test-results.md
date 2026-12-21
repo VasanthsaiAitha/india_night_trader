@@ -1,5 +1,72 @@
 # Test results
 
+## December 19, 2026 — No-trade minute policy, opening-range window and walk-forward replay
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **282 tests OK** (`python -m unittest discover -s tests -q`) |
+| Dashboard TypeScript and Vite production build | **Passed** (`tsc --noEmit && vite build`) |
+| Playwright in Microsoft Edge | **14 passed** (26.9s on rerun after the opening-range INR formatting fix; 41.7s on the first run, exit 0) |
+| Full-mode minute policy (fake broker) | Reconciled 172-trade-minute-style sparse sessions complete full mode, persist confirmed no-trade minutes without fabricating candles, run all three strategy comparisons, and repeat with zero broker calls. Unreconciled volume, high/low mismatch, empty chunk and malformed chunk keep the series `partial` with zero confirmed absences. |
+| Minute reconciliation helper | Volume tolerance accepts ±1% of positive daily volume and rejects larger gaps; exact high/low match required; missing daily bar or empty minute set returns false. |
+| Minute-absence cache lifecycle | Only minute-aligned regular-session NSE trading-day timestamps eligible; source-scoped; stored candle removes matching absence. |
+| Opening-range window | Daily bars and out-of-window bars excluded; 09:15–09:29 IST window counted; sparse traded bars supported; breakdown/breakout signals only after window end in the same session. |
+| Walk-forward replay | Signal on bar `i` enters at bar `i+1` open in the same session; final-bar signal does not enter next session; stop/target resolve on later bars; unresolved positions exit at the last pre-cutoff bar; adverse slippage moves both entry and exit against the position. |
+| Live full-mode batch 1 (read-only) | **Attempted — `partial`:** daily reused 59/59; one `1min` request (`2026-11-20`..`2026-12-03`, `HTTP 200`, `SUCCESS`, `fallback_used: true`, 1,777 candles) stored 1,772 valid bars across 9 sessions, skipped 5; coverage 1,772/3,375 present, **0 confirmed no-trade minutes**, 1,603 unresolved missing. `compared_symbols: 0`, no strategy comparison. |
+| Daily-only live verification | Unchanged from the section below (batches 1–40 completed read-only; cache through `2026-12-03`; no rows on/after `2026-12-04`). |
+
+The opening-range fix corrected tests that previously fed daily or arbitrary intraday timestamps into the 15-bar window. Backtest tests now build sessions from 09:15 IST so stop/target/cutoff expectations align with the session clock. The `report_api` strategy-intelligence endpoint now accepts confirmed no-trade minutes as coverage, computes session VWAP and opening range from traded bars only, and presents the opening range in rupees (`high_inr`, `low_inr`, `midpoint_inr`, `width_inr`); the Historical Data panel labels confirmed no-trade minutes and `compared_symbols` separately. A formatting regression test covers the opening-range conversion (282 backend tests).
+
+Live full-mode batch 1 was run read-only after restarting the backend and signing in with a fresh operator TOTP (`POST /api/dashboard/historical-data` with `{"permission_confirmed": true, "daily_only": false}`). It returned `partial` with the 1-minute failure `Missing expected historical timestamps.` and stayed at batch size 1. The 1-minute chunk included 5 skipped rows and did not pass the malformed/invalid-free confirmation guard, so no `minute_absences` were recorded. Independently, comparing stored minute bars with the cached daily bars shows three of nine sessions fail `minute_day_reconciles()`: `2026-11-23` volume 38,125 vs 39,466 (−3.40%), `2026-11-26` 36,163 vs 36,715 (−1.50%), and `2026-11-27` low 177.25 vs 176.00 with volume 27,398 vs 28,814 (−4.91%). Sessions on `2026-11-20`, `2026-11-25`, `2026-11-30`, `2026-12-01`, `2026-12-02` and `2026-12-03` reconcile within the guard after the fresh single-day `12-03` refresh. A follow-up read-only single-day `1min` diagnostic for `2026-12-03` returned 172 candles with 0 ignored and 0 storage-rejected, but 7 of 172 OHLCV bars differed from the full-range response; the refreshed session reconciles at 30,083 vs 29,961 shares (+0.41%). Current cache: 2,348 daily rows across 40 symbols plus 1,772 intraday rows for `20MICRONS-EQ` across 9 sessions (`2026-11-20`–`2026-12-03`), 12 `daily_absences`, 0 `minute_absences`, and zero rows on or after `2026-12-04`. No order was submitted; `LIVE_AUTO` was not enabled. Real-data strategy comparison therefore remains unverified.
+
+## December 19, 2026 — Daily-only historical, fallback fix and browser tests
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **267 tests OK** (`python -m unittest discover -s tests -v`) |
+| Playwright in Microsoft Edge | **14 passed** (40.3s, exit 0) |
+| Dashboard TypeScript and Vite production build | **Passed** |
+| Offline daily-only fake-broker expansion | Verified 1 → 5 → 10 → 20 → 40 with only `D` requests, ranking and rejections, no strategy comparison, and a broker-omitted daily bar recorded as `confirmed_absent=1` without fabrication or retry. Repeated batch 40 made zero broker calls. |
+| Live Kotak daily-only verification | **Verified** batches 1 → 5 → 10 → 20 → 40 plus zero-request reuse at 40; only `D` requests; 40-symbol ranking produced 1 PAPER shortlist candidate and 39 rejections. |
+| Live daily OHLCV reconciliation (read-only) | **Verified** `20MICRONS-EQ` daily diagnostic: HTTP 200, 21/21 cached daily bars matched the fresh response before and after storing; 1 out-of-grid Sunday special-session row (`2026-11-08`) ignored and not stored. |
+| Live one-minute diagnostic (read-only) | **Verified access, incomplete grid:** HTTP 200, `SUCCESS`, 172 valid bars stored for `20MICRONS-EQ` on `2026-12-03` (09:17–15:29 IST); expected 375, missing 203. Volume sum 30,083 vs daily 29,961 and matching high/low indicate Kotak returns trade-minutes only. Full-mode strategy comparison remains unverified. |
+| Broker-confirmed daily absence regression coverage | 5 new tests: cache absence lifecycle/clear-on-candle, isolated missing-day completion and reuse, empty-response rejection, sparse-response guard rejection, strict one-minute grid. |
+
+The previously failing Playwright paper-session test was caused by duplicate `PaperSessionControls` mounts creating strict-mode ambiguity, not a timing flake. Restoring a single mount per active view in `dashboard/src/main.tsx` and `dashboard/src/PaperSessionSetup.tsx` resolved it.
+
+### Live Kotak daily-only verification (read-only)
+
+Authorized read-only dashboard runs on December 19, 2026 in daily-only mode; sample reported separately from the 2,435-instrument master. The initial run reached batch 20 before the missing-day fix. After the fix, backend restart and fresh sign-in:
+
+| Batch | Status | Sample coverage | Stored | Reused | Notes |
+|---|---|---|---|---|---|
+| 1 | Complete | 1/1 symbols at 59/59 | 0 | 59 | Reused from cache (initial run stored 38, reused 21). |
+| 5 | Complete | 5/5 symbols at 59/59 | 0 | 295 | Reused from cache (initial run stored 59, reused 236 across cooldown resumes). |
+| 10 | Complete | 10/10 symbols at 59/59 | 0 | 590 | Reused from cache (initial run stored 59, reused 531; one out-of-grid row skipped). |
+| 20 | Complete | 20 symbols; 1,179/1,180 present, 1 confirmed absent, 0 unresolved | 0 | 1,179 | `GANGESSECU-EQ` 58/59; `2026-09-29` recorded as broker-confirmed absent from a valid `D` response. |
+| 40 | Complete | 40 symbols; 2,348/2,360 present, 12 confirmed absent, 0 unresolved | 118 | 2,230 | Completed after 10 automatic 60-second cooldown waits for `HTTP 429`; 2 skipped rows were already-cached enclosing-range bars. |
+| 40 repeat | Complete | 40 symbols; 2,348 present, 12 confirmed absent, 0 unresolved | 0 | 2,348 | Zero broker attempts, zero failures. |
+
+- Only `D` requests and attempts were made; no `1min` requests; `comparison: null`; `compared_symbols: 0`; `fallback_used: true` on live historical attempts with `HTTP 200` on successful series.
+- Cache at that stage: 2,348 rows across 40 symbols, all source `kotak_dashboard_history`, dates `2026-09-07` through `2026-12-03`, zero rows dated `2026-12-04` or later, zero intraday timestamps. `daily_absences`: 12 records across `GANGESSECU-EQ` (1), `SHRIKRISH-EQ` (3) and `SONAL-EQ` (8), none overlapping a stored candle.
+- Actual 40-symbol ranking: shortlist **1**, rejected **39**. Shortlist: `MADHAVIPL-EQ` (MADHAV INFRA PROJECTS L), price INR 7.97, average volume 178,883, relative volume 1.86, ATR 4.91%, completeness 1.0, score 59.51. Rejections: 37 `Price above max 25.0`, 1 `Avg volume below 50,000` (`DGCONTENT-EQ`), 1 `Relative volume below 1.0` (`NECLIFE-EQ`). The earlier 20-symbol run produced 0 shortlist and 20 rejections. This is research ranking only; no order was submitted.
+- Absent symbols: `GANGESSECU-EQ` 58/59 (completeness 0.983), `SHRIKRISH-EQ` 56/59 (0.949), `SONAL-EQ` 51/59 (0.864). All three are very low-volume names and were rejected on price; raw returned coverage was used for completeness and no candle was fabricated.
+- At that stage, full-mode one-minute historical access and real-data strategy comparison were unverified; a later live full-mode batch 1 returned `partial` with 0 confirmed no-trade minutes and no comparison (see top section).
+
+### Daily reconciliation and one-minute diagnostics (read-only)
+
+Two authorized single-symbol diagnostic requests on December 19, 2026 against the signed-in Kotak session:
+
+- **Daily OHLCV reconciliation:** `20MICRONS-EQ`, interval `D`, `2026-11-03` to `2026-12-03`. HTTP 200, `SUCCESS`, validation passed, 22 response rows. All 21 expected/cached daily bars matched the fresh response before storing (`previous_ohlcv 21/21`) and after storing (`stored_ohlcv 21/21`); missing 0. One out-of-grid row dated `2026-11-08` (Sunday, a special session) was ignored and not stored.
+- **One-minute single session:** `20MICRONS-EQ`, interval `1min`, `2026-12-03` to `2026-12-03`. HTTP 200, `SUCCESS`, validation passed, 172 candles returned and stored, 0 malformed or out-of-session rows. Expected regular grid was 375 timestamps (09:15–15:29 IST); present 172, missing 203, first bar 09:17 IST, last 15:29 IST, with irregular 1–13 minute gaps and no zero-volume bars. Summed minute volume was 30,083 shares vs 29,961 on the daily bar (+122, +0.4%), and minute high/low matched the daily high/low (INR 181.98 / 176.00).
+- **Interpretation (at the time of the diagnostics):** Kotak's one-minute endpoint returns trade-minute bars and omits minutes without trades for this symbol. The strict 375-minute regular-session grid therefore marked it incomplete, and full-mode strategy comparison was not yet verified. The no-trade minute policy (daily-first fetch plus per-day reconciliation to the cached daily bar) and opening-range window fix were subsequently implemented and mock-tested; a later live full-mode batch 1 returned `partial` with 0 confirmed no-trade minutes and no comparison (see top section). Cache state after these diagnostics: 2,348 daily rows across 40 symbols plus 172 intraday rows for `20MICRONS-EQ` on `2026-12-03`; zero rows on or after `2026-12-04`; 12 `daily_absences` records; the `2026-11-08` row was not stored. After the later full-mode fetch the cache holds 1,772 intraday rows across 9 sessions through `2026-12-03`.
+
+### Kotak historical 503 fallback regression coverage
+
+Three tests in `tests/test_broker_recovery.py` verify that `historical_data` retries once on `https://mis.kotaksecurities.com` after an upstream 503, restores the original session base URL, marks `fallback_used`, never retries HTTP 429, and raises once after a failed fallback.
+
+## December 9, 2026 baseline
+
 Local development verification on December 9, 2026. The prior December 8 baseline at `c48a093` had 62 Python and five browser tests.
 
 | Check | Result |
@@ -72,3 +139,5 @@ All 126 backend tests passed. The regression rejects missing trade evidence and 
 ## Independent post-trade cash verification
 
 All 127 Python tests and 14 Playwright tests passed after correcting the fallback and updating its test expectations. The restarted live dashboard corroborated post-trade cash against operator evidence, deducted used margin once and passed the read-only order margin and funding checks. The alternate instrument was not submitted.
+
+The dashboard historical pilot passed its mock fetch, incremental reuse and timestamp-grid tests. The backend regression run passed 228 tests, and the dashboard production build passed. No account-specific candle fetch was performed.

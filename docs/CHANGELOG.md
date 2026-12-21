@@ -1,5 +1,467 @@
 # Changelog
 
+## December 19, 2026 - No-Trade Minute Policy, Opening-Range Window & Walk-Forward Replay
+
+- Implemented the broker-confirmed no-trade minute policy for full-mode
+  historical collection (mock-tested; first live full-mode batch returned
+  `partial`):
+  - `market_data_cache.py` adds the `minute_absences` table and
+    `record_minute_absences()` / `confirmed_minute_absences()` limited to
+    minute-aligned regular-session NSE trading-day timestamps, scoped by
+    source. Storing a real candle clears the matching absence. No candle is
+    ever fabricated.
+  - Full mode (`daily_only=False`) now requests intervals in order
+    `("D", "1min")` so each session can reconcile with cached daily data.
+    Omitted minutes are confirmed only when the `1min` chunk was non-empty,
+    structurally valid, malformed-free, and each day's traded minute bars
+    reconcile with the daily bar through `minute_day_reconciles()`: positive
+    daily volume, summed minute volume within 1% (`MINUTE_VOLUME_TOLERANCE`),
+    and exact high/low match. Unreconciled days stay unresolved and the series
+    remains `partial`.
+  - Coverage reports `confirmed_absent` and `unresolved_missing` for both
+    intervals; freshness for `1min` includes confirmed no-trade minutes.
+    Repeated runs reuse persisted absences with zero broker calls. Only
+    symbols with complete one-minute coverage feed `compare_strategies()`.
+  - The strategy-intelligence endpoint accepts persisted confirmed absences
+    for the as-of session and computes session VWAP and opening range from
+    actually traded candles only. The Historical Data panel labels confirmed
+    no-trade minutes and `compared_symbols`.
+- Fixed the opening range to the NSE session window: `HistoricalCache.opening_range`
+  uses the session date and traded candles timestamped 09:15-09:29 IST
+  (`opening_minutes`), supports sparse trade-minute bars, and returns `None`
+  when no traded bar falls in the window. `OpeningRangeStrategy` only signals
+  on a same-session completed bar at or after 09:30 IST; daily bars and
+  out-of-window bars no longer pollute the range.
+- Reworked `Backtester.run()` into a causal per-bar walk-forward replay inside
+  each session: a signal on completed bar `i` enters at bar `i+1`'s open only
+  in the same session before the 15:05 IST MIS cutoff; exits resolve on
+  subsequent bars (stop before target, gap-through-stop at the open); any
+  open position is force-closed at the last pre-cutoff bar; at most one entry
+  per symbol per session; no cross-session entry or overnight carry. Fixed
+  exit slippage to be adverse (long exits sell lower, short exits buy higher)
+  and applied it to forced MIS exits as well as stop/target exits.
+- The strategy-intelligence endpoint now presents its opening range in rupees
+  (`high_inr`, `low_inr`, `midpoint_inr`, `width_inr`, plus `minutes` and
+  `bars`) instead of raw paise; the Strategy Intelligence panel formats those
+  fields as INR. `HistoricalSource` docstrings now state the required `unit`
+  field.
+- Tests: **282 backend tests OK**, dashboard TypeScript/Vite production build
+  passed, **14 Playwright tests passed**. New/updated coverage includes
+  full-mode reconciled vs unreconciled/empty/malformed minute responses,
+  minute-absence cache lifecycle, opening-range IST window and sparse bars,
+  next-bar same-session entry, last-bar no cross-session entry, stop/target
+  and MIS-cutoff exits, and adverse entry/exit slippage.
+- Live full-mode batch 1 (read-only, operator-signed-in dashboard session)
+  ran on `20MICRONS-EQ` after backend restart and returned `partial`, staying
+  at batch size 1. Daily reused 59/59. One `1min` request (`2026-11-20` to
+  `2026-12-03`, `fallback_used: true`, HTTP 200, `SUCCESS`, 1,777 candles)
+  stored 1,772 valid bars across 9 sessions, skipped 5 rows, confirmed 0
+  no-trade minutes and left 1,603 unresolved missing out of 3,375 expected.
+  The strict malformed/invalid-free guard withheld confirmation. Three of
+  nine sessions also fail `minute_day_reconciles()` (`2026-11-23` volume
+  −3.40%, `2026-11-26` −1.50%, `2026-11-27` low mismatch and −4.91%). A
+  follow-up single-day `1min` diagnostic for `2026-12-03` returned 172
+  candles (0 ignored, 0 storage-rejected) with 7 bars differing from the
+  full-range response; the refreshed day reconciles (+0.41%).
+  `compared_symbols: 0`, no comparison, no order, `LIVE_AUTO` not enabled.
+  Cache now holds 4,120 candle rows: 2,348 daily across 40 symbols plus 1,772
+  intraday rows for `20MICRONS-EQ` across 9 sessions (`2026-11-20` to
+  `2026-12-03`); 12 `daily_absences`; 0 `minute_absences`; zero rows on or
+  after `2026-12-04`. Real-data strategy comparison remains unverified.
+
+## December 19, 2026 - Daily Reconciliation & One-Minute Diagnostic (Read-Only)
+
+- Ran authorized read-only single-symbol diagnostics against the signed-in
+  Kotak dashboard session.
+- Daily OHLCV reconciliation (`20MICRONS-EQ`, `D`, `2026-11-03` to
+  `2026-12-03`): HTTP 200 `SUCCESS`, validation passed, 21/21 cached daily
+  bars matched the fresh broker response before and after storing, missing 0.
+  One out-of-grid row dated `2026-11-08` (Sunday special session) was ignored
+  and not stored.
+- One-minute access (`20MICRONS-EQ`, `1min`, `2026-12-03` to `2026-12-03`):
+  HTTP 200 `SUCCESS`, validation passed, 172 valid bars returned and stored,
+  0 malformed or out-of-session rows, expected 375 regular-session grid
+  timestamps, missing 203. Bars span 09:17-15:29 IST with irregular 1-13
+  minute gaps and no zero-volume bars. Summed minute volume (30,083 shares)
+  and high/low reconciled with the daily bar (29,961 shares; high INR 181.98;
+  low INR 176.00), confirming Kotak returns trade-minute bars only.
+- Consequence: the strict regular-session minute grid marks the session
+  incomplete for this symbol, so full-mode batch execution and real-data
+  strategy comparison remain unverified pending a minute-coverage policy. No
+  trading logic or completeness rule was changed in this step.
+- Cache after diagnostics: 2,348 daily rows across 40 symbols plus 172
+  intraday rows for `20MICRONS-EQ` on `2026-12-03`; zero rows on or after
+  `2026-12-04`; 12 daily-absence records. Existing 267 backend tests, dashboard
+  build and 14 Playwright results are unchanged.
+
+## December 19, 2026 - Live Daily-Only Verification Through Batch 40
+
+- Completed an authorized read-only dashboard run after the missing-day fix,
+  backend restart and fresh Kotak sign-in, in daily-only mode. Sample counts
+  remain separate from the 2,435-instrument master.
+  - Batches 1, 5 and 10 completed from cache with zero broker calls and zero
+    stored rows (reused 59, 295 and 590 daily bars).
+  - Batch 20 completed: 20 symbols, 1,179/1,180 daily bars present, one
+    broker-confirmed absence (`GANGESSECU-EQ`, `2026-09-29`, 58/59),
+    unresolved missing 0.
+  - Batch 40 completed after 10 automatic 60-second cooldown waits for
+    `HTTP 429` rate limits: 40 symbols, 2,348/2,360 daily bars present,
+    12 broker-confirmed absences across 3 symbols, unresolved missing 0
+    (stored 118, reused 2,230, skipped 2 already-cached enclosing rows).
+  - Repeat of batch 40 completed with `stored=0`, `reused=2348`,
+    `attempts=0` and no failures.
+- Absences recorded: `GANGESSECU-EQ` 58/59 (1), `SHRIKRISH-EQ` 56/59 (3),
+  `SONAL-EQ` 51/59 (8). No absent date overlaps a stored candle and no candle
+  was fabricated. All three are very low-volume names (average volume
+  1,189-2,196) and were rejected on price.
+- Live result checks: all attempts and coverage used interval `D`; no `1min`
+  request or strategy comparison occurred (`comparison: null`,
+  `compared_symbols: 0`); live historical attempts used `fallback_used: true`
+  and `HTTP 200`. Cache verification: 2,348 rows across 40 symbols, all source
+  `kotak_dashboard_history`, dates `2026-09-07` through `2026-12-03`, zero
+  rows on or after `2026-12-04`, zero intraday timestamps, 12 absence records.
+- First live non-empty ranking: shortlist **1**, rejected **39**. Shortlist:
+  `MADHAVIPL-EQ` (MADHAV INFRA PROJECTS L), price INR 7.97, average volume
+  178,883, relative volume 1.86, ATR 4.91%, completeness 1.0, score 59.51.
+  Rejections: 37 `Price above max 25.0`, 1 `Avg volume below 50,000`
+  (`DGCONTENT-EQ`), 1 `Relative volume below 1.0` (`NECLIFE-EQ`). This is a
+  PAPER research ranking, not an order; no real orders were submitted.
+- Full mode, one-minute historical access and real-data strategy comparison
+  remain unverified.
+
+## December 19, 2026 - Broker-Confirmed Daily Absences & Partial Batch Label
+
+- Added `daily_absences` metadata to the historical SQLite cache. It records
+  trading dates that a structurally valid, successful daily broker response
+  omitted, scoped by symbol, token and source. It never creates or fabricates a
+  candle; a later stored daily candle clears the matching absence.
+- `HistoricalJob` now treats these broker-confirmed absences as resolved when
+  the returned daily bars still cover at least 80% of the expected window, no
+  malformed/invalid response rows were involved, and the latest bar reaches
+  the expected window end. Empty or sparse responses remain `partial`; missing
+  one-minute bars are never treated as absences and still block full-mode
+  comparison.
+- Coverage output now includes `confirmed_absent` and `unresolved_missing`.
+  The Historical Data view displays both and labels a `partial` action as
+  `Retry batch of N stocks (daily only)` instead of implying expansion to the
+  next batch size.
+- Added 5 regression tests (267 backend tests pass): one cache absence
+  lifecycle test and four job tests covering isolated missing-day completion
+  and reuse, empty-response rejection, sparse-response rejection below the
+  coverage guard, and strict one-minute grids. Dashboard build passes and 14
+  Playwright tests pass. Offline fake-broker expansion passed 1 -> 5 -> 10 ->
+  20 -> 40 with a broker-omitted daily bar, only `D` requests, and zero broker
+  calls on a repeated batch 40. Live batch 20 -> 40 re-verification after a
+  backend restart and fresh Kotak sign-in is recorded in the entry above.
+
+## December 19, 2026 - Live Daily-Only Historical Verification (Batch 20 Blocked)
+
+- Completed an authorized read-only dashboard run in daily-only mode using the
+  Kotak session fallback. Every historical request used interval `D`; no
+  `1min` request or "Fetch Daily + Intraday" action was made, `comparison`
+  remained `null`, and no live orders were submitted.
+- Batch results (sample counts reported separately from the 2,435-instrument
+  master):
+  - Batch 1: complete; `20MICRONS-EQ` covered 59/59 expected daily bars
+    (stored 38, reused 21).
+  - Batch 5: complete; 5/5 symbols at 59/59 (stored 59, reused 236 after
+    cooldown resumes).
+  - Batch 10: complete; 10/10 symbols at 59/59 (stored 59, reused 531, one
+    response row skipped outside the expected grid).
+  - Batch 20: **partial**; 19/20 symbols at 59/59 and `GANGESSECU-EQ` at 58/59
+    (1179 cached daily bars total). Kotak returned no daily candle for
+    `GANGESSECU-EQ` on `2026-09-29`, an NSE trading day present for every
+    other sampled symbol.
+- Live broker attempts recorded `HTTP 200` for fetched series and `HTTP 429`
+  for rate limits; `fallback_used: true` appeared on live historical attempts.
+  Cooldowns were honored and resumes made incremental progress.
+- Cache verification: 1,179 rows across 20 symbols, all with source
+  `kotak_dashboard_history`, date range `2026-09-07` through `2026-12-03`,
+  zero rows dated `2026-12-04` or later, and zero intraday timestamps.
+- Actual ranking output for the 20-symbol sample: shortlist **0**, rejected
+  **20**. Reasons: `Price above max 25.0` (19 symbols) and
+  `Avg volume below 50,000` (1 symbol, `DGCONTENT-EQ` at INR 19.76 and
+  16,143 average volume). `GANGESSECU-EQ` completeness was 0.983; the other
+  19 symbols were 1.0.
+- Batch 40 was **not reached**. `HistoricalJob` requires exact expected-day
+  equality for every symbol; a stock-specific no-trade/omitted day leaves the
+  batch `partial` forever, and `start()` only advances batch size after
+  `complete`. The frontend also labels the button `Expand to 40 stocks` while
+  `partial` (`canExpand` includes `partial`), although the backend repeats
+  batch 20. Live batch 40, incremental reuse at 40, and a non-empty live
+  shortlist remain unverified pending a fix.
+- Verified test baseline remains 262 backend tests OK, dashboard build passed,
+  and 14 Playwright tests passed.
+
+## December 19, 2026 — Daily-Only Historical Downloads & Gradual Expansion
+
+- Added daily-only mode to `HistoricalJob` as the default. In this mode the
+  job downloads only daily (D) candles for stock ranking and never requests
+  one-minute data, eliminating repeated blocked 1min requests.
+- Added `PilotCacheDailyOnly` class that exposes only daily bars to the
+  ranker, avoiding intraday coverage checks that would fail without 1min data.
+- Documented Kotak Historical Data API rate limits from official documentation:
+  D/W: 180 days, 30min/60min: 90 days, 10min/15min: 60 days,
+  1min/3min/5min: 30 days per request.
+- Added `_split_date_range()` helper to automatically split date ranges that
+  exceed the Kotak maximum per interval, preventing request rejection.
+- Updated `HistoricalJob.start()` to accept a `daily_only` keyword argument
+  (default `True`). The API endpoint passes this through from the request body.
+- Updated frontend to show "Fetch Daily Data" / "Expand to N stocks" buttons
+  with daily-only mode as default, plus a separate "Fetch Daily + Intraday"
+  button for full mode. Displays batch size and daily_only status.
+- Gradual expansion sequence: 1 → 5 → 10 → 20 → 40 stocks on successive
+  completions, respecting rate limits between batches.
+- Added 4 regression tests: daily-only never requests 1min, gradual expansion
+  sequence, date range splitting respects Kotak limits, daily-only ranking
+  produces results without comparison.
+- All 262 backend tests pass; all 14 Playwright regressions pass after fixing
+  a duplicate `PaperSessionControls` mount that caused strict-mode ambiguity
+  in the paper-session browser test (see the fallback entry below).
+- LIVE_AUTO remains disabled; no real orders submitted. Holdout preserved.
+
+## December 19, 2026 — Kotak Historical 503 Fallback & Browser Test Fix
+
+- Root-caused the live daily-history HTTP 503: the session's assigned
+  data-center base URL (`cis`/`e41`/`e43`) returned an open circuit-breaker
+  error, while the same read-only historical probe succeeded on
+  `mis`/`e21`/`e22`.
+- Added `HISTORICAL_FALLBACK_BASE_URL = "https://mis.kotaksecurities.com"` in
+  `kotak_session.py`. On an upstream-dependency 503 for `historical_data` only,
+  the request retries once on that host, restores the session's original
+  `configuration.base_url`, and records `fallback_used: true` in the
+  historical diagnostic.
+- HTTP 429 remains non-retried; rate-limited requests (including `1min`) are
+  never retried on the fallback host.
+- Restored a single `PaperSessionControls` mount per active view in
+  `dashboard/src/main.tsx` and `dashboard/src/PaperSessionSetup.tsx`, fixing
+  the Playwright strict-mode ambiguity.
+- Added 3 fallback regression tests (successful fallback with base-URL
+  restoration, rate-limited request not retried, failed fallback raises once
+  and restores the base URL).
+- Full backend suite: **262 tests OK**. Dashboard production build passed.
+  Playwright in Microsoft Edge: **14 passed**.
+- LIVE_AUTO remains disabled; no real orders submitted. Holdout preserved.
+
+## December 19, 2026 — Historical Data Parser Fix for Live Broker Response
+
+- Fixed `broker_rows()` to accept case-insensitive status values. The live
+  20MICRONS-EQ probe returned `"SUCCESS"` (uppercase), which was rejected by
+  the previous case-sensitive check against `"success"`. Now uses
+  `.casefold()` for comparison, accepting any casing.
+- Fixed `broker_rows()` to accept a missing `interval` field. The live broker
+  response omitted the interval field entirely. A missing interval is now
+  treated as matching the request; a conflicting value (e.g., `"1D"` when
+  `"D"` was requested) is still rejected.
+- Fixed `kotak_session.py` `_request()` historical_data validation to use
+  case-insensitive status comparison (`str(result.get("status", "")).casefold() == "success"`),
+  matching the fix in `broker_rows()`.
+- Added 6 regression tests: uppercase SUCCESS acceptance, mixed-case success,
+  missing interval field acceptance, conflicting interval rejection with
+  uppercase status, and a test reproducing the exact live broker response
+  shape (uppercase SUCCESS, no interval, 7-element candles).
+- Added diagnostic test for uppercase SUCCESS with no interval field through
+  the full `daily_history_diagnostic()` path.
+- All 255 backend tests pass; all 14 Playwright regressions pass.
+- LIVE_AUTO remains disabled; no real orders submitted. Holdout preserved.
+
+## December 19, 2026 — Daily History Diagnostic Button
+
+- Added "Daily History Diagnostic" button to the Historical Data dashboard
+  panel. Requests daily candles for 20MICRONS-EQ only through the existing
+  authenticated Kotak session. Never requests one-minute history.
+- New backend method `DashboardKotak.daily_history_diagnostic()` captures the
+  redacted raw response structure, HTTP status, interval echo, broker codes,
+  validation result and exact failure message.
+- New API endpoint `POST /api/dashboard/daily-history-diagnostic` exposes the
+  diagnostic through the local dashboard API with origin checks.
+- Preserves the existing rate-limit cooldown: if a cooldown is active the
+  diagnostic is blocked and reports the retry time.
+- Verifies the documented interval format (D versus 1D) by comparing the
+  echoed interval against the requested interval.
+- Stores candles only if all validation checks pass. On failure, displays the
+  exact parsing or validation error without storing any data.
+- Preserves the December 4 holdout: the end date is clamped to before the
+  cutoff regardless of what the caller requests.
+- Frontend displays a structured diagnostic table with all captured fields.
+- Added 6 regression tests covering success, interval mismatch, error status,
+  holdout enforcement, daily-only request verification and rate-limit
+  preservation.
+- All 249 backend tests pass; LIVE_AUTO remains disabled; no real orders
+  submitted.
+
+## December 19, 2026 — Kotak Historical Data Validation Diagnostics
+
+- Added structural diagnostics to `historical_response_metadata()` for HTTP 200
+  responses: captures `top_level_status`, `interval_echoed`, `has_candles_list`,
+  and `candle_count` to identify why a successful HTTP response fails validation.
+- Added `output/live-test/historical_debug.json` logging in `KotakSession._once()`
+  for HTTP 200 historical responses, capturing response keys, data type and
+  candle structure for post-hoc diagnosis.
+- Improved `broker_rows()` error messages to include the actual status value,
+  response keys, interval mismatch details and data type, replacing generic
+  "Kotak did not return the requested candle series" messages.
+- Added input validation in `broker_rows()`: rejects non-list/tuple candle rows,
+  rows with fewer than 6 elements, and provides specific error messages for each
+  validation failure point.
+- Added 12 regression tests in `tests/test_historical_dashboard.py` covering:
+  non-dict payloads, error status, missing status, interval mismatch, non-dict
+  data, non-list candles, empty candles, 7-element candles (Kotak's actual format
+  including OI field), malformed rows, response key inclusion in errors, and
+  HTTP 200 metadata structure capture.
+- Verified that the Kotak historical API response format matches the official
+  documentation: `{status, interval, data: {candles: [[ts, O, H, L, C, V, OI]]}}`.
+- All backend tests pass; LIVE_AUTO remains disabled; no real orders submitted.
+- Holdout window (2026-12-04) preserved; no holdout data accessed.
+
+## December 18, 2026 — MIS Cutoff Enforcement & Strategy Comparison
+
+- Fixed MIS square-off enforcement in backtester: positions are now exited at
+  the MIS broker cutoff (15:05 IST) instead of the regular market close
+  (15:30 IST). New entries after the cutoff are rejected. Exit reason changed
+  from `"session_close"` to `"mis_cutoff"`.
+- Added `_is_after_mis_cutoff()` and `_find_square_off_bar()` helpers to
+  `Backtester` for MIS-aware bar filtering.
+- Added `compare_strategies.py` script to run ORB, Momentum and VWAP on
+  identical historical data with identical budget constraints, producing a
+  comparison report with trades, win rate, P&L, charges, drawdown and exit
+  reasons.
+- Added 4 new backtest tests: MIS cutoff exit reason, no entry after cutoff,
+  stale data produces no signals, empty cache produces no trades.
+- All 225 backend tests pass; all 14 Playwright regressions pass.
+- LIVE_AUTO remains disabled; no real orders submitted. Live execution module
+  unchanged. Holdout window (2026-12-04) preserved for separate evaluation.
+
+## December 18, 2026 — Strategy Intelligence Dashboard
+
+- Added `GET /api/dashboard/strategy-intelligence` endpoint serving ranked
+  stock candidates with indicators, strategy signals (ORB, Momentum, VWAP),
+  estimated transaction charges, coverage statistics and "Why this stock?"
+  explanations. Read-only research data from cached OHLCV; no broker
+  credentials used; no orders placed.
+- Added `StrategyIntelligence.tsx` frontend component with candidate table,
+  per-stock detail view, strategy signal display, charge estimates and data
+  freshness/quality indicators.
+- Added navigation button "Strategy Intelligence" to the dashboard header.
+- All data labeled by source type (`historical`). Distinct from simulated
+  paper fills and live execution data.
+- Added 13 backend tests in `tests/test_strategy_intelligence.py` covering
+  strategy registry, signal generation, market ranking integration and
+  charges estimation.
+- All 221 backend tests pass; all 14 Playwright browser regressions pass.
+- LIVE_AUTO remains disabled; no real orders submitted. Live execution
+  module unchanged.
+
+## December 18, 2026 — Second-pass verification fixes
+
+- Fixed `test_future_candle_not_stored`: test now derives the future date from
+  `datetime.now()` instead of using a fixed date that became stale.
+- Fixed holdout enforcement: `Backtester.__init__` now raises `ValueError` if
+  `holdout_from` is set later than the reserved date (2026-12-04). The cutoff
+  cannot be moved later for training runs.
+- Fixed intraday candle validation: `_is_intraday_candle()` now checks that
+  each bar's timestamp falls within NSE session hours (09:15–15:30 IST) using
+  IST-derived UTC bounds, rather than just checking for non-midnight UTC.
+  `_validate_intraday_candles()` validates every bar, not just the first.
+  The candle loader now calls the validator and filters out invalid bars.
+- Fixed candle loader timezone: `Backtester.run()` now uses `_session_bounds()`
+  (IST-derived UTC) for from/to timestamp bounds instead of treating 09:15 and
+  15:30 as UTC. This ensures the first day's session is fully included.
+- Fixed execution simulation: replay now processes bars in timestamp order
+  within each session. Exits are resolved bar-by-bar. Entries require the next
+  bar to be within the *same* session (no cross-session entry). Positions are
+  force-closed at session close (no overnight MIS holds).
+- Fixed PAPER ranking: `Discovery.set_ranking_order()` now clears stale samples
+  from previous rankings. An empty ranking order (empty shortlist) returns no
+  candidates instead of falling back to token order. Saved samples are filtered
+  against the active shortlist during scan.
+- Fixed NSE source documentation: `NseHistoricalSource` docstring and error
+  message now state that NSE's published circular prohibits scripted downloads
+  and scraping. The `authorize_nse` flag records an operator assertion but does
+  not grant permission. CLI `--source` now only accepts `kotak`.
+- Updated backtest tests to use dates before the Dec 4 holdout cutoff and to
+  verify same-session execution constraints.
+- All 208 backend tests pass; LIVE_AUTO remains disabled; no real orders
+  submitted. Live execution module unchanged.
+
+## December 18, 2026 — Market-Driven Stock Discovery & Technical Analysis (defect fixes)
+
+- Fixed rupee/paise double-conversion defect: `NseHistoricalSource` now requires
+  `authorize_nse=True` (disabled by default; NSE terms restrict automated
+  collection). All candle rows must declare an explicit `price unit` (`rupees`
+  or `paise`) at the ingestion boundary; `_normalize_candle` converts rupees to
+  paise exactly once and rejects missing/invalid units.
+- Fixed backtest side mapping: `BUY`/`SELL` now correctly maps to `B`/`S` for
+  `accounting.estimate_charges`. Both directions return fees in a direct probe.
+  Charges remain modeled estimates, not contract-note verification.
+- Fixed backtest replay to use intraday (timestamped) candles with session,
+  interval and opening-bar continuity validation, instead of daily candles.
+- Fixed entry logic: entry is now at the *next executable bar's open* after the
+  signal bar (never the signal bar's close). Exit slippage is applied to stop
+  and target fills. Positions are exited at session close (no overnight holds
+  under the default MIS model). Zero-sized positions are rejected.
+- Fixed position sizing to reserve capital across concurrent open positions so
+  entries cannot double-spend equity. Capital reservation now uses each
+  position's own entry price rather than a single current price.
+- Fixed trade metrics: performance is calculated over completed round trips
+  (entry+exit pairs), not fill legs. Win rate, avg R and P&L now reflect round
+  trips.
+- Fixed legacy cache startup failure: `_migrate_legacy_schema` adds the
+  `trade_timestamp` column to pre-existing timestamp-less databases.
+- Fixed holdout protection: reads are bounded before the holdout cutoff
+  (default 2026-12-04); the cutoff cannot be moved later for a training run.
+- Wired market-driven ranking into the PAPER discovery endpoint
+  (`POST /api/dashboard/discovery`): the singleton `Discovery` instance is
+  ordered by ranking score instead of arbitrary token order; open positions
+  preserved; scan reports `sampled` vs `master` universe size.
+- Added `HistoricalCache.load_nse_instruments()` method to load the NSE
+  instrument universe from the most recent cached master file.
+- All backend tests pass; LIVE_AUTO remains disabled; no real orders
+  submitted. Live execution module unchanged.
+
+## December 18, 2026 — Market-Driven Stock Discovery & Technical Analysis
+
+- Added `market_data_cache.py`: a persistent SQLite OHLCV cache
+  (`output/market-data/historical_cache.sqlite3`) with pluggable
+  `HistoricalSource` implementations (`KotakHistoricalSource` for authenticated
+  Kotak history, `NseHistoricalSource` as best-effort free NSE). Incremental
+  daily updates fetch only missing trading dates; idempotent upserts. Validates
+  missing, duplicate, invalid OHLC, negative-volume and future candles.
+  Computes average volume, ATR (Wilder), volatility, RSI, EMA, VWAP and
+  opening-range indicators. Tracks per-symbol and universe data coverage.
+  Rate limiter with Retry-After support. Look-ahead bias prevented: candle
+  loads are bounded by the requested end date.
+- Added `market_ranking.py`: market-driven stock ranking that replaces arbitrary
+  instrument-token ordering. Scores each eligible NSE instrument on liquidity,
+  volatility, data quality and budget fit; screens on budget/liquidity/volatility/
+  data-quality gates with a recorded rejection reason for every screened-out
+  stock; produces a configurable 50-100 stock shortlist persisted as JSON.
+- Added `strategy.py`: an extensible strategy interface with registered
+  strategies (`opening_range`, `momentum`, `vwap`). Each strategy is pure and
+  read-only, computes indicator values, and proposes entry/stop/target signals
+  with no look-ahead bias. No order placement.
+- Added `backtest.py`: historical replay and backtesting over cached candles
+  with simulated fills, adverse slippage and NSE transaction charges via
+  `accounting.estimate_charges`. Tracks equity curve, drawdown, win rate and
+  average R. Holdout window excluded from backtesting and reserved for
+  untouched evaluation.
+- Defect corrections (review findings): single rupees->paise price conversion
+  at the source boundary (no double conversion); intraday timestamped candles
+  replace daily-only storage so opening range/momentum/VWAP operate on
+  session bars; backtest side mapping fixed ("BUY"/"SELL" -> "B"/"S" for
+  charge estimation); stop/target evaluated on subsequent bars with gap
+  assumptions; zero-sized positions rejected; holdout defaults to 2026-12-04.
+- Integrated market-driven ranking into the discovery workflow:
+  `Discovery.set_ranking_order()` and `build_ranked_discovery()` order candidate
+  evaluation by ranking score instead of arbitrary token order; open positions
+  preserved; scan reports `sampled` vs `master` universe size.
+- Added backend tests: `tests/test_market_data_cache.py` (40 tests),
+  `tests/test_market_ranking.py` (12 tests), `tests/test_strategy.py` (13 tests),
+  `tests/test_backtest.py` (7 tests), `tests/test_discovery.py` (8 ranking tests).
+  All backend tests pass; LIVE_AUTO remains disabled; no real orders submitted.
+  Live execution module (`live_execution.py`, `kotak_live.py`) unchanged;
+  supervised MIS testing workflow preserved.
+
 ## December 17, 2026
 
 - Fixed the `margin_preview.py` variable-shadowing defect: `evidence` was reused for both the broker RMS response and the operator cash-evidence journal record, so an absent cash record shadowed the RMS fields and prevented verified cash from being computed. RMS fields are now read from `rms`, and verified cash is computed separately via `reconcile_verified_cash`. Verified cash is now returned from the margin preview and used in the funding check.
@@ -118,3 +580,11 @@ Added authenticated local reconciliation for one unambiguous same-day external M
 ## Post-trade cash verification
 
 Removed the missing-Collateral zero default. Corroborated alternate cash is checked against Net minus explicit Collateral and capped by avlCash. Used margin and payouts are applied once. Older reconciled snapshots are invalidated.
+
+### Dashboard historical data pilot
+
+Added a read-only Kotak daily and one-minute fetch through the existing dashboard session, with a bounded 40-stock sample, incremental SQLite caching, timestamp coverage, source permission acknowledgement, and comparative PAPER replay. Requests and replay stop before the reserved holdout. Broker data access remains pending live verification.
+
+Historical fetch now starts with a one-stock diagnostic, captures sanitized broker codes and Retry-After, persists the cooldown, and expands in resumable batches after complete coverage.
+
+Added pre/post daily OHLCV reconciliation, excluded-date reporting, and a single-session, one-minute Kotak diagnostic.

@@ -16,6 +16,46 @@ from kotak_live import KotakGateway, LiveCheckError
 from live_execution import stamp, utc_now
 
 
+def historical_response_metadata(body, http_status, retry_after):
+    """Keep only broker status/code fields and a safe Retry-After value.
+
+    For HTTP 200 responses, also captures the top-level status field and
+    whether data.candles is present as a list, to diagnose validation failures.
+    """
+    candidates = [body] if isinstance(body, dict) else []
+    if candidates:
+        candidates += [body[key] for key in ("fault", "error", "data") if isinstance(body.get(key), dict)]
+    codes = {}
+    for item in candidates:
+        for key in ("stCode", "code", "errorCode", "error_code"):
+            value = str(item.get(key, ""))
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", value):
+                codes.setdefault(key, value)
+    retry = None
+    if retry_after and re.fullmatch(r"[0-9]{1,18}", retry_after):
+        retry = retry_after
+    elif retry_after and len(retry_after) <= 64:
+        try:
+            if parsedate_to_datetime(retry_after) is not None:
+                retry = retry_after
+        except (TypeError, ValueError, OverflowError):
+            pass
+    result = dict(http_status=http_status, broker_codes=codes, retry_after=retry)
+    # For HTTP 200, capture structural diagnostics to identify validation failures.
+    if http_status == 200 and isinstance(body, dict):
+        result["top_level_status"] = str(body.get("status", body.get("stat", "")))[:32]
+        data = body.get("data")
+        if isinstance(data, dict):
+            candles = data.get("candles")
+            result["has_candles_list"] = isinstance(candles, list)
+            result["candle_count"] = len(candles) if isinstance(candles, list) else -1
+        else:
+            result["has_candles_list"] = False
+            result["candle_count"] = -1
+        result["interval_echoed"] = str(body.get("interval", ""))[:16]
+    return result
+
+
 def limits_safe(value, key=""):
     if isinstance(value, dict):
         return {(k if re.fullmatch(r"[A-Za-z_ ]{1,64}", k) else f"masked_{i}"): limits_safe(v, k)
@@ -86,70 +126,106 @@ def response_ok(value):
             or (not status and not code and isinstance(nested, list)))
 
 
+# Historical data only needs the consumer key. If the account's data-center base URL
+# returns an upstream 503 (for example an open circuit breaker), retry once on the
+# SDK's standard production host, as an unauthenticated historical request does.
+HISTORICAL_FALLBACK_BASE_URL = "https://mis.kotaksecurities.com"
+
+
 class BrokerRequests:
     def _request(self, generation, method, *args, **kwargs):
         reads = {"scrip_master", "master_csv", "limits", "quotes", "positions", "holdings", "order_report", "order_history",
-                 "trade_report", "margin_required", "search_scrip", "whatsmyip"}
+                 "trade_report", "margin_required", "search_scrip", "whatsmyip", "historical_data"}
         with self._guard:
-            for attempt in range(3):
-                if method in reads and self.cooldown.get(method, 0) > time.monotonic():
-                    raise LiveCheckError("Broker rate limit. Wait before refreshing.")
-                if method in reads:
-                    wait = self.next_read - time.monotonic()
-                    if wait > 0:
-                        time.sleep(wait)
-                    self.next_read = time.monotonic() + 0.2
-                self.http = self.retry_after = None
-                error = None
-                try:
-                    result = self._once(generation, method, *args, **kwargs)
-                except Exception as exc:
-                    error, result = exc, None
-                code = str(result.get("stCode", "")) if isinstance(result, dict) else ""
-                detail = str(error or (result if isinstance(result, dict) else "")).lower()
-                if isinstance(error, SessionExpired) or self.http in (401, 403) or (method != "master_csv" and session_denied(result)):
-                    state = "authentication"
-                elif self.http == 429 or code == "429":
-                    state = "rate limited"
-                elif self.http in (424, 500, 502, 503, 504) or code == "300015":
-                    state = "upstream dependency"
-                elif isinstance(error, TimeoutError) or self.http == 408 or "timeout" in detail or "timed out" in detail:
-                    state = "timeout"
-                elif error or (self.http and self.http >= 400) or not (response_ok(result) or (method in ("master_csv", "scrip_master") and isinstance(result, str))):
-                    state = "invalid response"
-                else:
-                    state = "responding"
-                previous = self.health.get(method)
-                self.health[method] = state
-                if method in {"whatsmyip", "quotes"} and (state != "responding" or previous != state):
+            fallback_used = False
+            fallback_original = None
+            try:
+                for attempt in range(3):
+                    if method in reads and self.cooldown.get(method, 0) > time.monotonic():
+                        raise LiveCheckError("Broker rate limit. Wait before refreshing.")
+                    if method in reads:
+                        wait = self.next_read - time.monotonic()
+                        if wait > 0:
+                            time.sleep(wait)
+                        self.next_read = time.monotonic() + 0.2
+                    self.http = self.retry_after = None
+                    if method == "historical_data":
+                        self.historical_diagnostic = None
+                    error = None
                     try:
-                        path = Path(__file__).resolve().parent / "output/broker-health.jsonl"
-                        with path.open("a", encoding="utf8") as stream:
-                            stream.write(json.dumps(dict(at=datetime.now(timezone.utc).isoformat(),
-                                source=type(self).__name__, method=method, attempt=attempt+1,
-                                http=self.http, code=code if code.isdigit() and len(code)<=6 else None,
-                                state=state)) + "\n")
-                    except OSError:
-                        pass
-                if state == "rate limited" or self.retry_after:
-                    try:
-                        delay = int(self.retry_after)
-                    except (ValueError, TypeError):
+                        result = self._once(generation, method, *args, **kwargs)
+                    except Exception as exc:
+                        error, result = exc, None
+                    code = str(result.get("stCode", "")) if isinstance(result, dict) else ""
+                    detail = str(error or (result if isinstance(result, dict) else "")).lower()
+                    if isinstance(error, SessionExpired) or self.http in (401, 403) or (method != "master_csv" and session_denied(result)):
+                        state = "authentication"
+                    elif self.http == 429 or code == "429" or (method == "historical_data" and
+                            "429" in (getattr(self, "historical_diagnostic", None) or {}).get("broker_codes", {}).values()):
+                        state = "rate limited"
+                    elif self.http in (424, 500, 502, 503, 504) or code == "300015":
+                        state = "upstream dependency"
+                    elif isinstance(error, TimeoutError) or self.http == 408 or "timeout" in detail or "timed out" in detail:
+                        state = "timeout"
+                    elif error or (self.http and self.http >= 400) or not (
+                        response_ok(result)
+                        or (method in ("master_csv", "scrip_master") and isinstance(result, str))
+                        or (method == "historical_data" and isinstance(result, dict)
+                            and str(result.get("status", "")).casefold() == "success"
+                            and isinstance(result.get("data"), dict)
+                            and isinstance(result["data"].get("candles"), list))
+                    ):
+                        state = "invalid response"
+                    else:
+                        state = "responding"
+                    previous = self.health.get(method)
+                    self.health[method] = state
+                    if method in {"whatsmyip", "quotes"} and (state != "responding" or previous != state):
                         try:
-                            delay = (parsedate_to_datetime(self.retry_after) - datetime.now(timezone.utc)).total_seconds()
-                        except (ValueError, TypeError, OverflowError):
-                            delay = 60
-                    self.cooldown[method] = time.monotonic() + max(1, delay)
-                elif method in reads and attempt < 2 and state in ("upstream dependency", "timeout"):
-                    time.sleep(2 ** attempt)
-                    continue
-                if error:
-                    raise error
-                if method in reads and state in ("rate limited", "timeout", "upstream dependency"):
-                    raise LiveCheckError(f"Kotak {method} unavailable ({state}).")
-                if method in reads and self.http and self.http >= 400:
-                    raise LiveCheckError("Invalid broker HTTP response.")
-                return result
+                            path = Path(__file__).resolve().parent / "output/broker-health.jsonl"
+                            with path.open("a", encoding="utf8") as stream:
+                                stream.write(json.dumps(dict(at=datetime.now(timezone.utc).isoformat(),
+                                    source=type(self).__name__, method=method, attempt=attempt+1,
+                                    http=self.http, code=code if code.isdigit() and len(code)<=6 else None,
+                                    state=state)) + "\n")
+                        except OSError:
+                            pass
+                    if state == "rate limited" or self.retry_after:
+                        try:
+                            delay = int(self.retry_after)
+                        except (ValueError, TypeError):
+                            try:
+                                delay = (parsedate_to_datetime(self.retry_after) - datetime.now(timezone.utc)).total_seconds()
+                            except (ValueError, TypeError, OverflowError):
+                                delay = 60
+                        self.cooldown[method] = time.monotonic() + max(1, delay)
+                        if method == "historical_data" and self.historical_diagnostic is not None:
+                            self.historical_diagnostic["cooldown_seconds"] = max(1, delay)
+                    elif (method == "historical_data" and state == "upstream dependency"
+                          and not fallback_used and getattr(self, "_sdk", None) is not None):
+                        configuration = getattr(self._sdk, "configuration", None)
+                        if configuration is not None and hasattr(configuration, "base_url"):
+                            fallback_original = configuration.base_url
+                            configuration.base_url = HISTORICAL_FALLBACK_BASE_URL
+                            fallback_used = True
+                            continue
+                    elif method in reads and method != "historical_data" and attempt < 2 and state in ("upstream dependency", "timeout"):
+                        time.sleep(2 ** attempt)
+                        continue
+                    if fallback_used and self.historical_diagnostic is not None:
+                        self.historical_diagnostic["fallback_used"] = True
+                    if method == "historical_data" and state == "rate limited":
+                        raise LiveCheckError("Kotak historical_data unavailable (rate limited).")
+                    if error:
+                        raise error
+                    if method in reads and state in ("rate limited", "timeout", "upstream dependency"):
+                        raise LiveCheckError(f"Kotak {method} unavailable ({state}).")
+                    if method in reads and self.http and self.http >= 400:
+                        raise LiveCheckError("Invalid broker HTTP response.")
+                    return result
+            finally:
+                if fallback_used:
+                    self._sdk.configuration.base_url = fallback_original
 
 
 class KotakSession(BrokerRequests):
@@ -213,6 +289,16 @@ class KotakSession(BrokerRequests):
             sdk.api_client.rest_client.session.close()
 
     def _observe_http(self, response):
+        if getattr(self, "_observing_history", False):
+            body = None
+            if response.status_code >= 400:
+                try:
+                    response.read()
+                    body = response.json()
+                except Exception:
+                    pass
+            self.historical_diagnostic = historical_response_metadata(
+                body, response.status_code, response.headers.get("Retry-After"))
         if getattr(self, "_limits_trace", None) is not None:
             item = {"http": response.status_code}
             self._limits_trace.append(item)
@@ -286,13 +372,40 @@ class KotakSession(BrokerRequests):
             self._denied_http = False
             self._limits_trace = [] if method == "limits" and os.getenv("NIGHT_LIMITS_TRACE") == "1" else None
             result = None
+            self._observing_history = method == "historical_data"
             try:
                 result = getattr(self._sdk, method)(*args, **kwargs)
+                if self._observing_history:
+                    self.historical_diagnostic = historical_response_metadata(result, self.http, self.retry_after)
+                    # Log structural diagnostics for successful HTTP responses to aid debugging.
+                    if self.http == 200 and isinstance(result, dict):
+                        diag = self.historical_diagnostic
+                        try:
+                            path = Path(__file__).resolve().parent / "output/live-test/historical_debug.json"
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            entry = dict(
+                                at=datetime.now(timezone.utc).isoformat(),
+                                http=self.http,
+                                top_level_status=diag.get("top_level_status"),
+                                interval_echoed=diag.get("interval_echoed"),
+                                has_candles_list=diag.get("has_candles_list"),
+                                candle_count=diag.get("candle_count"),
+                                broker_codes=diag.get("broker_codes"),
+                                # Capture the raw response keys (not values) for structure analysis.
+                                response_keys=sorted(result.keys()) if isinstance(result, dict) else [],
+                                data_type=type(result.get("data")).__name__ if isinstance(result, dict) else None,
+                            )
+                            tmp = path.with_suffix(".tmp")
+                            tmp.write_text(json.dumps(entry), encoding="utf-8")
+                            tmp.replace(path)
+                        except Exception:
+                            pass
             except Exception as error:
-                if self._denied_http or session_denied(error):
+                if method != "historical_data" and (self._denied_http or session_denied(error)):
                     self._expire()
                 raise
             finally:
+                self._observing_history = False
                 trace, self._limits_trace = self._limits_trace, None
                 if trace is not None:
                     try:
@@ -303,7 +416,7 @@ class KotakSession(BrokerRequests):
                         tmp.replace(path)
                     except Exception:
                         pass
-            if self._denied_http or session_denied(result):
+            if method != "historical_data" and (self._denied_http or session_denied(result)):
                 self._expire()
             if response_ok(result):
                 self._record("ACTIVE", successful=True)

@@ -35,6 +35,20 @@ Statement evidence is stored under `cnc_statement_reconciliation` or `mis_statem
 
 MIS exits use entry_order_key, a self-reference to the covered entry, with a unique index for at most one exit intent per entry. Migration links old same-day and same-symbol pairs before dropping the former day-and-side index. The durable order tag and broker order ID remain unique. CNC restrictions are unchanged.
 
+## Market data cache
+
+`output/market-data/historical_cache.sqlite3` stores historical candles separately from paper state and the live journal. Daily timestamps are midnight UTC; intraday bars retain their UTC timestamps.
+
+| Table | Contents and constraints |
+|---|---|
+| `candles` | Primary key `(symbol, token, trade_timestamp)`. Integer paise OHLCV, derived trade date, source marker and fetch time. Validated source rows only. |
+| `coverage` | Primary key `(symbol, token)`. First/last stored date, distinct trading days, expected trading days and raw completeness. |
+| `update_log` | Append-only source update attempts with symbol/token, range, requested/fetched/stored counts and errors. |
+| `daily_absences` | Primary key `(symbol, token, trade_date, source)`. Trading dates omitted by a structurally valid successful daily response, with confirmation time. Metadata only; never a fabricated candle. A later stored daily candle from the same source deletes the matching absence. |
+| `minute_absences` | Primary key `(symbol, token, trade_timestamp, source)`, with `trade_date` indexed for range queries. Regular-session (09:15–15:29 IST) one-minute timestamps on NSE trading days that a broker-confirmed no-trade session omitted, with confirmation time. Metadata only; never a fabricated candle. A later stored candle with the same timestamp and source deletes the matching absence. |
+
+Coverage and ranking completeness remain based on actual returned candles rather than treating absences as filled observations; confirmed no-trade minutes are used only to judge whether a one-minute session is complete for strategy comparison. See [market data](market-data.md#daily-absences) and [no-trade minutes](market-data.md#no-trade-minutes-full-mode) for how the historical pilot applies these records.
+
 ## External MIS exit reconciliation
 
 An imported external MIS exit uses a reserved local tag prefix, a unique broker order ID and the existing entry_order_key association. The sell and its broker fill are recorded in one transaction. A conflicting or already matched exit is not imported again.
