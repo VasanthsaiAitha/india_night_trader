@@ -54,3 +54,7 @@ See the [December 10 MIS readiness report](../MIS_READINESS.md). Live entry rema
 ## Post-trade cash verification
 
 Net minus explicit pledged Collateral bounds cash when the field is present. With zero NotionalCash, the alternate broker balance is usable only when its gross or adjusted value matches recorded Neo withdrawable cash, all adjustment fields are present and the adjusted value equals Net minus Collateral. Used margin and payouts reduce this value once. A missing Collateral field leaves only independently verified NotionalCash or a confirmed pay-in. Net and avlCash are caps.
+
+## Verified MIS round trip (December 21, 2026)
+
+The first intraday MIS round trip completed on YESBANK-EQ: buy ₹18.53 / sell ₹18.49, gross P&L −₹0.04 before charges. Both fills confirmed in the order and trade books. Zero residual exposure. Verified cash post-trade: ₹217.60 (source `collateral_verified`). Capital fully released (reserved ₹0, deployed ₹0). The date-keyed cash reconciliation correctly resets on a new IST trading date; no safeguard weakening was performed.

@@ -1,8 +1,8 @@
 # Project status
 
-The supervised sell preflight is mock-tested with a 60-second quote age limit and checks on both sides of operator authorization. Kotak accepted the supervised production sell on December 9. The order and trade books confirmed both fills. Final inventory cleared. Actual charges await statements.
+The first real intraday MIS BUY and SELL round trip completed entirely through India Night Trader on December 21, 2026. Both one-share YESBANK-EQ fills were confirmed in the order and trade books. The sell was linked to the buy via `entry_order_key`. Gross P&L was −₹0.04 before charges. Remaining MIS exposure is zero. Actual charges await the contract note. The application runs locally on Windows. PAPER is the default and LIVE_AUTO is disabled.
 
-As of December 9, 2026. The application runs locally on Windows. PAPER is the default and LIVE_AUTO is disabled.
+As of December 21, 2026.
 
 | Area | Status | Evidence or remaining work |
 |---|---|---|
@@ -12,14 +12,16 @@ As of December 9, 2026. The application runs locally on Windows. PAPER is the de
 | Kotak REST depth and WebSocket paper feed | Live-verified in scoped runs | REST quotes and a WebSocket depth change were observed. The standalone feed drove simulated fills. Full-session reliability of the dashboard-managed REST worker remains pending. |
 | Cash-only funding | Implemented, mock-tested and observed live | The raw broker pay-in rose after a same-day deposit. The supervised funding check excluded collateral and accepted verified cash. `verified_cash()` uses reported cash (NotionalCash), optionally raised only by a confirmed pay-in when pay-out and used-margin fields are present, deducts payouts and used margin, and caps by Net and broker avlCash. After a completed trade NotionalCash can read zero while Net still holds cash; `kotak_live.funds()` now computes `available_cash = Net - Collateral` per OpenAlgo and `verified_cash()` uses it so verified cash no longer resets to zero post-trade. Collateral-only balances cannot fund a buy. Net is used as the primary buying-power variable for budget caps and display. Verified cash updates automatically from fresh Limits after every trade via existing invalidation — no repeated manual verification required. |
 | Dynamic live budget and capital | Implemented and mock-tested | SQLite persists the allocation by India date. The dashboard reads capital and enforces fresh cash on saves. |
-| Supervised YESBANK BUY | Live-verified | December 8 at 10:36:31 IST. One share filled. Order and trade books agreed. |
-| YESBANK settlement and SELL | Buy and sell fills live-verified | Both one-share fills were confirmed. The fill sync showed one share in holdings and a net CNC position of −1. Final inventory and net P&L remain pending. |
+| Supervised YESBANK CNC BUY | Live-verified | December 8 at 10:36:31 IST. One share filled. Order and trade books agreed. |
+| YESBANK CNC settlement and SELL | Live-verified | Both one-share CNC fills confirmed. Final inventory cleared. Actual charges await statements. |
+| Supervised YESBANK MIS BUY | **Live-verified** | December 21 at 09:35:08 IST. Order `INT4B8A59C133AA`, broker ID `261221000068263`, fill ₹18.53, 1 share. Order and trade books agreed. |
+| Supervised YESBANK MIS SELL | **Live-verified** | December 21 at 09:41:37 IST. Order `INT38E49A356F14`, broker ID `261221000077201`, fill ₹18.49, 1 share. Linked to the buy via `entry_order_key`. Gross P&L −₹0.04 before charges. Remaining MIS exposure zero. |
 | Modify, cancel and ambiguous-order recovery | Implemented and mock-tested | No production modification or cancellation verified. Emergency stop blocks new writes as described in the runbook. |
 | Opening-range strategy research | Implemented offline | Historical baseline lost ₹7.51 after modeled costs. December 4 onward is reserved for holdout evaluation. |
 | Auto discovery, multiple strategies, Ollama and Oracle Cloud | Planned | Ollama and Oracle Cloud remain planned. Automatic stock discovery and multiple strategies are implemented in `market_data_cache.py`, `market_ranking.py` and `strategy.py` (see row below); Ollama integration and Oracle Cloud evaluation are outside the current implementation. |
 | Market-driven stock discovery & ranking | Implemented, mock-tested | `market_data_cache.py` persistent OHLCV cache, `market_ranking.py` scorer/screener, `strategy.py` extensible strategy interface (opening-range/momentum/VWAP), `backtest.py` replay with same-session execution, MIS cutoff enforcement (15:05 IST), charges & slippage. Ranking score, indicators and rejection reasons recorded per stock. Strategy Intelligence dashboard serves ranked candidates with ORB/Momentum/VWAP signals, estimated charges, coverage stats and "Why this stock?" explanations. Strategy comparison script (`compare_strategies.py`) runs all three strategies on identical data. All data labeled by source (historical). 282 backend tests pass; 14 Playwright regressions pass. NSE automated collection prohibited by NSE terms; use Kotak or operator-supplied CSV. |
 | Historical dashboard pilot | Implemented and mock-tested; daily-only live-verified; full-mode live attempt returned partial | Daily-only read-only Kotak batches 1–40 verified with cache reuse and 12 confirmed daily absences. Full mode fetches daily then one-minute data over 13 days, allows reconciled no-trade minutes without fabricating candles, runs ORB/Momentum/VWAP comparison only on complete one-minute symbols, and exposes coverage/attempt diagnostics. Opening range uses the 09:15–09:29 IST window with sparse traded bars. Backtest replay is per-bar walk-forward with next-bar same-session entry, 15:05 IST forced exit, and adverse slippage on entry and exit. Live full-mode batch 1 (`20MICRONS-EQ`, read-only) returned `partial`: 1,772/3,375 minute timestamps stored, 5 response rows skipped, 0 confirmed no-trade minutes, 1,603 unresolved, and no comparison; 3 of 9 sessions fail the strict reconciliation guard and Kotak's multi-day vs single-day minute payloads differed slightly. Real-data strategy comparison remains unverified. |
-| Supervised MIS buy/sell readiness | Implemented controls, not live-verified | Margin-preview variable-shadowing defect fixed; `verified_cash` returned from the margin preview and used in funding checks. Persistent per-day cash reconciliation (`cash_reconciliation:<date>`) with invalidation after trades, order modifications/cancellations, cash-evidence changes, collateral changes, or a new India trading date. Verified cash never substitutes for Net. MIS confirmations are date-scoped operator confirmations (not programmatically verifiable from Kotak SDK). MIS entry requires fresh live quote, verified cash, margin preview, daily revalidated MIS eligibility/cutoff confirmations, explicit operator arming, and one-time challenge per action. LIVE_AUTO remains disabled. No MIS buy or sell was submitted. |
+| Supervised MIS buy/sell readiness | **Live-verified** | Margin-preview variable-shadowing defect fixed; `verified_cash` returned from the margin preview and used in funding checks. Persistent per-day cash reconciliation (`cash_reconciliation:<date>`) with invalidation after trades, order modifications/cancellations, cash-evidence changes, collateral changes, or a new India trading date. Verified cash never substitutes for Net. MIS entry requires fresh live quote, verified cash, margin preview, daily revalidated MIS eligibility/cutoff confirmations, explicit operator arming, and one-time challenge per action. LIVE_AUTO remains disabled. **First intraday MIS round trip completed December 21, 2026: YESBANK-EQ buy ₹18.53 / sell ₹18.49, both fills confirmed, zero residual exposure. Actual charges pending contract note.** |
 
 The broker trade book does not supply complete actual charges. Reconcile charges with the contract note and ledger. No supported retail sandbox was verified. Local services stay available only while the host and backend remain running, and a restart requires fresh authentication.
 
@@ -119,3 +121,27 @@ Read-only live verification in daily-only mode against the signed-in dashboard s
 - **Tests:** 282 backend tests pass; dashboard production build passes; 14 Playwright tests pass. `HistoricalJob.start()` advances batch size only after `complete`, and the UI labels a `partial` action `Retry batch of N stocks (daily only)`.
 
 Daily-only historical downloads are now the default mode. The `HistoricalJob` supports gradual expansion through batch sizes 1, 5, 10, 20, 40 stocks, respecting Kotak's documented 180-day daily API limit. Date ranges exceeding the limit are automatically split into multiple requests. One-minute data is never requested in daily-only mode, eliminating repeated blocked intraday requests. Stock ranking runs on available daily data regardless of mode.
+
+## December 21, 2026 — First verified intraday MIS round trip
+
+The first real intraday MIS BUY and SELL completed entirely through India Night Trader on December 21, 2026.
+
+- **Symbol:** YESBANK-EQ
+- **Quantity:** 1 share each side
+- **Buy fill:** ₹18.53 at 09:35:08 IST (order `INT4B8A59C133AA`, broker ID `261221000068263`, fill ID `601144577`)
+- **Sell fill:** ₹18.49 at 09:41:37 IST (order `INT38E49A356F14`, broker ID `261221000077201`, fill ID `601399172`)
+- **Gross P&L:** −₹0.04 before charges
+- **Sell linked to buy:** via `entry_order_key` in the journal
+- **Remaining MIS exposure:** Zero (positions show `net_quantity: 0` for YESBANK-EQ)
+- **Capital after trade:** allocated ₹100.00, reserved ₹0, deployed ₹0, remaining ₹100.00 (no capital incorrectly reserved)
+- **Cash reconciliation:** verified cash ₹217.60 from source `collateral_verified` (NotionalCash=0, Net=217.60, CollateralValue=217.64, MarginUsed=0.04, withdrawable=217.64)
+- **LIVE_AUTO:** Disabled throughout
+- **Actual charges:** Pending contract note
+
+### Execution journal evidence
+
+The journal at `output/live-test/journal.sqlite3` records both orders in state `COMPLETE` with matching broker states. The sell order carries `entry_order_key = INT4B8A59C133AA`, linking it to the buy. The `fills` table records both fills with correct prices and timestamps. The `capital()` function confirms zero reserved and zero deployed capital after the round trip. The `mis_positions` snapshot shows `net_quantity: 0`.
+
+### Verified-cash rollover investigation
+
+The verified-cash reset after trading-day rollover is **working as designed**. The rollover mechanism is implicit: each day's reconciliation is stored under key `cash_reconciliation:<YYYY-MM-DD>`. On a new IST date, `load_cash_reconciliation()` returns `None` for the fresh date, `_snapshot_still_valid()` returns `False`, and `verified_cash()` recomputes from fresh broker data. This is the correct safeguard behavior — verified cash never carries forward across trading dates without revalidation against fresh broker Limits. Tests `test_verified_cash_does_not_carry_forward_to_new_trading_date` and `test_trading_day_rollover_resets_cash_reconciliation` confirm this. The post-trade recovery (NotionalCash=0 but Net holds cash) is handled by `available_cash = Net - Collateral` per OpenAlgo production evidence. No safeguard weakening is needed or performed.

@@ -1,6 +1,6 @@
 # India Night Trader
 
-India Night Trader monitors Indian-market quotes, applies configured paper rules, and produces a morning report for review in US time. **PAPER is the default.** The supervised Kotak CNC and MIS workflow requires explicit operator authorization for each broker write. **LIVE_AUTO is disabled.**
+India Night Trader monitors Indian-market quotes, applies configured paper rules, and produces a morning report for review in US time. **PAPER is the default.** The supervised Kotak CNC and MIS workflow requires explicit operator authorization for each broker write. **LIVE_AUTO is disabled.** The first real intraday MIS round trip completed on December 21, 2026 (YESBANK-EQ, buy ₹18.53 / sell ₹18.49).
 
 ## Start here
 
@@ -23,7 +23,7 @@ The supervised sell checks a current Kotak depth quote, sellable holdings and ma
 
 Save a paper budget, watchlist and India-time schedule in **Paper Session Setup**. Start, pause, resume or stop from the dashboard. The local Python backend continues while the browser is closed and the computer remains awake. Synthetic paper mode requires no broker access. For external quotes, connect Kotak through the loopback dashboard.
 
-Kotak confirmed both one-share YESBANK CNC fills. The [dashboard](docs/guides/dashboard-guide.md) now supports supervised previews, orders, changes, cancellations and synchronization. Double-click `start-dashboard.cmd` after setup. The [MIS pilot](docs/guides/supervised-mis.md) requires account and cutoff verification. See [inventory and charges](docs/architecture/accounting.md).
+Kotak confirmed both one-share YESBANK CNC fills and the first intraday MIS round trip (December 21, 2026). The [dashboard](docs/guides/dashboard-guide.md) supports supervised previews, orders, changes, cancellations and synchronization. Double-click `start-dashboard.cmd` after setup. The [MIS pilot](docs/guides/supervised-mis.md) is live-verified for a single supervised entry/exit. See [inventory and charges](docs/architecture/accounting.md).
 
 Use **Get fresh quote** before selecting a limit. **Statement reconciliation** records actual charges for a completed CNC pair or a dated MIS pair. The launcher and automatic dashboard broker sync were verified on December 9. The [intraday readiness gates](docs/guides/supervised-mis.md) remain open.
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## December 21, 2026 — First verified intraday MIS round trip
+
+- **Verified in production:** The first real intraday MIS BUY and SELL completed
+  entirely through India Night Trader on YESBANK-EQ.
+  - Buy: order `INT4B8A59C133AA`, broker ID `261221000068263`, fill ₹18.53
+    (fill ID `601144577`) at 09:35:08 IST.
+  - Sell: order `INT38E49A356F14`, broker ID `261221000077201`, fill ₹18.49
+    (fill ID `601399172`) at 09:41:37 IST.
+  - Gross P&L: −₹0.04 before charges. Remaining MIS exposure: zero.
+  - Sell linked to buy via `entry_order_key` in the journal.
+  - Capital after trade: allocated ₹100, reserved ₹0, deployed ₹0, remaining ₹100.
+  - Verified cash: ₹217.60 (source `collateral_verified`; NotionalCash=0,
+    Net=217.60, CollateralValue=217.64, MarginUsed=0.04).
+  - LIVE_AUTO disabled throughout. Actual charges pending contract note.
+- **Verified-cash rollover investigation:** Confirmed the date-keyed cache
+  (`cash_reconciliation:<date>`) correctly resets on a new IST trading date.
+  `_snapshot_still_valid()` returns `False` for a fresh date, forcing
+  recomputation from fresh broker Limits. No safeguard weakening performed.
+  Tests `test_verified_cash_does_not_carry_forward_to_new_trading_date` and
+  `test_trading_day_rollover_resets_cash_reconciliation` confirm this behavior.
+- **Documentation updated:** PROJECT_STATUS.md, ROADMAP.md, CHANGELOG.md,
+  AI_HANDOFF.md, README.md, and architecture documents updated to reflect the
+  verified MIS round trip.
+- **Tests:** 282 backend tests pass; dashboard production build passes;
+  14 Playwright tests pass.
+
 ## December 19, 2026 - No-Trade Minute Policy, Opening-Range Window & Walk-Forward Replay
 
 - Implemented the broker-confirmed no-trade minute policy for full-mode

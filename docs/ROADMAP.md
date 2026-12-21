@@ -2,11 +2,12 @@
 
 ## Current gate
 
-Kotak accepted the authorized one-share YESBANK CNC limit sell after the live preflight on December 9. The order and trade books confirmed the sell fill.
+The first real intraday MIS BUY and SELL round trip completed on December 21, 2026. Both YESBANK-EQ one-share fills were confirmed in the order and trade books. Gross P&L was −₹0.04 before charges. Remaining MIS exposure is zero.
 
-1. **Verified:** Completed YESBANK inventory verification. The later sync showed zero holdings and zero CNC position.
-2. **Pending:** Reconcile the contract note and cash ledger for actual charges and net realized P&L.
-3. **Pending:** Verify an entire dashboard-managed external paper session, including feed freshness at close and recovery after disconnection or session expiry.
+1. **Verified:** Completed YESBANK CNC inventory verification (December 9). Zero holdings and zero CNC position.
+2. **Verified:** First intraday MIS round trip (December 21, 2026). Buy ₹18.53 / sell ₹18.49. Both fills confirmed. Zero residual exposure. Sell linked to buy via `entry_order_key`.
+3. **Pending:** Reconcile the contract note and cash ledger for actual charges and net realized P&L on both the CNC pair and the MIS pair.
+4. **Pending:** Verify an entire dashboard-managed external paper session, including feed freshness at close and recovery after disconnection or session expiry.
 
 ## Planned work
 
@@ -14,7 +15,7 @@ Kotak accepted the authorized one-share YESBANK CNC limit sell after the live pr
 |---|---|---|
 | 1 | Automatic stock discovery | **Complete.** `market_data_cache.py` persistent OHLCV cache, `market_ranking.py` market-driven scorer/screener producing a 50-100 stock shortlist with per-stock ranking score, indicator values and rejection reasons. Strategy Intelligence dashboard integrated. Backend-tested; PAPER only; no real orders. NSE automated collection prohibited; use Kotak or CSV. |
 | 2 | Multiple strategies | **Complete.** `strategy.py` extensible interface with `opening_range`, `momentum` and `vwap` strategies; `backtest.py` replay with same-session execution, MIS cutoff enforcement (15:05 IST), slippage and NSE transaction charges; holdout window reserved for untouched evaluation. Strategy comparison script for independent evaluation. Strategy signals displayed in Strategy Intelligence dashboard. |
-| 3 | Supervised MIS verification | Before any pilot confirm account, instrument and cutoff eligibility, clear inventory, test recovery and separately approve each action. Dashboard writes and intraday fills await production verification. |
+| 3 | Supervised MIS verification | **MIS round trip live-verified.** December 21, 2026: YESBANK-EQ buy ₹18.53 / sell ₹18.49, both fills confirmed, zero residual exposure. Actual charges pending contract note. Next: reconcile contract note, verify statement-backed net P&L, and confirm a second supervised MIS entry within the configured daily limit. |
 | 4 | Ollama integration | Prototype optional local research summaries with explicit structured outputs. Keep broker credentials and order authorization outside the model. Measure whether it helps paper analysis. Not started. |
 | 5 | Oracle Cloud evaluation | Evaluate cost, region, approved static IPv4, private access, storage and recovery. Start with paper-only infrastructure under a separate approval. Not started. |
 

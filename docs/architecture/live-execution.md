@@ -1,6 +1,6 @@
 # Supervised Kotak CNC execution
 
-**PAPER is the default. LIVE_AUTO is disabled.** LIVE_TEST allows one CNC buy and one later covered CNC sell per local journal, plus the separately gated [MIS pilot](../guides/supervised-mis.md). The December 8 YESBANK buy was live-verified. Production sell placement and the one-share fill were verified on December 9. Final holdings and charges, production modification, and production cancellation remain pending verification. Use the [dashboard](../guides/dashboard-guide.md) for supervised operations or the legacy CNC terminal below. See [inventory reconciliation](accounting.md).
+**PAPER is the default. LIVE_AUTO is disabled.** LIVE_TEST allows one CNC buy and one later covered CNC sell per local journal, plus the separately gated [MIS pilot](../guides/supervised-mis.md). The December 8 YESBANK CNC buy and December 9 CNC sell were live-verified. The first intraday MIS round trip completed on December 21, 2026 (YESBANK-EQ, buy ₹18.53 / sell ₹18.49). Final charges, production modification, and production cancellation remain pending verification. Use the [dashboard](../guides/dashboard-guide.md) for supervised operations or the legacy CNC terminal below. See [inventory reconciliation](accounting.md).
 
 ## Before arming
 

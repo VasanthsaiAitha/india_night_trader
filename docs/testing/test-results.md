@@ -1,5 +1,18 @@
 # Test results
 
+## December 21, 2026 — Verified MIS round trip and full regression
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **282 tests OK** (`python -m unittest discover -s tests -q`) |
+| Dashboard TypeScript and Vite production build | **Passed** |
+| Playwright in Microsoft Edge | **14 passed** |
+| Production evidence: MIS round trip | **Verified** YESBANK-EQ buy ₹18.53 / sell ₹18.49. Both fills confirmed. Zero residual exposure. Gross P&L −₹0.04 before charges. |
+| Capital after trade | Allocated ₹100, reserved ₹0, deployed ₹0, remaining ₹100. No capital incorrectly reserved. |
+| Verified cash post-trade | ₹217.60 (source `collateral_verified`; NotionalCash=0, Net=217.60, CollateralValue=217.64, MarginUsed=0.04) |
+| Cash reconciliation rollover | Date-keyed cache correctly resets on new IST trading date. No safeguard weakening. |
+| Actual charges | Pending contract note |
+
 ## December 19, 2026 — No-trade minute policy, opening-range window and walk-forward replay
 
 | Check | Result |

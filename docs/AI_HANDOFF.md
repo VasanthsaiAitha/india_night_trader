@@ -1,8 +1,8 @@
-# AI Handoff: India Night Trader — Supervised MIS Buy/Sell Readiness
+# AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
-**Purpose:** Prepare the application so an independent agent (Codex) can test a real, supervised one-share MIS BUY and SELL against Kotak Neo. PAPER remains the default, LIVE_AUTO remains disabled, and no real orders are submitted by these changes. Every live write still requires explicit operator authorization via a one-time challenge.
+**Purpose:** Record the completed supervised one-share MIS BUY and SELL against Kotak Neo, and document the remaining work for strategy-driven PAPER monitoring. PAPER remains the default, LIVE_AUTO remains disabled. Every live write still requires explicit operator authorization via a one-time challenge.
 
-**Status as of December 17, 2026:** All funding and eligibility blockers are addressed in code, including the margin-preview variable-shadowing defect, the Kotak funds parser correction (CollateralValue is the cash balance, not pledged collateral), persistent per-day cash reconciliation with invalidation, NSE trading calendar with auto-determination of the current trading date, separation of daily session configuration from broker eligibility, and order-specific authenticated MIS RMS preflight replacing daily manual eligibility confirmation. Live entry still awaits operator-side verification: fresh live quote, verified cash, reviewed policy file, and broker-verified MIS square-off cutoff. All 123 Python tests pass. All 14 Playwright e2e tests pass.
+**Status as of December 21, 2026:** The first real intraday MIS round trip completed successfully on YESBANK-EQ. Buy fill ₹18.53 / sell fill ₹18.49, gross P&L −₹0.04 before charges, zero residual exposure. All 282 Python tests pass. All 14 Playwright e2e tests pass. Dashboard production build passes. Actual charges pending contract note.
 
 ---
 
