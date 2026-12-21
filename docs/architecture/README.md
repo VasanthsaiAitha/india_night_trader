@@ -12,6 +12,13 @@ Start with the [system overview and API map](system-overview.md). See the [docum
 - [Inventory and charges](accounting.md)
 - [Intraday controls](../guides/supervised-mis.md)
 
+### December 21, 2026 · Reconciliation, capital, coverage and minute diagnostics
+
+- External order changes are now detected during broker sync and stored as append-only, deduped `order_events` alongside an immutable original limit price; local and external actions stay distinct, and missing history is recorded as unavailable rather than invented. See [live execution](live-execution.md#external-order-change-reconciliation) and [database schema](database-schema.md).
+- `Journal.capital()` uses FIFO open lots and reflects realized P&L in reusable capital while reporting estimated and actual charges separately. Dec 21 journal verification gives reusable/remaining ₹99.96 on the ₹100 allocation after the −₹0.04 gross loss, estimated charges ₹0.01, actual/net pending, cumulative daily spending ₹18.53 and MIS entries 1/1; closing does not reset the daily entry limit. See [accounting](accounting.md#reusable-capital-realized-pnl-and-estimated-versus-actual-charges) and [risk management](risk-management.md#reusable-capital-realized-pnl-and-daily-counters).
+- Historical Phase A adds a configurable target up to 200 stocks, cached-evidence prioritization with recorded pre-fetch rejections, validated cache reuse, missing-span resume, request caps, cooldown/auth pauses and dashboard/API controls. Phase B keeps the strict minute/daily reconciliation guard, adds redacted session diagnostics, and documents the 3/9 failing cached sessions and multi-day vs single-day payload blocker. See [market data](market-data.md).
+- Verification: 296 backend tests OK, dashboard TypeScript/Vite production build passed, 16 Playwright tests passed. New live broker writes and new live historical requests were not performed; existing Dec 21 journal and cached historical evidence were read only, PAPER remains default and LIVE_AUTO disabled.
+
 ### December 10 IST · Automatic PAPER selection
 
 [Discovery workflow and limitations](../architecture/discovery.md) supersede the earlier snapshot-only milestone. The setup dashboard now scans rotating NSE batches and saves a fixed PAPER shortlist. Continuous background reselection remains planned. Live read-only check found 2,435 filtered instruments among 10,142 rows. All ten sampled quotes failed freshness outside market hours. No trade. Market-hours selection remains unverified. 91 Python tests and 12 Edge tests passed, and the dashboard built successfully. MIS remains independently gated.

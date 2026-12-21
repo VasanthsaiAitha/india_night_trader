@@ -1031,5 +1031,298 @@ class NoTradeMinutePolicyTests(unittest.TestCase):
         wrong_high = Candle("X", "1", daily.trade_timestamp, day,
                             paise(20), paise(22), paise(19), paise(20), 100)
         self.assertFalse(minute_day_reconciles(bars, wrong_high))
+        wrong_low = Candle("X", "1", daily.trade_timestamp, day,
+                           paise(20), paise(21), paise(20), paise(20), 100)
+        self.assertFalse(minute_day_reconciles(bars, wrong_low))
         self.assertFalse(minute_day_reconciles(bars, None))
         self.assertFalse(minute_day_reconciles([], daily))
+        from historical_dashboard import minute_day_reconciliation
+        detail = minute_day_reconciliation(bars, wrong_low)
+        self.assertFalse(detail["reconciles"])
+        self.assertIn("Minute low", detail["reason"])
+        self.assertEqual(detail["volume_difference"], 0)
+        self.assertTrue(minute_day_reconciliation(bars, daily)["reconciles"])
+
+
+class HistoricalExpansionTests(unittest.TestCase):
+    """Coverage target, pre-fetch priority, cache resume, cooldowns and request limits."""
+
+    class InlineThread:
+        def __init__(self, target, args, **kwargs):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            self.run()
+
+    @staticmethod
+    def _window():
+        from datetime import datetime, timedelta
+        from backtest import DEFAULT_HOLDOUT_FROM
+        from live_execution import IST
+        end = min(DEFAULT_HOLDOUT_FROM - timedelta(days=1),
+                  datetime.now(IST).date() - timedelta(days=1))
+        return end - timedelta(days=89), end
+
+    @staticmethod
+    def _raw_rows(grid, price, volume):
+        return [dict(date=day.isoformat(), open=price, high=price + 1, low=price - 1,
+                     close=price, volume=volume, unit="rupees")
+                for day in grid.values()]
+
+    def test_configured_target_prioritizes_cached_budget_liquidity_and_reuses_cache(self):
+        from backtest import DEFAULT_HOLDOUT_FROM
+        from historical_dashboard import SOURCE
+
+        start, end = self._window()
+        grid = expected_bars(start, end, "D")
+
+        class Broker:
+            calls = []
+
+            def historical_candles(self, token, interval, start_date, end_date):
+                self.calls.append((token, interval, start_date, end_date))
+                rows = [[stamp.isoformat(), 20, 21, 19, 20, 100000]
+                        for stamp in expected_bars(start_date, end_date, interval)]
+                return {"status": "success", "interval": interval, "data": {"candles": rows}}
+
+            def historical_attempt(self):
+                return None
+
+        instruments = {
+            "1": {"symbol": "AAA-EQ"}, "2": {"symbol": "BBB-EQ"},
+            "3": {"symbol": "CCC-EQ"}, "4": {"symbol": "DDD-EQ"},
+        }
+        job, broker = HistoricalJob(), Broker()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("market_data_cache.DEFAULT_CACHE_PATH", Path(temp) / "expand.sqlite3"), \
+                patch("historical_dashboard.Thread", self.InlineThread), \
+                patch.object(HistoricalCache, "load_nse_instruments", return_value=instruments):
+            cache = HistoricalCache(path=Path(temp) / "expand.sqlite3")
+            try:
+                cache.store_candles("AAA-EQ", "1", self._raw_rows(grid, 20, 100000), SOURCE)
+                cache.store_candles("BBB-EQ", "2", self._raw_rows(grid, 30, 100000), SOURCE)
+                cache.store_candles("CCC-EQ", "3", self._raw_rows(grid, 10, 1000), SOURCE)
+            finally:
+                cache.close()
+            job.start(broker, True, daily_only=True, target_size=2,
+                      max_price_inr=25, min_average_volume=50000)
+            result = job.snapshot()
+
+        self.assertEqual(result["status"], "complete", result)
+        self.assertEqual(result["target_size"], 2)
+        self.assertEqual(result["coverage_target"], 2)
+        self.assertEqual(result["covered_symbols"], 2)
+        self.assertTrue(result["coverage_target_met"])
+        self.assertEqual([item["symbol"] for item in result["selection"]],
+                         ["AAA-EQ", "DDD-EQ"])
+        self.assertIn("cached liquidity", result["selection"][0]["reason"])
+        self.assertIn("No cached", result["selection"][1]["reason"])
+        rejected = {item["symbol"]: item["reason"] for item in result["candidate_rejections"]}
+        self.assertEqual(set(rejected), {"BBB-EQ", "CCC-EQ"})
+        self.assertIn("budget", rejected["BBB-EQ"].lower())
+        self.assertIn("volume", rejected["CCC-EQ"].lower())
+        # AAA was reused from validated cache; only unknown DDD triggered a request.
+        self.assertEqual(len(broker.calls), 1)
+        self.assertEqual(broker.calls[0][0], "4")
+        self.assertEqual(broker.calls[0][1], "D")
+        self.assertLess(broker.calls[0][3], DEFAULT_HOLDOUT_FROM)
+        aaa = next(c for c in result["coverage"] if c["symbol"] == "AAA-EQ")
+        self.assertGreater(aaa["reused"], 0)
+        self.assertEqual(aaa["stored"], 0)
+        self.assertTrue(aaa["target_met"])
+
+    def test_resume_requests_only_missing_spans_without_refetching_cached_dates(self):
+        start, end = self._window()
+        trading_days = sorted(set(expected_bars(start, end, "D").values()))
+        split = len(trading_days) // 2
+        first_days, second_days = set(trading_days[:split]), set(trading_days[split:])
+
+        class Broker:
+            calls = []
+
+            def historical_candles(self, token, interval, start_date, end_date):
+                self.calls.append((token, interval, start_date, end_date))
+                wanted = first_days if len(self.calls) == 1 else None
+                rows = []
+                for stamp, day in expected_bars(start_date, end_date, interval).items():
+                    if wanted is not None and day not in wanted:
+                        continue
+                    rows.append([stamp.isoformat(), 20, 21, 19, 20, 100000])
+                return {"status": "success", "interval": interval, "data": {"candles": rows}}
+
+            def historical_attempt(self):
+                return None
+
+        job, broker = HistoricalJob(), Broker()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("market_data_cache.DEFAULT_CACHE_PATH", Path(temp) / "resume.sqlite3"), \
+                patch("historical_dashboard.Thread", self.InlineThread), \
+                patch.object(HistoricalCache, "load_nse_instruments",
+                             return_value={"1": {"symbol": "TEST-EQ"}}):
+            job.start(broker, True, daily_only=True, target_size=1)
+            first = job.snapshot()
+            self.assertEqual(first["status"], "partial")
+            self.assertEqual(len(broker.calls), 1)
+            self.assertEqual(first["coverage"][0]["unresolved_missing"], len(second_days))
+
+            job.start(broker, True, daily_only=True, target_size=1)
+            resumed = job.snapshot()
+
+        self.assertEqual(resumed["status"], "complete", resumed)
+        self.assertEqual(len(broker.calls), 2)
+        self.assertEqual(broker.calls[1][2], min(second_days))
+        self.assertEqual(broker.calls[1][3], max(second_days))
+        self.assertGreater(broker.calls[1][2], broker.calls[0][2])
+        self.assertEqual(resumed["coverage"][0]["stored"] + resumed["coverage"][0]["reused"],
+                         len(trading_days))
+        self.assertEqual(resumed["coverage"][0]["requested_ranges"],
+                         [[min(second_days).isoformat(), max(second_days).isoformat()]])
+
+    def test_rate_limit_cooldown_and_request_limit_stop_further_calls(self):
+        from kotak_live import LiveCheckError as Error
+
+        class RateLimitedBroker:
+            calls = []
+
+            def __init__(self):
+                self.attempt = None
+
+            def historical_candles(self, token, interval, start, end):
+                self.calls.append((token, interval, start, end))
+                self.attempt = {
+                    "http_status": 429, "broker_codes": {"code": "429"}, "retry_after": "60",
+                    "retry_at": "2026-12-21T12:00:00+05:30", "cooldown_seconds": 60,
+                }
+                raise Error("Kotak historical_data unavailable (rate limited).")
+
+            def historical_attempt(self):
+                return self.attempt
+
+        class SuccessfulBroker:
+            calls = []
+
+            def historical_candles(self, token, interval, start, end):
+                self.calls.append((token, interval, start, end))
+                rows = [[stamp.isoformat(), 20, 21, 19, 20, 100000]
+                        for stamp in expected_bars(start, end, interval)]
+                return {"status": "success", "interval": interval, "data": {"candles": rows}}
+
+            def historical_attempt(self):
+                return None
+
+        instruments = {"1": {"symbol": "AAA-EQ"}, "2": {"symbol": "BBB-EQ"}}
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("market_data_cache.DEFAULT_CACHE_PATH", Path(temp) / "cooldown.sqlite3"), \
+                patch("historical_dashboard.Thread", self.InlineThread), \
+                patch.object(HistoricalCache, "load_nse_instruments", return_value=instruments):
+            limited = RateLimitedBroker()
+            job = HistoricalJob()
+            job.start(limited, True, daily_only=True, target_size=2)
+            result = job.snapshot()
+            self.assertEqual(len(limited.calls), 1)
+            self.assertEqual(result["requests_made"], 1)
+            self.assertEqual(result["paused_reason"], "Kotak rate limit. Retry later to resume.")
+            self.assertEqual(result["cooldown_until"], "2026-12-21T12:00:00+05:30")
+            self.assertEqual(len(result["attempts"]), 1)
+            self.assertEqual(result["attempts"][0]["http_status"], 429)
+            self.assertEqual(result["attempts"][0]["symbol"], "AAA-EQ")
+            self.assertTrue(all("rate limit" in item["reason"] for item in result["failures"]))
+
+            capped = SuccessfulBroker()
+            job.start(capped, True, daily_only=True, target_size=2, max_requests=1)
+            capped_result = job.snapshot()
+            self.assertEqual(len(capped.calls), 1)
+            self.assertEqual(capped_result["requests_made"], 1)
+            self.assertIn("Request limit", capped_result["paused_reason"])
+            self.assertTrue(any("Request limit" in item["reason"]
+                                for item in capped_result["failures"]))
+
+    def test_start_validates_coverage_and_request_options(self):
+        job = HistoricalJob()
+        with self.assertRaises(ValueError):
+            job.start(None, True, target_size=0)
+        with self.assertRaises(ValueError):
+            job.start(None, True, target_size=201)
+        with self.assertRaises(ValueError):
+            job.start(None, True, target_size=1.5)
+        with self.assertRaises(ValueError):
+            job.start(None, True, max_requests=0)
+        with self.assertRaises(ValueError):
+            job.start(None, True, max_price_inr=-1)
+        with self.assertRaises(ValueError):
+            job.start(None, True, min_average_volume=-1)
+
+    def test_historical_api_forwards_coverage_options_and_validates_daily_only(self):
+        from fastapi.testclient import TestClient
+        import report_api
+        from report_api import app
+
+        calls = []
+
+        class Job:
+            def snapshot(self):
+                return {"status": "running", "target_size": 7}
+
+            def start(self, broker, permission, **options):
+                if permission is not True:
+                    raise ValueError("Confirm that your Kotak data terms permit this historical research.")
+                calls.append((broker, permission, options))
+
+        sentinel = object()
+        fake = Job()
+        headers = {"X-Night-Trader-Dashboard": "1", "Origin": "http://localhost"}
+        url = "/api/dashboard/historical-data"
+        with patch.object(report_api, "historical_job", fake), \
+                TestClient(app, base_url="http://localhost", client=("127.0.0.1", 40000)) as client:
+            previous = getattr(app.state, "dashboard_kotak", None)
+            app.state.dashboard_kotak = sentinel
+            try:
+                bad = client.post(url, json={"permission_confirmed": True, "daily_only": "yes"},
+                                  headers=headers)
+                self.assertEqual(bad.status_code, 422)
+                unconfirmed = client.post(url, json={"permission_confirmed": False, "daily_only": True},
+                                          headers=headers)
+                self.assertEqual(unconfirmed.status_code, 422)
+                response = client.post(url, json={
+                    "permission_confirmed": True, "daily_only": True, "coverage_target": 7,
+                    "budget": 25.5, "min_average_volume": 50000, "max_requests": 9,
+                }, headers=headers)
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(response.json(), {"status": "running", "target_size": 7})
+            finally:
+                app.state.dashboard_kotak = previous
+        self.assertEqual(calls, [(sentinel, True, {
+            "daily_only": True, "target_size": 7, "max_price_inr": 25.5,
+            "min_average_volume": 50000, "max_requests": 9,
+        })])
+
+    def test_deferred_cooldown_is_reported_as_pause_without_extra_requests(self):
+        from kotak_live import LiveCheckError as Error
+
+        class CoolingBroker:
+            calls = []
+
+            def historical_candles(self, token, interval, start, end):
+                self.calls.append(token)
+                self.attempt = {"http_status": 429, "broker_codes": {"code": "429"},
+                                "retry_at": "2026-12-21T12:00:00+05:30", "deferred": True}
+                raise Error("Broker rate limit. Historical cooldown is still active.")
+
+            def historical_attempt(self):
+                return self.attempt
+
+        broker = CoolingBroker()
+        instruments = {"1": {"symbol": "AAA-EQ"}, "2": {"symbol": "BBB-EQ"}}
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("market_data_cache.DEFAULT_CACHE_PATH", Path(temp) / "deferred.sqlite3"), \
+                patch("historical_dashboard.Thread", self.InlineThread), \
+                patch.object(HistoricalCache, "load_nse_instruments", return_value=instruments):
+            job = HistoricalJob()
+            job.start(broker, True, daily_only=True, target_size=2)
+            result = job.snapshot()
+        self.assertEqual(broker.calls, ["1"])
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["paused_reason"], "Kotak rate limit. Retry later to resume.")
+        self.assertEqual(result["cooldown_until"], "2026-12-21T12:00:00+05:30")
+        self.assertTrue(result["attempts"][0]["deferred"])
+        self.assertEqual(result["requests_made"], 1)

@@ -1,5 +1,20 @@
 # Test results
 
+## December 21, 2026 (later update) — External change reconciliation, reusable capital, coverage Phase A and minute investigation
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **296 tests OK** (`python -m unittest discover -s tests -q`) |
+| Dashboard TypeScript and Vite production build | **Passed** (`tsc --noEmit && vite build`; 54 modules transformed) |
+| Playwright browser suite | **16 passed** (`npm run test:e2e` in `dashboard`), including new `historical-data.spec.ts` and `order-reconciliation.spec.ts` |
+| External order-change reconciliation (mocked) | **Passed** fake-broker regressions: immutable original limit, external modify/cancel/reject and partial-fill events, deterministic dedupe across duplicate syncs, local cancel/modify distinction, broker MKT `0` ignored, history fetched once only on suspicion with both direct/double-wrapped envelopes, history unavailable stores `NULL` without failing sync, legacy schema migration/view tolerance. Dec 21 journal shows original limits and no external events; no production external modification verified. |
+| Capital/P&L and daily limits (journal verified; mocked regressions) | **Verified from existing Dec 21 journal:** both MIS orders reconciled, zero remaining MIS exposure, reserved ₹0, deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net −₹0.05, actual charges/net `None` pending contract notes, reusable/remaining capital ₹99.96 on ₹100 allocation, cumulative daily spending ₹18.53, MIS entries today 1/1. Mock tests cover FIFO lots, realized losses in reusable capital, estimated-vs-actual transition with prorated statement charges, and closed round trip not resetting the daily entry limit. |
+| Historical coverage Phase A (mocked; cache read-only) | **Passed regressions:** configurable target up to 200, cached-evidence prioritization with budget/liquidity pre-fetch rejections, validated cache reuse, missing-span resume without duplicate requests, max-request cap stop, HTTP 429/auth cooldown pause without further retries, API option forwarding and boolean `daily_only` validation, holdout clamp unchanged. New Playwright spec verifies POST payload/status/rejections/attempts/minutes-reconciliation UI. Existing cache read-only: 4,120 candles (2,348 daily across 40 symbols through `2026-12-03`; 1,772 intraday `20MICRONS-EQ` rows across 9 sessions), 12 daily absences, 0 minute absences, 0 holdout rows. No new live historical requests performed. |
+| Minute reconciliation Phase B (cached evidence) | **Investigated, strict guard retained:** 3/9 cached `20MICRONS-EQ` sessions fail `minute_day_reconciles()` — `2026-11-23` volume 38,125 vs 39,466 (−3.398%), `2026-11-26` 36,163 vs 36,715 (−1.503%), `2026-11-27` low ₹177.25 vs daily ₹176.00 and volume 27,398 vs 28,814 (−4.914%). Sessions have 162–257 trade-minute bars (09:15–09:17 first, 15:29 last, gaps up to 15 missing minutes, 118–213 of 375 expected minutes absent, no zero-volume bars). Prior single-day vs multi-day `2026-12-03` response differed in 7/172 bars and single-day reconciled (+0.41%). `minute_day_reconciliation()` diagnostics and unresolved-session UI added; no candle fabricated, no tolerance/high-low check weakened. Raw failing-session payload comparison blocked pending operator-authorized signed-in read-only diagnostic with rate budget. |
+| Live verification boundary | Read-only existing journal/cache only; no new real orders, modifications, cancellations or historical requests. PAPER remains default; LIVE_AUTO disabled; all funding and holdout safeguards intact. |
+
+New regression tests are in `tests/test_live_execution.py`, `tests/test_accounting.py` and `tests/test_historical_dashboard.py`. The new browser specs use mocked read-only dashboard API routes; no broker credentials/account data are embedded. Historical expansion beyond 40 symbols and real-data full-mode strategy comparison remain pending an authorized live session with historical permission and available rate budget.
+
 ## December 21, 2026 — Verified MIS round trip and full regression
 
 | Check | Result |

@@ -7,10 +7,17 @@ import { QuoteLookup, Statements, type IntradayResult } from './TradeReview';
 import { SupervisedOrder } from './SupervisedOrder';
 
 type Fill = { fill_id: string; quantity: number; price: string; timestamp: string; charges: string | null };
+type OrderEvent = {
+  kind: string; source: string; original_price: string | null; current_price: string | null;
+  broker_state: string | null; broker_timestamp: string | null;
+  reported_qty: number | null; executed_qty: number | null; recorded_at: string;
+};
 type Order = {
   tag: string; broker_id: string | null; symbol: string; side: 'B' | 'S'; state: string;
-  broker_state: string | null; limit_price: string; submitted_at: string; broker_timestamp: string | null;
+  broker_state: string | null; limit_price: string; original_limit_price?: string | null;
+  submitted_at: string; broker_timestamp: string | null;
   actions?: { action: string; status: string; requested_price: string | null }[];
+  events?: OrderEvent[]; externally_modified?: boolean;
   cancel_requested: number; executed_quantity: number; fills: Fill[];
 };
 type Journal = {
@@ -151,10 +158,20 @@ export function LiveExecutionTest() {
           <td>{order.symbol}</td>
           <td>{order.side === 'B' ? 'Buy' : 'Sell'}</td>
           <td>{order.state}{order.broker_state && order.broker_state !== order.state && <small> · Broker: {order.broker_state}</small>}
+            {order.externally_modified && <div role="status">External broker change recorded</div>}
+            {order.events?.map((item, index) => <div key={`${item.kind}-${item.recorded_at}-${index}`}>
+              {item.kind.replaceAll('_', ' ').toLowerCase()}
+              {item.original_price != null && item.current_price != null &&
+                ` · ₹${item.original_price} → ₹${item.current_price}`}
+              {item.broker_state && ` · ${item.broker_state}`}
+              {item.broker_timestamp && ` · ${item.broker_timestamp}`}
+            </div>)}
             {order.actions?.map(item => <div key={item.action}>{item.action} · {item.status}
               {item.requested_price && ' ₹' + item.requested_price}</div>)}</td>
           <td>{order.executed_quantity} / 1</td>
-          <td>₹{order.limit_price}</td>
+          <td>₹{order.limit_price}
+            {order.original_limit_price && order.original_limit_price !== order.limit_price &&
+              <small> · Original ₹{order.original_limit_price}</small>}</td>
           <td>{order.broker_timestamp || order.submitted_at}</td>
           <td>{order.product === 'CNC' && order.broker_id && ['PENDING', 'PARTIAL'].includes(order.state) &&
             <Button disabled={busy || Boolean(order.cancel_requested)}

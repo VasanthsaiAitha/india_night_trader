@@ -69,12 +69,13 @@ def reconcile_exit(engine):
                 or db.execute("SELECT 1 FROM fills WHERE fill_id=?", (fill["fill_id"],)).fetchone()):
             raise LiveCheckError("The external sell fill does not match the verified entry and session.")
         key = EXTERNAL_EXIT_PREFIX + sell["order_id"]
+        limit = sell["limit"] if sell["limit"] and amount(sell["limit"]) > 0 else fill["price"]
         db.execute("""INSERT INTO orders
-                   (order_key,tag,symbol,side,limit_price,submitted_at,trade_date,broker_id,state,
-                   broker_state,broker_timestamp,product,entry_order_key)
-                   VALUES (?,?,?,'S',?,?,?,?, 'COMPLETE','COMPLETE',?,'MIS',?)""",
-                   (key, key, symbol, sell["limit"] if sell["limit"] and amount(sell["limit"]) > 0 else fill["price"],
-                    stamp(sold_at), day.isoformat(), sell["order_id"], sell["timestamp"], entry))
+                   (order_key,tag,symbol,side,limit_price,original_limit_price,submitted_at,trade_date,
+                   broker_id,state,broker_state,broker_timestamp,product,entry_order_key)
+                   VALUES (?,?,?,'S',?,?,?,?,?, 'COMPLETE','COMPLETE',?,'MIS',?)""",
+                   (key, key, symbol, limit, limit, stamp(sold_at), day.isoformat(), sell["order_id"],
+                    sell["timestamp"], entry))
         db.execute("INSERT INTO fills (order_key,fill_id,quantity,price,timestamp) VALUES (?,?,1,?,?)",
                    (key, fill["fill_id"], fill["price"], fill["timestamp"]))
         engine.journal.invalidate_cash_reconciliation(db, day.isoformat())

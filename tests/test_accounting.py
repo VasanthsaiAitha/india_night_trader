@@ -34,11 +34,26 @@ class AccountingTests(unittest.TestCase):
             db.execute("ALTER TABLE orders DROP COLUMN product")
             db.execute("CREATE UNIQUE INDEX old_side ON orders(side)")
         before = self.journal.view()
+        self.assertEqual(before["orders"][0]["original_limit_price"], "17.61")
+        self.assertEqual(before["orders"][1]["original_limit_price"], "17.84")
+        self.assertEqual(before["orders"][0]["events"], [])
         for _ in range(2):
             with self.journal.connect() as db:
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(self.journal.view(), before)
+
+    def test_read_only_view_tolerates_legacy_schema_without_event_columns(self):
+        with closing(sqlite3.connect(self.journal.path)) as db, db:
+            db.execute("DROP TABLE order_events")
+            db.execute("DROP INDEX mis_entry_exit")
+            db.execute("DROP INDEX cnc_side")
+            db.execute("ALTER TABLE orders DROP COLUMN original_limit_price")
+            db.execute("ALTER TABLE orders DROP COLUMN entry_order_key")
+        view = self.journal.view()
+        self.assertEqual(view["orders"][0]["original_limit_price"], "17.61")
+        self.assertEqual(view["orders"][0]["events"], [])
+        self.assertFalse(view["orders"][0]["externally_modified"])
 
     def test_delivery_offset_preserves_raw_inventory_and_unknown_actual_charges(self):
         view = self.journal.view()
@@ -90,6 +105,9 @@ class AccountingTests(unittest.TestCase):
         with self.journal.connect() as db:
             db.execute("UPDATE orders SET product='MIS', trade_date='2026-12-09'")
         before = reconcile_mis(self.journal.view())[0]
+        self.assertEqual((before["gross_pnl"], before["estimated_charges"],
+                          before["estimated_net_pnl"]), ("0.23", "0.01", "0.22"))
+        self.assertIsNone(before["actual_charges"])
         self.assertIsNone(before["net_pnl"])
         details = dict(product="MIS", buy_fill="B", sell_fill="S", buy_note="0.01", sell_note="0.02",
                        ledger_extra="0", ledger_net="0.20")

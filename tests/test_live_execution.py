@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from accounting import reconcile_mis
+from accounting import reconcile_mis, record_statement_charges
 from kotak_live import KotakGateway, LiveCheckError
 from dashboard_orders import mis_session_policy
 from kotak_session import KotakSession, SessionExpired, session_process_alive
@@ -200,6 +200,130 @@ class LiveExecutionTests(unittest.TestCase):
             engine.preview("buy", "20")
         self.assertEqual(self.sdk.place_order.call_count, 4)
 
+    def test_mis_round_trip_loss_and_estimated_actual_charges_in_reusable_capital(self):
+        self.now = self.now.replace(day=21)
+        policy_day = "2026-12-21"
+        self.policy = replace(self.policy, session_date=self.now.date(), tick=Decimal("0.01"))
+        self.sdk.search_scrip.return_value[0]["dTickSize"] = 1
+        self.journal = Journal(self.path.with_name("journal-21.sqlite3"))
+        self.journal.bind("MOCK-ACCOUNT", self.policy)
+        self.execution = self.service()
+        engine = self.mis(tick=Decimal("0.01"))
+        engine.place("B", "18.53", authorize)
+        buy = self.journal.view()["mis_orders"][0]
+        book = [dict(nOrdNo="12345", GuiOrdId=buy["tag"], trdSym="DEMO-EQ", exSeg="nse_cm",
+                     prod="MIS", trnsTp="B", ordSt="complete", fldQty=1, prc="18.53",
+                     ordDtTm="21-Dec-2026 10:00:00", qty=1, prcTp="L", tok="123")]
+        trades = [dict(self.fill(), nOrdNo="12345", flId="601144577", trnsTp="B",
+                       avgPrc="18.53", exTm="21-Dec-2026 10:00:01")]
+        self.sdk.order_report.return_value = result(*book)
+        self.sdk.trade_report.return_value = result(*trades)
+        self.sdk.positions.return_value = result(dict(
+            exSeg="nse_cm", prod="MIS", trdSym="DEMO-EQ", tok="123",
+            cfBuyQty=0, cfSellQty=0, flBuyQty=1, flSellQty=0))
+        engine.refresh()
+
+        self.sdk.place_order.return_value = {"stat": "Ok", "nOrdNo": "12346"}
+        engine.place("S", "18.54", authorize)
+        sell = self.journal.view()["mis_orders"][1]
+        book.append(dict(book[0], nOrdNo="12346", GuiOrdId=sell["tag"], trnsTp="S",
+                         prc="18.54", ordDtTm="21-Dec-2026 10:05:00"))
+        trades.append(dict(trades[0], nOrdNo="12346", flId="601399172", trnsTp="S",
+                           avgPrc="18.49", exTm="21-Dec-2026 10:05:01"))
+        self.sdk.order_report.return_value = result(*book)
+        self.sdk.trade_report.return_value = result(*trades)
+        self.sdk.positions.return_value = NO_DATA
+        engine.refresh()
+
+        view = self.journal.view()
+        self.assertEqual([row["state"] for row in view["mis_orders"]], ["COMPLETE", "COMPLETE"])
+        self.assertEqual(view["mis_positions"], [])
+        summaries = reconcile_mis(view)
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["gross_pnl"], "-0.04")
+        self.assertEqual(summaries[0]["estimated_charges"], "0.01")
+        self.assertEqual(summaries[0]["estimated_net_pnl"], "-0.05")
+        self.assertIsNone(summaries[0]["actual_charges"])
+        self.assertIsNone(summaries[0]["net_pnl"])
+
+        with self.journal.connect(read_only=True) as db:
+            capital = self.journal.capital(
+                db, policy_day, self.policy.budget, self.policy.fee_reserve, mis_daily_limit=1)
+        self.assertEqual(capital["allocated"], Decimal("200"))
+        self.assertEqual(capital["reserved"], Decimal("0"))
+        self.assertEqual(capital["deployed"], Decimal("0"))
+        self.assertEqual(capital["deployed_mis"], Decimal("0"))
+        self.assertEqual(capital["gross_realized_pnl"], Decimal("-0.04"))
+        self.assertEqual(capital["realized_pnl"], Decimal("-0.04"))
+        self.assertEqual(capital["reusable_capital"], Decimal("199.96"))
+        self.assertEqual(capital["remaining"], Decimal("199.96"))
+        self.assertEqual(capital["estimated_charges"], Decimal("0.01"))
+        self.assertEqual(capital["estimated_net_pnl"], Decimal("-0.05"))
+        self.assertIsNone(capital["actual_charges"])
+        self.assertIsNone(capital["net_pnl"])
+        self.assertEqual(capital["cumulative_daily_spending"], Decimal("18.53"))
+        self.assertEqual((capital["mis_entries_today"], capital["mis_daily_limit"]), (1, 1))
+
+        # Closing the position must not reset the daily entry limit.
+        with self.assertRaisesRegex(LiveCheckError, "daily entry limit"):
+            engine.preview("buy", "20")
+        allowed = self.mis(tick=Decimal("0.01"), mis_daily_entry_limit=2)
+        self.assertEqual(allowed.preview("buy", "20")["intent_binding"], 1)
+
+        record_statement_charges(
+            self.journal, product="MIS", trade_date=policy_day,
+            buy_fill="601144577", sell_fill="601399172",
+            buy_note="0.00", sell_note="0.01", ledger_extra="0", ledger_net="-0.05",
+        )
+        view = self.journal.view()
+        reconciled = reconcile_mis(view)[0]
+        self.assertEqual((reconciled["actual_charges"], reconciled["net_pnl"]), ("0.01", "-0.05"))
+        with self.journal.connect(read_only=True) as db:
+            capital = self.journal.capital(
+                db, policy_day, self.policy.budget, self.policy.fee_reserve, mis_daily_limit=1)
+        self.assertEqual(capital["actual_charges"], Decimal("0.01"))
+        self.assertEqual(capital["net_pnl"], Decimal("-0.05"))
+        self.assertEqual(capital["realized_pnl"], Decimal("-0.05"))
+        self.assertEqual(capital["reusable_capital"], Decimal("199.95"))
+
+    def test_mis_closed_round_trips_release_capital_without_resetting_daily_limit(self):
+        self.policy = replace(self.policy, budget=Decimal("30"), fee_reserve=Decimal("5"),
+                              mis_daily_entry_limit=2)
+        self.journal = Journal(self.path.with_name("journal-budget30.sqlite3"))
+        self.journal.bind("MOCK-ACCOUNT", self.policy)
+        self.execution = self.service()
+        engine = self.mis()
+        book, trades = [], []
+        for index in range(2):
+            if index == 1:
+                self.assertEqual(engine.preview("buy", "20")["intent_binding"], 1)
+            buy_id, sell_id = str(20000 + index * 2), str(20001 + index * 2)
+            self.sdk.place_order.return_value = {"stat": "Ok", "nOrdNo": buy_id}
+            engine.place("B", "20", authorize)
+            buy = next(row for row in self.journal.view()["mis_orders"] if row["broker_id"] == buy_id)
+            book.append(dict(nOrdNo=buy_id, GuiOrdId=buy["tag"], trdSym="DEMO-EQ", exSeg="nse_cm",
+                             prod="MIS", trnsTp="B", ordSt="complete", fldQty=1, prc="20",
+                             ordDtTm="07-Dec-2026 10:00:00", qty=1, prcTp="L", tok="123"))
+            trades.append(dict(self.fill(), nOrdNo=buy_id, flId=str(700 + index * 2), trnsTp="B"))
+            self.sdk.order_report.return_value = result(*book)
+            self.sdk.trade_report.return_value = result(*trades)
+            self.sdk.positions.return_value = result(dict(
+                exSeg="nse_cm", prod="MIS", trdSym="DEMO-EQ", tok="123",
+                cfBuyQty=0, cfSellQty=0, flBuyQty=1, flSellQty=0))
+            engine.refresh()
+
+            self.sdk.place_order.return_value = {"stat": "Ok", "nOrdNo": sell_id}
+            engine.place("S", "20", authorize)
+            sell = next(row for row in self.journal.view()["mis_orders"] if row["broker_id"] == sell_id)
+            book.append(dict(book[-1], nOrdNo=sell_id, GuiOrdId=sell["tag"], trnsTp="S"))
+            trades.append(dict(trades[-1], nOrdNo=sell_id, flId=str(701 + index * 2), trnsTp="S"))
+            self.sdk.order_report.return_value = result(*book)
+            self.sdk.trade_report.return_value = result(*trades)
+            self.sdk.positions.return_value = NO_DATA
+            engine.refresh()
+        with self.assertRaisesRegex(LiveCheckError, "daily entry limit"):
+            engine.preview("buy", "20")
+
     def test_external_mis_exit_requires_exact_verified_fill_and_flat_inventory(self):
         engine = self.mis()
         engine.place("B", "20", authorize)
@@ -226,6 +350,8 @@ class LiveExecutionTests(unittest.TestCase):
         engine.refresh()
         view = self.journal.view()
         self.assertEqual(reconcile_mis(view)[0]["gross_pnl"], "0.05")
+        sell_row = next(row for row in view["mis_orders"] if row["side"] == "S")
+        self.assertEqual(sell_row["original_limit_price"], sell_row["limit_price"])
         self.assertEqual(mis_risk(view, self.now)["level"], "clear")
         with self.assertRaisesRegex(LiveCheckError, "matching one-share buy"):
             reconcile_exit(engine)
@@ -602,8 +728,127 @@ class LiveExecutionTests(unittest.TestCase):
         self.sdk.limits.assert_not_called()
         self.sdk.place_order.assert_not_called()
 
+    def test_gateway_history_supports_direct_and_double_wrapped_responses(self):
+        row = dict(nOrdNo="12345", GuiOrdId="TAG", trdSym="DEMO-EQ", exSeg="nse_cm", prod="CNC",
+                   trnsTp="B", ordSt="complete", fldQty=1, prc="20.05", qty=1, prcTp="L",
+                   tok="123", ordDtTm="07-Dec-2026 10:00:00")
+        for response in (result(row), {"data": result(row)}):
+            self.sdk.order_history.return_value = response
+            history = self.gateway.history("12345")
+            self.assertEqual(history[0]["status"], "COMPLETE")
+            self.assertEqual(history[0]["limit"], "20.05")
+        self.sdk.order_history.return_value = {"stat": "Not_Ok", "stCode": 500}
+        with self.assertRaises(LiveCheckError):
+            self.gateway.history("12345")
+
+    def test_external_price_change_preserves_original_limit_history_and_dedupes(self):
+        self.buy()
+        self.assertEqual(self.order()["original_limit_price"], "20.00")
+        self.quote_order(price="20.00")
+        self.execution.refresh()
+        self.sdk.order_history.assert_not_called()
+
+        history_row = {"nOrdNo": "12345", "ordSt": "open", "prc": "20.05", "fldQty": 0, "qty": 1,
+                       "prcTp": "L", "trnsTp": "B", "prod": "CNC", "tok": "123",
+                       "trdSym": "DEMO-EQ", "exSeg": "nse_cm", "ordDtTm": "07-Dec-2026 10:00:00"}
+        self.sdk.order_history.return_value = result(history_row)
+        self.quote_order(price="20.05")
+        self.execution.refresh()
+        order = self.order()
+        self.assertEqual((order["limit_price"], order["original_limit_price"]), ("20.05", "20.00"))
+        self.assertTrue(order["externally_modified"])
+        self.assertEqual(len(order["events"]), 1)
+        event = order["events"][0]
+        self.assertEqual((event["kind"], event["original_price"], event["current_price"],
+                          event["source"]),
+                         ("EXTERNAL_MODIFY", "20.00", "20.05", "kotak_order_book"))
+        self.assertEqual(event["history"][0]["status"], "PENDING")
+        self.assertEqual(event["history"][0]["limit"], "20.05")
+        self.assertEqual(event["history"][0]["order_id"], "12345")
+        self.sdk.order_history.assert_called_once_with(order_id="12345")
+
+        # Repeating the same broker snapshot must not duplicate the event or refetch history.
+        self.execution.refresh()
+        self.assertEqual(len(self.order()["events"]), 1)
+        self.sdk.order_history.assert_called_once_with(order_id="12345")
+
+        # A later external change appends evidence without rewriting the original limit.
+        self.sdk.order_history.side_effect = LiveCheckError("history unavailable")
+        self.quote_order(price="20.10")
+        self.execution.refresh()
+        order = self.order()
+        self.assertEqual(order["limit_price"], "20.10")
+        self.assertEqual(order["original_limit_price"], "20.00")
+        self.assertEqual([item["kind"] for item in order["events"]],
+                         ["EXTERNAL_MODIFY", "EXTERNAL_MODIFY"])
+        self.assertEqual((order["events"][1]["original_price"],
+                          order["events"][1]["current_price"]), ("20.05", "20.10"))
+        self.assertIsNone(order["events"][1]["history"])
+        self.assertFalse(order["events"][1]["dedupe_key"] == order["events"][0]["dedupe_key"])
+
+    def test_external_cancel_and_rejection_are_recorded_without_inventing_history(self):
+        for broker_state, kind, event_state in (("cancelled", "EXTERNAL_CANCEL", "CANCELLED"),
+                                                ("rejected", "EXTERNAL_REJECT", "REJECTED")):
+            with self.subTest(broker_state=broker_state):
+                with tempfile.TemporaryDirectory() as directory:
+                    self.path = Path(directory) / "journal.sqlite3"
+                    self.journal = Journal(self.path)
+                    self.journal.bind("MOCK-ACCOUNT", self.policy)
+                    self.execution = self.service()
+                    self.buy()
+                    self.quote_order(price="20.00")
+                    self.execution.refresh()
+                    self.sdk.order_history.reset_mock()
+                    self.sdk.order_history.side_effect = LiveCheckError("history unavailable")
+                    self.quote_order(broker_state)
+                    self.execution.refresh()
+                    order = self.order()
+                    self.assertEqual(order["state"], event_state)
+                    self.assertTrue(order["externally_modified"])
+                    self.assertEqual([item["kind"] for item in order["events"]], [kind])
+                    self.assertIsNone(order["events"][0]["history"])
+                    self.sdk.order_history.assert_called_once_with(order_id="12345")
+                    self.execution.refresh()
+                    self.assertEqual(len(self.order()["events"]), 1)
+                    self.sdk.order_history.assert_called_once_with(order_id="12345")
+                    self.sdk.order_history.side_effect = None
+
+    def test_local_cancel_action_is_not_recorded_as_external_cancel(self):
+        self.buy()
+        self.quote_order(price="20.00")
+        self.execution.refresh()
+        self.sdk.order_history.reset_mock()
+        self.execution.amend("12345", "cancel", authorize)
+        self.quote_order("cancelled")
+        self.execution.refresh()
+        order = self.order()
+        self.assertEqual(order["state"], "CANCELLED")
+        self.assertEqual(order["events"], [])
+        self.assertFalse(order["externally_modified"])
+        self.sdk.order_history.assert_not_called()
+
+    def test_partial_fill_records_transition_once_across_duplicate_syncs(self):
+        self.buy()
+        self.quote_order("partially filled", 1)
+        self.sdk.trade_report.return_value = result(self.fill())
+        self.sdk.order_history.return_value = result(dict(
+            nOrdNo="12345", ordSt="partially filled", prc="20.00", fldQty=1, qty=1,
+            prcTp="L", trnsTp="B", prod="CNC", tok="123", trdSym="DEMO-EQ",
+            exSeg="nse_cm", ordDtTm="07-Dec-2026 10:00:00"))
+        self.execution.refresh()
+        order = self.order()
+        self.assertEqual(order["state"], "PARTIAL")
+        self.assertEqual([item["kind"] for item in order["events"]], ["PARTIAL_FILL"])
+        event = order["events"][0]
+        self.assertEqual((event["reported_qty"], event["executed_qty"]), (1, 1))
+        self.execution.refresh()
+        self.execution.refresh()
+        self.assertEqual(len(self.order()["events"]), 1)
+        self.sdk.order_history.assert_called_once_with(order_id="12345")
+
     def test_acceptance_order_status_history_and_verified_fill(self):
         self.assertEqual(self.buy(), "12345")
+        self.assertEqual(self.order()["original_limit_price"], "20.00")
         params = self.sdk.place_order.call_args.kwargs
         self.assertEqual((params["exchange_segment"], params["product"], params["order_type"], params["quantity"],
                           params["validity"], params["amo"]), ("nse_cm", "CNC", "L", "1", "DAY", "NO"))

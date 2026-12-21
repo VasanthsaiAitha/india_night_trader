@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 import re
 from threading import Lock
 
@@ -511,8 +512,14 @@ class DashboardKotak:
             with self.journal.connect(read_only=True) as db:
                 evidence = self.journal.setting(db, f"cash_evidence:{day}")
                 result["cash_reconciliation"] = compare_cash_evidence(result["net_funds"], evidence, day)
-                result["capital"] = {key: str(value) for key, value in
-                                     self.journal.capital(db, day, policy.budget, policy.fee_reserve).items()}
+                capital = self.journal.capital(
+                    db, day, policy.budget, policy.fee_reserve,
+                    mis_daily_limit=policy.mis_daily_entry_limit,
+                )
+                result["capital"] = {
+                    key: (str(value) if isinstance(value, Decimal) else value)
+                    for key, value in capital.items()
+                }
             result["session_date"] = day
             result["current_trading_date"] = current_trading_date(self.now()).isoformat()
             result["session_matches_trading_date"] = policy.session_date == current_trading_date(self.now())

@@ -29,3 +29,11 @@ MIS statement charges match the exact buy and sell fills for each linked pair. M
 ## External MIS exit reconciliation
 
 A broker-verified external MIS sell participates in the same matched-pair P&L and capital calculations as an in-app sell. Actual charges remain pending until statement evidence is recorded.
+
+## Reusable capital, realized P&L and estimated versus actual charges
+
+`accounting.reconcile_mis()` now reports `gross_pnl`, `estimated_charges` and `estimated_net_pnl` even while `actual_charges` and `net_pnl` are `None` pending contract notes. Estimates use the same modeled MIS rates as `estimate_charges()` and are never presented as actual charges.
+
+`Journal.capital()` calculates deployed cost from remaining FIFO buy lots, respecting MIS `entry_order_key` links, instead of clearing an entire product whenever one sell completes. Completed same-day matched lots contribute realized gross P&L; documented charges are prorated for partial quantities or a sell spanning lots. Realized P&L is reflected in reusable/remaining capital as actual net when all realized charges are documented, otherwise gross. Closing a position releases its deployed cost but does not reset the cumulative buy spending or MIS daily entry count. Estimated charges, actual charges, actual net and gross realized values remain separate fields.
+
+The December 21, 2026 live journal verifies: both MIS orders complete, zero remaining exposure, reserved ₹0, deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net P&L −₹0.05, actual charges/net pending (`None`), reusable/remaining capital ₹99.96 against the ₹100 allocation, cumulative daily spending ₹18.53 and MIS entries today 1/1. Recording contract-note charges later updates actual/net P&L and revalues reusable capital using actual net; tests cover the statement transition.
