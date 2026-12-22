@@ -439,8 +439,13 @@ class HistoricalJob:
             target = min(max(1, int(batch_size)), max(1, len(instruments)))
             if not instruments:
                 target = 0
+            # For strategy comparison (not daily_only), use minute_start as the
+            # as_of date for candidate selection to avoid look-ahead bias. The
+            # instrument master itself is not point-in-time, so a residual bias
+            # remains from the current universe definition. Documented limitation.
+            selection_as_of = minute_start if not daily_only else end
             chosen, selection, rejections = prioritize_candidates(
-                cache, instruments, end, daily_start, target=target,
+                cache, instruments, selection_as_of, daily_start, target=target,
                 max_price_inr=max_price_inr, min_average_volume=min_average_volume,
             )
             sample = {item["token"]: instruments[item["token"]] for item in chosen}
@@ -586,14 +591,18 @@ class HistoricalJob:
                                     continue
                                 day_bars = [bar for bar in found if bar.trade_date == day]
                                 detail = minute_day_reconciliation(day_bars, daily_bar)
-                                if not detail["reconciles"]:
-                                    minute_reconciliation_failures.append(dict(
-                                        symbol=symbol, trade_date=day.isoformat(),
-                                        unresolved_minutes=len(keys), **detail,
-                                    ))
-                                    continue
-                                cache.record_minute_absences(symbol, token, keys, SOURCE)
-                                confirmed.update(keys)
+                                # Never auto-confirm missing minutes as no-trade
+                                # based on statistical reconciliation alone. Volume,
+                                # high and low matching within tolerance does not
+                                # prove that missing minutes had no trades. A dropped
+                                # opening-range minute can satisfy all three checks
+                                # and still change a strategy signal. Keep omissions
+                                # unresolved unless the source explicitly establishes
+                                # no trades.
+                                minute_reconciliation_failures.append(dict(
+                                    symbol=symbol, trade_date=day.isoformat(),
+                                    unresolved_minutes=len(keys), **detail,
+                                ))
                             missing = unresolved_dates(found)
                     elif missing:
                         failure = paused

@@ -287,9 +287,14 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(capital["reusable_capital"], Decimal("199.95"))
 
     def test_mis_closed_round_trips_release_capital_without_resetting_daily_limit(self):
-        self.policy = replace(self.policy, budget=Decimal("30"), fee_reserve=Decimal("5"),
+        # Budget must be high enough that the cumulative daily spending cap
+        # does not fire before the daily entry limit. With price=20,
+        # fee_reserve=5, mis_daily_entry_limit=2, budget=100 allows the third
+        # buy under the cumulative cap (40+20+5=65 <= 100) but the entry limit
+        # (2) blocks it.
+        self.policy = replace(self.policy, budget=Decimal("100"), fee_reserve=Decimal("5"),
                               mis_daily_entry_limit=2)
-        self.journal = Journal(self.path.with_name("journal-budget30.sqlite3"))
+        self.journal = Journal(self.path.with_name("journal-budget100.sqlite3"))
         self.journal.bind("MOCK-ACCOUNT", self.policy)
         self.execution = self.service()
         engine = self.mis()

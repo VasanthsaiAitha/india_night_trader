@@ -869,6 +869,10 @@ class SupervisedExecution:
         positions = self.broker.positions_by_product()
         holdings = self.broker.holdings(self.policy.token)
         now = stamp(self.now())
+        # Collect pending history fetches to perform outside the write
+        # transaction. A slow or rate-limited history endpoint must not hold
+        # the journal's SQLite write transaction open and block other writes.
+        pending_history = []
         with self.journal.connect() as db:
             self.journal.save(db, "positions", positions["CNC"])
             self.journal.save(db, "mis_positions", positions["MIS"])
@@ -1023,12 +1027,19 @@ class SupervisedExecution:
                         db.execute("""UPDATE actions SET status='CLOSED' WHERE order_key=?
                                       AND status IN ('PENDING','UNKNOWN','SUBMITTING')""", (local["order_key"],))
                     if candidates:
-                        history = self._order_history_evidence(self.broker, broker_id)
-                        for candidate in candidates:
-                            self._record_order_event(db, order_key=local["order_key"], history=history,
-                                                     recorded_at=now, **candidate)
+                        # Defer history fetch outside the write transaction to
+                        # avoid blocking journal writes on a slow broker endpoint.
+                        pending_history.append((local["order_key"], broker_id, candidates))
                 elif local["state"] not in TERMINAL and local["state"] != "SUBMITTING":
                     db.execute("UPDATE orders SET state='UNKNOWN' WHERE order_key=?", (local["order_key"],))
+        # Fetch history outside the write transaction so a slow broker endpoint
+        # does not block journal writes (including stop requests).
+        for order_key, broker_id, candidates in pending_history:
+            history = self._order_history_evidence(self.broker, broker_id)
+            with self.journal.connect() as db:
+                for candidate in candidates:
+                    self._record_order_event(db, order_key=order_key, history=history,
+                                             recorded_at=now, **candidate)
         return book, positions[self.product], holdings
 
     def funds(self):
@@ -1311,6 +1322,14 @@ class SupervisedExecution:
             # never double-counted against closed positions.
             if price + self.policy.fee_reserve > capital["reusable_capital"]:
                 raise LiveCheckError("Order exceeds the remaining daily capital allocation.")
+            # Enforce the cumulative daily spending cap separately. A completed
+            # trade releases reusable capital but must not enable a second buy
+            # when the two buys and their reserves together exceed the daily allocation.
+            cumulative_after = capital["cumulative_daily_spending"] + price + self.policy.fee_reserve
+            if cumulative_after > capital["allocated"]:
+                raise LiveCheckError(
+                    "Cumulative daily spending plus this order and its reserve exceeds the daily allocation."
+                )
             if self.product == "MIS" and capital["deployed"]:
                 raise LiveCheckError("Resolve earlier deployed capital before another MIS test.")
             if self.product == "MIS":

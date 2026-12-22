@@ -34,6 +34,12 @@ class Review:
     limit: str | None
     order_id: str | None
     intent_binding: int | str | None = None
+    # Bind the review to the broker order's state at preview time. If any
+    # reviewed field changes between preview and confirmation (e.g. a Kotak-side
+    # limit modification), the approval is rejected.
+    reviewed_limit: str | None = None
+    reviewed_status: str | None = None
+    reviewed_timestamp: str | None = None
 
 
 def execution(service, product, symbol=None):
@@ -100,10 +106,16 @@ def preview(service, payload):
             service._session.require_reconciled_session()
         details = engine.preview(action, limit=limit, order_id=order_id)
         side = details["side"]
+        reviewed_limit = reviewed_status = reviewed_timestamp = None
         if order_id:
             rows = service.journal.view()["mis_orders" if product == "MIS" else "orders"]
             current = next(row for row in rows if row["broker_id"] == order_id)
             details["existing_limit"] = current["limit_price"]
+            # Bind the review to the broker order's current state so an external
+            # modification between preview and confirmation is detected.
+            reviewed_limit = current["limit_price"]
+            reviewed_status = current["state"]
+            reviewed_timestamp = current.get("broker_timestamp")
         if limit is not None:
             fees = estimate_charges(product, side, amount(limit))
             details.update({f"estimated_{key}": fees[key] for key in ("brokerage", "dp", "gst", "stt", "exchange", "sebi", "stamp")})
@@ -113,7 +125,9 @@ def preview(service, payload):
                 details["estimated_total_cost"] = str(-amount(fees["net_proceeds"]))
         review = Review(secrets.token_urlsafe(24), "AUTHORIZE " + secrets.token_hex(4).upper(),
                         service.now() + timedelta(seconds=45), engine.policy, product, action, limit, order_id,
-                        details.pop("intent_binding", None))
+                        details.pop("intent_binding", None),
+                        reviewed_limit=reviewed_limit, reviewed_status=reviewed_status,
+                        reviewed_timestamp=reviewed_timestamp)
         summary = f"REAL {action.upper()} · NSE {product} · {side} 1 {engine.policy.symbol}"
         if order_id:
             summary += f" · order {order_id}"
@@ -149,6 +163,22 @@ def confirm(service, payload):
             order_id = engine.place("B" if review.action == "buy" else "S", review.limit,
                                     authorization, challenge=review.challenge, expected_binding=review.intent_binding)
         else:
+            # For modify/cancel, refresh broker state first so we can detect
+            # external changes between preview and confirmation.
+            engine.refresh()
+            with service.journal.connect() as db:
+                row = db.execute("SELECT limit_price, state, broker_timestamp FROM orders WHERE broker_id=?",
+                                 (review.order_id,)).fetchone()
+            if row is None:
+                raise LiveCheckError("The order is no longer in the journal. Reconcile before acting.")
+            if review.reviewed_limit is not None and str(row["limit_price"]) != str(review.reviewed_limit):
+                raise LiveCheckError("The order limit changed after review. Review the action again.")
+            if review.reviewed_status is not None and row["state"] not in {"PENDING", "PARTIAL"}:
+                raise LiveCheckError("The order state changed after review. Reconcile before acting.")
+            if (review.reviewed_timestamp is not None
+                    and row["broker_timestamp"] is not None
+                    and str(row["broker_timestamp"]) != str(review.reviewed_timestamp)):
+                raise LiveCheckError("The order was modified at the broker after review. Review the action again.")
             order_id = review.order_id
             engine.amend(order_id, review.action, authorization, limit=review.limit, challenge=review.challenge)
         message = f"Broker acknowledged {review.action} for order {order_id}."
