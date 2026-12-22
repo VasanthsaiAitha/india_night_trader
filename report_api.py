@@ -386,11 +386,21 @@ async def historical_data_start(request: Request):
     if not isinstance(payload, dict):
         raise HTTPException(422, "Expected confirmation of data-source permission.")
     daily_only = payload.get("daily_only", True)
+    if not isinstance(daily_only, bool):
+        raise HTTPException(422, "daily_only must be true or false.")
     try:
-        historical_job.start(request.app.state.dashboard_kotak,
-                             payload.get("permission_confirmed"),
-                             daily_only=daily_only)
-    except ValueError as exc:
+        historical_job.start(
+            request.app.state.dashboard_kotak,
+            payload.get("permission_confirmed"),
+            daily_only=daily_only,
+            target_size=(payload.get("target_size") if payload.get("target_size") is not None
+                         else payload.get("coverage_target")),
+            max_price_inr=(payload.get("max_price_inr") if payload.get("max_price_inr") is not None
+                           else payload.get("budget")),
+            min_average_volume=payload.get("min_average_volume"),
+            max_requests=payload.get("max_requests"),
+        )
+    except (TypeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc

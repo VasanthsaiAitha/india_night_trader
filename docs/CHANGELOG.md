@@ -1,5 +1,121 @@
 # Changelog
 
+## December 21, 2026 — External change reconciliation, reusable capital, coverage policy and minute-reconciliation investigation
+
+- **External order-modification reconciliation (implemented, mock-tested):**
+  `orders.original_limit_price` is immutable after creation/import and
+  `order_events` stores deduped append-only evidence (`EXTERNAL_MODIFY`,
+  `EXTERNAL_CANCEL`, `EXTERNAL_REJECT`, `PARTIAL_FILL`,
+  `LOCAL_MODIFY_CONFIRMED`) with deterministic unique `dedupe_key`. Sync
+  distinguishes local cancel/modify from external broker changes, ignores MKT
+  limit `0`, fetches normalized `KotakGateway.history()` once only when a change
+  is suspected (supporting direct and double-wrapped envelopes), stores `NULL`
+  rather than inventing unavailable history, and never fails sync on history
+  errors. `Journal.view()` exposes `original_limit_price`, `events`/`order_events`
+  and `externally_modified` with legacy-schema tolerance. Dashboard order rows
+  show current vs original limit and external change events. Mocked regression
+  tests added; Dec 21 live orders show original limits and no external events.
+  No production external modification has occurred.
+- **Capital, realized P&L and estimated-vs-actual charges (live journal
+  verified; fixes mock-tested):** `Journal.capital()` now tracks FIFO open buy
+  lots (respecting MIS `entry_order_key`), computes deployed cost per remaining
+  lot, realizes same-day gross P&L and estimated charges/net, uses documented
+  actual net when all realized charges exist (prorating partial fills/lots) and
+  otherwise gross in reusable capital. `_new_intent_check()` checks reusable
+  capital and `mis_entries_today`; closing a position does not reset the daily
+  entry limit or cumulative spending. `accounting.reconcile_mis()` reports
+  `estimated_charges` and `estimated_net_pnl` separately from `actual_charges`
+  and `net_pnl`. Dashboard status/session panel now shows reusable capital,
+  realized/gross P&L, estimated vs actual charges/net, cumulative daily spending
+  and MIS entries today/limit. Dec 21 journal verification: two MIS orders
+  reconciled, zero remaining exposure, reserved/deployed ₹0, gross −₹0.04,
+  estimated charges ₹0.01, estimated net −₹0.05, actual/net pending contract
+  note, reusable/remaining ₹99.96 on the ₹100 allocation, cumulative daily
+  spending ₹18.53 and entries 1/1. The earlier remaining ₹100 display omitted
+  the realized loss. New mocked tests cover loss/estimated-actual transition,
+  statement charges updating actual net/capital, and two closed round trips
+  releasing capital without resetting the daily limit.
+- **Historical coverage Phase A (implemented, mock-tested):**
+  `historical_dashboard.py` adds configurable target size (1–200),
+  `max_requests` (default 100, max 1000), max price per share and minimum
+  average volume. `prioritize_candidates()` uses cached daily evidence available
+  before retrieval to skip symbols over budget/under liquidity with explicit
+  reasons and to order eligible cached symbols ahead of deterministic uncached
+  fallbacks; state records `selection`, `candidate_rejections`,
+  `requested_ranges`, `coverage_ratio`, `target_met`, `covered_symbols` and
+  `coverage_target_met`. Validated cached bars are reused and only contiguous
+  missing date spans are requested within Kotak interval limits. Request caps
+  and rate-limit/auth diagnostics stop further calls in the run with
+  `paused_reason`/`cooldown_until`; persisted cooldowns remain honored.
+  `report_api.py` validates boolean `daily_only` and forwards
+  `target_size`/`coverage_target`, `max_price_inr`/`budget`,
+  `min_average_volume` and `max_requests`. `HistoricalData.tsx` adds controls,
+  Kotak sign-in/permission instructions, alerts and selection/rejection/
+  coverage/request displays. Daily-only mode never requests `1min`, the Dec 4
+  holdout clamp is unchanged, and no NSE scraping was added. Existing live
+  cache remains 4,120 candles (2,348 daily across 40 symbols through
+  `2026-12-03` plus 1,772 intraday `20MICRONS-EQ` rows over 9 sessions), 12
+  `daily_absences`, 0 `minute_absences`, zero holdout rows; no new live
+  collection run was performed.
+- **Minute reconciliation Phase B investigation (cached evidence, strict guard
+  retained):** added `minute_day_reconciliation()` returning redacted reasons
+  and volume/high/low differences; `HistoricalJob` records
+  `minute_reconciliation_failures` and the dashboard lists unresolved sessions.
+  `minute_day_reconciles()` remains strict (±1% volume, exact high/low; no
+  candle fabrication or coverage weakening). Cached evidence: 1,772 bars across
+  9 `20MICRONS-EQ` sessions (162–257 bars/session, first 09:15–09:17 IST, last
+  15:29 IST, gaps up to 15 missing minutes, 118–213 of 375 expected missing,
+  no zero-volume bars); 3/9 sessions fail: `2026-11-23` volume 38,125 vs 39,466
+  (−3.398%), `2026-11-26` 36,163 vs 36,715 (−1.503%), and `2026-11-27` low
+  ₹177.25 vs daily ₹176.00 plus volume 27,398 vs 28,814 (−4.914%). A prior
+  single-day vs multi-day `1min` response for `2026-12-03` differed in 7/172
+  bars and the single-day refresh reconciled (+0.41%). Root cause assessment:
+  genuine broker minute-vs-daily aggregate inconsistency and/or query-range
+  drift; exact mechanism unproven. Blocker: raw payloads for failing sessions
+  were not retained and fresh comparison requires an authorized signed-in
+  read-only diagnostic with rate-limit budget. Proposed fix/details in
+  `docs/architecture/market-data.md`; do not weaken validation or repeatedly
+  retry throttled requests.
+- **Verification:** **296 backend tests OK**; dashboard TypeScript/Vite
+  production build passed; **16 Playwright tests passed** (14 existing plus new
+  `historical-data.spec.ts` and `order-reconciliation.spec.ts`). All new
+  behavior tests use mocked brokers or read-only journal/cache evidence; no new
+  live broker writes, order modifications/cancellations or live historical
+  requests were made. PAPER remains default and LIVE_AUTO disabled.
+- **Documentation updated:** `README.md`, `docs/PROJECT_STATUS.md`,
+  `docs/ROADMAP.md`, `docs/CHANGELOG.md`, `docs/AI_HANDOFF.md`,
+  `docs/testing/test-results.md`, `docs/architecture/README.md`,
+  `docs/architecture/decisions.md`, `docs/architecture/live-execution.md`,
+  `docs/architecture/database-schema.md`, `docs/architecture/accounting.md`,
+  `docs/architecture/risk-management.md`, `docs/architecture/market-data.md`
+  and `docs/guides/dashboard-guide.md`.
+
+## December 21, 2026 — First verified intraday MIS round trip
+
+- **Verified in production:** The first real intraday MIS BUY and SELL completed
+  entirely through India Night Trader on YESBANK-EQ.
+  - Buy: order `INT4B8A59C133AA`, broker ID `261221000068263`, fill ₹18.53
+    (fill ID `601144577`) at 09:35:08 IST.
+  - Sell: order `INT38E49A356F14`, broker ID `261221000077201`, fill ₹18.49
+    (fill ID `601399172`) at 09:41:37 IST.
+  - Gross P&L: −₹0.04 before charges. Remaining MIS exposure: zero.
+  - Sell linked to buy via `entry_order_key` in the journal.
+  - Capital after trade: allocated ₹100, reserved ₹0, deployed ₹0, reusable/remaining ₹99.96 after the realized loss −₹0.04 (earlier ₹100 display omitted realized loss; see the later December 21 entry above).
+  - Verified cash: ₹217.60 (source `collateral_verified`; NotionalCash=0,
+    Net=217.60, CollateralValue=217.64, MarginUsed=0.04).
+  - LIVE_AUTO disabled throughout. Actual charges pending contract note.
+- **Verified-cash rollover investigation:** Confirmed the date-keyed cache
+  (`cash_reconciliation:<date>`) correctly resets on a new IST trading date.
+  `_snapshot_still_valid()` returns `False` for a fresh date, forcing
+  recomputation from fresh broker Limits. No safeguard weakening performed.
+  Tests `test_verified_cash_does_not_carry_forward_to_new_trading_date` and
+  `test_trading_day_rollover_resets_cash_reconciliation` confirm this behavior.
+- **Documentation updated:** PROJECT_STATUS.md, ROADMAP.md, CHANGELOG.md,
+  AI_HANDOFF.md, README.md, and architecture documents updated to reflect the
+  verified MIS round trip.
+- **Tests (prior baseline):** 282 backend tests pass; dashboard production build passes;
+  14 Playwright tests pass. Later December 21 work above raised the suite to 296 backend and 16 Playwright tests.
+
 ## December 19, 2026 - No-Trade Minute Policy, Opening-Range Window & Walk-Forward Replay
 
 - Implemented the broker-confirmed no-trade minute policy for full-mode

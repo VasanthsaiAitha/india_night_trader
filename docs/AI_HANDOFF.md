@@ -1,8 +1,37 @@
-# AI Handoff: India Night Trader — Supervised MIS Buy/Sell Readiness
+# AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
-**Purpose:** Prepare the application so an independent agent (Codex) can test a real, supervised one-share MIS BUY and SELL against Kotak Neo. PAPER remains the default, LIVE_AUTO remains disabled, and no real orders are submitted by these changes. Every live write still requires explicit operator authorization via a one-time challenge.
+**Purpose:** Record the completed supervised one-share MIS BUY and SELL against Kotak Neo, and document the remaining work for strategy-driven PAPER monitoring. PAPER remains the default, LIVE_AUTO remains disabled. Every live write still requires explicit operator authorization via a one-time challenge.
 
-**Status as of December 17, 2026:** All funding and eligibility blockers are addressed in code, including the margin-preview variable-shadowing defect, the Kotak funds parser correction (CollateralValue is the cash balance, not pledged collateral), persistent per-day cash reconciliation with invalidation, NSE trading calendar with auto-determination of the current trading date, separation of daily session configuration from broker eligibility, and order-specific authenticated MIS RMS preflight replacing daily manual eligibility confirmation. Live entry still awaits operator-side verification: fresh live quote, verified cash, reviewed policy file, and broker-verified MIS square-off cutoff. All 123 Python tests pass. All 14 Playwright e2e tests pass.
+**Status as of December 21, 2026 (later update):** The first real intraday MIS round trip completed successfully on YESBANK-EQ. Buy fill ₹18.53 / sell fill ₹18.49, gross P&L −₹0.04 before charges, zero residual exposure. Journal accounting verifies reserved/deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net P&L −₹0.05, actual charges/net pending contract notes, reusable/remaining capital ₹99.96 on the ₹100 allocation, cumulative daily spending ₹18.53 and MIS entries 1/1. External order-change reconciliation, reusable-capital/estimated-vs-actual accounting, historical coverage Phase A and minute-reconciliation Phase B are implemented and documented below. All **296** Python tests pass, all **16** Playwright e2e tests pass, and the dashboard production build passes. Actual charges pending contract note.
+
+---
+
+## Latest handoff — December 21, 2026 reconciliation, capital, historical coverage and minute investigation
+
+### Completed and verified
+
+- **External order-change reconciliation (implemented, mock-tested):** `orders.original_limit_price` is immutable after creation/import; append-only `order_events` records `EXTERNAL_MODIFY`, `EXTERNAL_CANCEL`, `EXTERNAL_REJECT`, `PARTIAL_FILL` and `LOCAL_MODIFY_CONFIRMED` with deterministic unique `dedupe_key`. Sync distinguishes local cancel/modify confirmation from external changes, ignores broker MKT limit `0`, is idempotent across duplicate syncs, fetches normalized `KotakGateway.history()` once only when a change is suspected (accepts direct and double-wrapped envelopes), and stores `NULL` history rather than inventing details when unavailable. `Journal.view()` exposes `original_limit_price`, `events`/`order_events` and `externally_modified` and tolerates legacy schemas. Dashboard shows current vs original limit and event history. Dec 21 live orders have recorded original limits and no external events; no production external modification/cancellation/rejection has occurred.
+- **Capital, realized P&L and estimated vs actual charges (live journal verified; fixes mock-tested):** `Journal.capital()` uses FIFO open buy lots (MIS linked via `entry_order_key`), releases only matched deployed cost, computes same-day gross realized P&L and modeled estimated charges/net separately from actual charges/net, uses documented actual net only when all realized charges exist (prorating partial fills/lots) and otherwise gross in reusable capital. `_new_intent_check()` uses `reusable_capital` and `mis_entries_today`; closing a position does not reset daily entry limits or cumulative spending. Dec 21 journal verification: 2 MIS orders complete, zero remaining MIS exposure, reserved ₹0, deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net −₹0.05, actual charges/net `None`, reusable/remaining capital ₹99.96 against ₹100 allocation, cumulative daily spending ₹18.53, MIS entries today 1/1. The earlier ₹100 remaining display omitted the realized loss and is corrected. Contract-note reconciliation remains pending.
+- **Historical coverage Phase A (implemented, mock-tested; no new live requests):** `historical_dashboard.py` supports configurable target size up to 200 (`coverage_target` alias), max price per share, minimum average volume and per-run request cap (default 100, max 1000). `prioritize_candidates()` scores only cached daily budget/liquidity evidence available before retrieval, records explicit pre-fetch rejections, reuses validated cached candles and requests only contiguous missing date spans within Kotak limits. State includes selection, candidate rejections, requested ranges, coverage ratio/target and covered symbols; request cap and HTTP 429/auth diagnostics stop further calls with persisted cooldown/auth pause details. `report_api.py` validates boolean `daily_only` and forwards options; `HistoricalData.tsx` adds controls, Kotak sign-in/historical-data permission checklist, alerts and diagnostics displays. Daily-only mode never requests `1min`; December 4 holdout clamp unchanged; no NSE scraping. Existing cache remains 4,120 candles: 2,348 daily across 40 symbols through `2026-12-03` plus 1,772 intraday `20MICRONS-EQ` rows across 9 sessions, 12 daily absences, 0 minute absences, zero rows on/after `2026-12-04`.
+- **Minute reconciliation Phase B (investigated from cache; strict guard retained):** `minute_day_reconciles()` still requires exact high/low and volume within ±1%; no candles fabricated or validation weakened. `minute_day_reconciliation()` returns redacted reasons plus volume/high/low differences, and unresolved sessions are recorded/displayed. Cached evidence: 1,772 bars across 9 `20MICRONS-EQ` sessions (162–257 bars/session, first 09:15–09:17 IST, last 15:29 IST, gaps up to 15 missing minutes, 118–213 of 375 expected minutes missing, no zero-volume bars); 3/9 sessions fail: `2026-11-23` volume 38,125 vs 39,466 (−3.398%), `2026-11-26` 36,163 vs 36,715 (−1.503%), `2026-11-27` low ₹177.25 vs daily ₹176.00 and volume 27,398 vs 28,814 (−4.914%). A prior single-day vs multi-day `1min` response for `2026-12-03` differed in 7/172 bars; the single-day refresh reconciled (+0.41%). Root cause is a genuine broker minute-vs-daily aggregate inconsistency and/or query-range drift; exact mechanism unproven. Blocker: raw broker payloads for failing sessions were not retained and fresh comparison needs an operator-authorized signed-in read-only diagnostic within rate/cooldown budget. See `docs/architecture/market-data.md#minute-reconciliation-investigation-phase-b` for full table and proposed fix. Real-data full-mode strategy comparison remains unverified.
+
+### Verification
+
+- Full backend suite: **296 tests OK** (`python -m unittest discover -s tests -q`).
+- Dashboard TypeScript/Vite production build: **passed** (`tsc --noEmit && vite build`).
+- Playwright suite: **16 passed** (`npm run test:e2e`), including new `dashboard/e2e/historical-data.spec.ts` and `dashboard/e2e/order-reconciliation.spec.ts`.
+- Live boundary: read-only inspection of existing Dec 21 journal and cached historical data only. No new broker writes, no order modifications/cancellations, no new historical network requests, LIVE_AUTO disabled, PAPER default.
+
+### Recommended next steps
+
+1. Operator signs in to Kotak, confirms historical-data permission and cooldown expiry, then runs a bounded read-only single-day `1min` diagnostic only for `2026-11-23`, `2026-11-26` and `2026-11-27`; compare redacted metadata/bar differences against cached multi-day and daily bars. If single-day reconciles, evaluate session-chunked `1min` requests within the request budget; otherwise keep strict guard and unresolved `partial` status. Exercise Phase A coverage controls in daily-only mode within permission/rate limits to expand beyond 40 if budget allows; never retry HTTP 429 rapidly or scrape NSE.
+2. Reconcile contract notes/cash ledger for the Dec 21 MIS pair and earlier CNC pair through statement evidence so actual charges/net replace estimates and capital uses documented actual net.
+3. If a real supervised external modification/cancel/reject situation occurs naturally, verify event history/dashboard display; do not place real orders just to test it.
+4. Keep PAPER default, LIVE_AUTO disabled, funding/holdout/reconciliation safeguards unchanged; any live broker write requires explicit per-action operator authorization.
+
+---
+
+## Earlier investigation findings (Codex live MIS preflight)
 
 ---
 
@@ -201,9 +230,9 @@ All in `tests/test_live_execution.py` unless noted:
 - `test_verified_cash_recovers_after_completed_trade_when_net_holds_cash` — Reproduces the post-trade bug: NotionalCash=0, Net=217.65, MarginUsed=0.03 → verified cash = 217.65, not zero.
 - `test_alternate_mis_preview_binds_reviewed_symbol_without_nested_transaction` — Registering an alternate MIS symbol (e.g. ALT-EQ) updates `mis_tokens` in the journal without starting a nested SQLite transaction. No order is placed during preview.
 
-Run: `python -m unittest discover -s tests` (128 tests pass).
+Run: `python -m unittest discover -s tests` (296 tests pass as of the December 21 later update above).
 
-E2e: `npx playwright test` from `dashboard/` (14 tests pass after installing Chromium browsers).
+E2e: `npx playwright test` from `dashboard/` (16 tests pass as of the December 21 later update above).
 
 ---
 
@@ -286,8 +315,10 @@ cutoff; the cutoff cannot be moved later for a training run.
 ### 8.5 Safeguards preserved
 
 - PAPER default; LIVE_AUTO disabled. No real orders submitted; no bypass of funding safeguards.
-- `live_execution.py`, `kotak_live.py`, `dashboard_orders.py`, `accounting.py` unchanged — live
-  execution workflow and Sunday's supervised MIS testing workflow preserved.
+- Earlier discovery work left `live_execution.py`, `kotak_live.py`, `dashboard_orders.py` and
+  `accounting.py` unchanged; the later December 21 reconciliation/capital update above
+  intentionally extended `live_execution.py`, `kotak_live.py`, `accounting.py`, `dashboard_backend.py`
+  and the dashboard UI while preserving the supervised MIS funding and authorization safeguards.
 - No paid APIs, no live-news dependencies, no Ollama integration.
 - NSE historical source disabled by default (`NseHistoricalSource` requires
   explicit `authorize_nse=True`; NSE terms restrict automated collection).

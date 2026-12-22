@@ -28,10 +28,12 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders (
     order_key TEXT PRIMARY KEY, tag TEXT UNIQUE NOT NULL,
     symbol TEXT NOT NULL, side TEXT NOT NULL, limit_price TEXT NOT NULL,
+    original_limit_price TEXT,
     submitted_at TEXT NOT NULL, trade_date TEXT NOT NULL,
     broker_id TEXT UNIQUE, state TEXT NOT NULL, broker_state TEXT, broker_timestamp TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0,
-    product TEXT NOT NULL DEFAULT 'CNC' CHECK(product IN ('CNC','MIS'))
+    product TEXT NOT NULL DEFAULT 'CNC' CHECK(product IN ('CNC','MIS')),
+    entry_order_key TEXT REFERENCES orders(order_key)
 );
 CREATE TABLE IF NOT EXISTS fills (
     order_key TEXT NOT NULL REFERENCES orders, fill_id TEXT NOT NULL,
@@ -42,36 +44,111 @@ CREATE TABLE IF NOT EXISTS actions (
     order_key TEXT NOT NULL REFERENCES orders, action TEXT NOT NULL, at TEXT NOT NULL,
     status TEXT NOT NULL, requested_price TEXT, PRIMARY KEY(order_key, action)
 );
+CREATE TABLE IF NOT EXISTS order_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_key TEXT NOT NULL REFERENCES orders(order_key),
+    kind TEXT NOT NULL, source TEXT NOT NULL,
+    original_price TEXT, current_price TEXT,
+    broker_state TEXT, broker_timestamp TEXT,
+    reported_qty INTEGER, executed_qty INTEGER,
+    history TEXT, recorded_at TEXT NOT NULL, dedupe_key TEXT UNIQUE NOT NULL
+);
 """
+
+ORDER_EVENT_KINDS = ("EXTERNAL_MODIFY", "EXTERNAL_CANCEL", "EXTERNAL_REJECT",
+                     "PARTIAL_FILL", "LOCAL_MODIFY_CONFIRMED")
+
+
+def _table_exists(db, table):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
+
+
+def _columns(db, table):
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
 
 
 def ensure_schema(db):
     # Keep DDL and copying in one transaction, including the existing child tables.
-    columns = {row[1] for row in db.execute("PRAGMA table_info(orders)")}
+    columns = _columns(db, "orders")
     legacy = bool(columns and "product" not in columns)
     if legacy:
-        for table in ("orders", "fills", "actions"):
-            db.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
+        # Rename every legacy table, including any pre-existing event table, so
+        # foreign keys in the old tables never point at the freshly built tables.
+        for table in ("orders", "fills", "actions", "order_events"):
+            if _table_exists(db, table):
+                db.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
     for statement in SCHEMA.split(";"):
         if statement.strip():
             db.execute(statement)
     if legacy:
-        db.execute("INSERT INTO orders SELECT *, 'CNC' FROM legacy_orders")
-        for table in ("fills", "actions"):
-            db.execute(f"INSERT INTO {table} SELECT * FROM legacy_{table}")
-            db.execute(f"DROP TABLE legacy_{table}")
+        source = _columns(db, "legacy_orders")
+        def order_col(name, default="NULL"):
+            return name if name in source else default
+        original = ("COALESCE(original_limit_price, limit_price)"
+                    if "original_limit_price" in source else "limit_price")
+        db.execute(f"""INSERT INTO orders
+            (order_key,tag,symbol,side,limit_price,original_limit_price,submitted_at,trade_date,
+             broker_id,state,broker_state,broker_timestamp,cancel_requested,product,entry_order_key)
+            SELECT {order_col('order_key')}, {order_col('tag')}, {order_col('symbol')},
+                   {order_col('side')}, {order_col('limit_price')}, {original},
+                   {order_col('submitted_at')}, {order_col('trade_date')},
+                   {order_col('broker_id')}, {order_col('state')}, {order_col('broker_state')},
+                   {order_col('broker_timestamp')}, {order_col('cancel_requested', '0')},
+                   {order_col('product', "'CNC'")}, {order_col('entry_order_key')}
+            FROM legacy_orders""")
+        if _table_exists(db, "legacy_fills"):
+            source = _columns(db, "legacy_fills")
+            def fill_col(name, default="NULL"):
+                return name if name in source else default
+            db.execute(f"""INSERT INTO fills (order_key,fill_id,quantity,price,timestamp,charges)
+                SELECT {fill_col('order_key')}, {fill_col('fill_id')}, {fill_col('quantity')},
+                       {fill_col('price')}, {fill_col('timestamp')}, {fill_col('charges')}
+                FROM legacy_fills""")
+        if _table_exists(db, "legacy_actions"):
+            source = _columns(db, "legacy_actions")
+            def action_col(name, default="NULL"):
+                return name if name in source else default
+            db.execute(f"""INSERT INTO actions (order_key,action,at,status,requested_price)
+                SELECT {action_col('order_key')}, {action_col('action')}, {action_col('at')},
+                       {action_col('status')}, {action_col('requested_price')}
+                FROM legacy_actions""")
+        if _table_exists(db, "legacy_order_events"):
+            source = _columns(db, "legacy_order_events")
+            def event_col(name, default="NULL"):
+                return name if name in source else default
+            db.execute(f"""INSERT OR IGNORE INTO order_events
+                (order_key,kind,source,original_price,current_price,broker_state,broker_timestamp,
+                 reported_qty,executed_qty,history,recorded_at,dedupe_key)
+                SELECT {event_col('order_key')}, {event_col('kind')}, {event_col('source')},
+                       {event_col('original_price')}, {event_col('current_price')},
+                       {event_col('broker_state')}, {event_col('broker_timestamp')},
+                       {event_col('reported_qty')}, {event_col('executed_qty')},
+                       {event_col('history')}, {event_col('recorded_at')}, {event_col('dedupe_key')}
+                FROM legacy_order_events""")
+        for table in ("order_events", "actions", "fills"):
+            if _table_exists(db, f"legacy_{table}"):
+                db.execute(f"DROP TABLE legacy_{table}")
         db.execute("DROP TABLE legacy_orders")
-    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS cnc_side ON orders(side) WHERE product='CNC'")
-    if "entry_order_key" not in {row[1] for row in db.execute("PRAGMA table_info(orders)")}:
+    columns = _columns(db, "orders")
+    added_entry = "entry_order_key" not in columns
+    if added_entry:
         db.execute("ALTER TABLE orders ADD COLUMN entry_order_key TEXT REFERENCES orders(order_key)")
-        # The old index allowed at most one buy and sell per day.
+    if "original_limit_price" not in columns:
+        db.execute("ALTER TABLE orders ADD COLUMN original_limit_price TEXT")
+    db.execute("UPDATE orders SET original_limit_price=limit_price WHERE original_limit_price IS NULL OR original_limit_price=''")
+    if added_entry or legacy:
+        # The old index allowed at most one buy and sell per day. Link one matching
+        # same-day MIS buy only when the legacy intent is unambiguous.
         db.execute("""UPDATE orders AS sell SET entry_order_key=(
-            SELECT buy.order_key FROM orders AS buy WHERE buy.product='MIS' AND buy.side='B'
+            SELECT CASE WHEN COUNT(*)=1 THEN MIN(buy.order_key) ELSE NULL END
+            FROM orders AS buy WHERE buy.product='MIS' AND buy.side='B'
             AND buy.trade_date=sell.trade_date AND buy.symbol=sell.symbol)
-            WHERE sell.product='MIS' AND sell.side='S'""")
+            WHERE sell.product='MIS' AND sell.side='S' AND sell.entry_order_key IS NULL""")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS cnc_side ON orders(side) WHERE product='CNC'")
     db.execute("DROP INDEX IF EXISTS mis_day_side")
     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS mis_entry_exit ON orders(entry_order_key)
                   WHERE entry_order_key IS NOT NULL""")
+    db.execute("CREATE INDEX IF NOT EXISTS order_events_order_time ON order_events(order_key, recorded_at)")
 
 
 MIS_ENTRY_END = time(14, 30)
@@ -513,30 +590,130 @@ class Journal:
                 self.save(db, "identity", identity)
 
     @classmethod
-    def capital(cls, db, day, default, reserve, *, exclude_order=None):
+    def capital(cls, db, day, default, reserve, *, exclude_order=None, mis_daily_limit=None):
+        """Return reusable capital, deployed cost and realized P&L for the day.
+
+        Deployed cost is computed per open buy fill (FIFO, respecting MIS
+        entry_order_key links), never by zeroing an entire product when one sell
+        completes. Realized P&L for the requested India date is added to
+        reusable capital (actual charges when recorded, otherwise gross) while
+        estimated and actual charges stay separately reported.
+        """
+        from accounting import estimate_charges
+
         allocated = amount(cls.setting(db, f"live_budget:{day}", str(default)))
         reserved = Decimal(0)
-        deployed = {"CNC": Decimal(0), "MIS": Decimal(0)}
+        realized_gross = Decimal(0)
+        estimated_charges = Decimal(0)
+        actual_charges = Decimal(0)
+        actual_complete = True
+        has_realized = False
+        daily_spending = Decimal(0)
+        mis_entries_today = 0
+        orders = []
         for row in db.execute("SELECT * FROM orders ORDER BY submitted_at, rowid"):
-            if row["order_key"] == exclude_order:
+            item = dict(row)
+            item["product"] = item.get("product") or "CNC"
+            item["fills"] = [dict(fill) for fill in db.execute(
+                "SELECT fill_id, quantity, price, timestamp, charges FROM fills "
+                "WHERE order_key=? ORDER BY timestamp, fill_id", (item["order_key"],))]
+            orders.append(item)
+        for item in orders:
+            if item["side"] == "B" and item["trade_date"] == day:
+                if item["product"] == "MIS":
+                    mis_entries_today += 1
+                daily_spending += sum(amount(fill["price"]) * fill["quantity"]
+                                      for fill in item["fills"])
+
+        lots = []
+        for item in orders:
+            if item["order_key"] == exclude_order:
                 continue
-            product = row["product"] if "product" in row.keys() else "CNC"
-            fills = db.execute("SELECT quantity, price FROM fills WHERE order_key=?", (row["order_key"],)).fetchall()
-            if row["side"] == "B":
-                deployed[product] += sum(amount(fill["price"]) * fill["quantity"] for fill in fills)
-                if row["state"] not in TERMINAL:
+            product, side = item["product"], item["side"]
+            fills = item["fills"]
+            if side == "B":
+                for fill in fills:
+                    quantity = int(fill["quantity"])
+                    if quantity > 0:
+                        lots.append({
+                            "order_key": item["order_key"], "product": product,
+                            "symbol": item["symbol"], "quantity": quantity, "remaining": quantity,
+                            "price": amount(fill["price"]), "charges": fill.get("charges"),
+                            "state": item["state"], "broker_state": item.get("broker_state"),
+                        })
+                if item["state"] not in TERMINAL:
                     reserved += reserve
                     if not fills:
                         pending = db.execute(
                             "SELECT requested_price FROM actions WHERE order_key=? AND action='modify' "
-                            "AND status IN ('SUBMITTING','PENDING','UNKNOWN')", (row["order_key"],),
+                            "AND status IN ('SUBMITTING','PENDING','UNKNOWN')", (item["order_key"],),
                         ).fetchone()
-                        reserved += max(amount(row["limit_price"]), amount(pending[0]) if pending else Decimal(0))
-            elif row["state"] in {"COMPLETE", "CANCELLED"} and sum(fill["quantity"] for fill in fills) == 1:
-                deployed[product] = Decimal(0)
-        deployed = sum(deployed.values())
-        return {"allocated": allocated, "reserved": reserved, "deployed": deployed,
-                "remaining": max(Decimal(0), allocated - reserved - deployed)}
+                        reserved += max(amount(item["limit_price"]),
+                                        amount(pending[0]) if pending and pending[0] else Decimal(0))
+            elif side == "S" and item["state"] in {"COMPLETE", "CANCELLED"}:
+                for fill in fills:
+                    sell_qty = int(fill["quantity"])
+                    if sell_qty <= 0:
+                        continue
+                    original_sell_qty = sell_qty
+                    sell_price = amount(fill["price"])
+                    candidates = [lot for lot in lots if lot["remaining"] > 0
+                                  and lot["product"] == product and lot["symbol"] == item["symbol"]]
+                    if product == "MIS" and item.get("entry_order_key"):
+                        linked_all = [lot for lot in lots
+                                      if lot["order_key"] == item["entry_order_key"]]
+                        if linked_all:
+                            candidates = [lot for lot in linked_all if lot["remaining"] > 0
+                                          and lot["product"] == product
+                                          and lot["symbol"] == item["symbol"]]
+                    for lot in candidates:
+                        if sell_qty <= 0:
+                            break
+                        matched = min(lot["remaining"], sell_qty)
+                        lot["remaining"] -= matched
+                        sell_qty -= matched
+                        buy_complete = (lot["state"] == "COMPLETE"
+                                        and lot.get("broker_state") in (None, "", "COMPLETE"))
+                        sell_complete = (item["state"] == "COMPLETE"
+                                         and item.get("broker_state") in (None, "", "COMPLETE"))
+                        if matched > 0 and buy_complete and sell_complete and item["trade_date"] == day:
+                            has_realized = True
+                            realized_gross += (sell_price - lot["price"]) * matched
+                            estimated_charges += (
+                                amount(estimate_charges(product, "B", str(lot["price"]), matched)["total"])
+                                + amount(estimate_charges(product, "S", str(sell_price), matched)["total"])
+                            )
+                            if lot.get("charges") is not None and fill.get("charges") is not None:
+                                # Prorate documented charges when a fill spans lots or a partial quantity.
+                                actual_charges += (
+                                    amount(lot["charges"]) * Decimal(matched) / Decimal(lot["quantity"])
+                                    + amount(fill["charges"]) * Decimal(matched) / Decimal(original_sell_qty)
+                                )
+                            else:
+                                actual_complete = False
+
+        deployed = {"CNC": Decimal(0), "MIS": Decimal(0)}
+        for lot in lots:
+            deployed[lot["product"]] += lot["price"] * lot["remaining"]
+        deployed_total = deployed["CNC"] + deployed["MIS"]
+        actual_value = actual_charges if has_realized and actual_complete else None
+        net_pnl = realized_gross - actual_charges if actual_value is not None else None
+        realized_for_capital = net_pnl if net_pnl is not None else realized_gross
+        remaining = max(Decimal(0), allocated - reserved - deployed_total + realized_for_capital)
+        result = {
+            "allocated": allocated, "reserved": reserved, "deployed": deployed_total,
+            "deployed_cnc": deployed["CNC"], "deployed_mis": deployed["MIS"],
+            "remaining": remaining, "reusable_capital": remaining,
+            "realized_pnl": realized_for_capital, "gross_realized_pnl": realized_gross,
+            "estimated_charges": estimated_charges,
+            "estimated_net_pnl": realized_gross - estimated_charges,
+            "actual_charges": actual_value, "net_pnl": net_pnl,
+            "cumulative_daily_spending": daily_spending,
+            "mis_entries_today": mis_entries_today,
+        }
+        if mis_daily_limit is not None:
+            result["mis_daily_limit"] = mis_daily_limit
+        return result
 
     def halt(self):
         with self.connect() as db:
@@ -553,11 +730,16 @@ class Journal:
         if not self.path.is_file():
             return {"mode": "PAPER", "halted": False, "orders": [], "positions": [], "positions_as_of": None}
         with self.connect(read_only=True) as db:
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            has_events = "order_events" in tables
             orders = []
             for row in db.execute("SELECT * FROM orders ORDER BY submitted_at"):
                 item = dict(row)
                 item.setdefault("product", "CNC")
+                item["product"] = item["product"] or "CNC"
                 item.setdefault("entry_order_key", None)
+                item["original_limit_price"] = item.get("original_limit_price") or item["limit_price"]
                 item["fills"] = [dict(f) for f in db.execute(
                     "SELECT fill_id, quantity, price, timestamp, charges FROM fills WHERE order_key=? ORDER BY timestamp",
                     (item["order_key"],),
@@ -567,6 +749,23 @@ class Journal:
                     "SELECT action, at, status, requested_price FROM actions WHERE order_key=? ORDER BY at",
                     (item["order_key"],),
                 )]
+                events = []
+                if has_events:
+                    for event_row in db.execute(
+                            "SELECT * FROM order_events WHERE order_key=? ORDER BY recorded_at, event_id",
+                            (item["order_key"],)):
+                        event = dict(event_row)
+                        if isinstance(event.get("history"), str):
+                            try:
+                                event["history"] = json.loads(event["history"])
+                            except ValueError:
+                                pass
+                        events.append(event)
+                item["events"] = events
+                item["order_events"] = events
+                item["externally_modified"] = any(
+                    event.get("kind") in {"EXTERNAL_MODIFY", "EXTERNAL_CANCEL", "EXTERNAL_REJECT"}
+                    for event in events)
                 orders.append(item)
             return {
                 "mode": "LIVE_TEST" if self.setting(db, "identity") else "PAPER",
@@ -627,6 +826,42 @@ class SupervisedExecution:
                 raise LiveCheckError("The policy budget does not match the journal baseline or daily allocation.")
         return True
 
+    @staticmethod
+    def _order_history_evidence(broker, order_id):
+        """Fetch normalized broker history only when a change is suspected. Never fatal."""
+        if not order_id:
+            return None
+        history = getattr(broker, "history", None)
+        if not callable(history):
+            return None
+        try:
+            rows = history(order_id)
+        except Exception:
+            return None
+        if not isinstance(rows, list):
+            return None
+        normalized = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            normalized.append({key: row.get(key) for key in (
+                "order_id", "status", "limit", "reported_qty", "quantity", "timestamp", "side", "product",
+            )})
+        return normalized or None
+
+    @staticmethod
+    def _record_order_event(db, *, order_key, kind, source, original_price=None, current_price=None,
+                            broker_state=None, broker_timestamp=None, reported_qty=None,
+                            executed_qty=None, history=None, recorded_at, dedupe_key):
+        db.execute("""INSERT OR IGNORE INTO order_events
+            (order_key,kind,source,original_price,current_price,broker_state,broker_timestamp,
+             reported_qty,executed_qty,history,recorded_at,dedupe_key)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            order_key, kind, source, original_price, current_price, broker_state, broker_timestamp,
+            reported_qty, executed_qty, canonical(history) if history is not None else None,
+            recorded_at, dedupe_key,
+        ))
+
     def refresh(self):
         self.require_live_test()
         book = self.broker.order_book()
@@ -634,6 +869,10 @@ class SupervisedExecution:
         positions = self.broker.positions_by_product()
         holdings = self.broker.holdings(self.policy.token)
         now = stamp(self.now())
+        # Collect pending history fetches to perform outside the write
+        # transaction. A slow or rate-limited history endpoint must not hold
+        # the journal's SQLite write transaction open and block other writes.
+        pending_history = []
         with self.journal.connect() as db:
             self.journal.save(db, "positions", positions["CNC"])
             self.journal.save(db, "mis_positions", positions["MIS"])
@@ -676,6 +915,9 @@ class SupervisedExecution:
                 saved = {row["fill_id"]: (row["quantity"], row["price"]) for row in db.execute(
                     "SELECT fill_id, quantity, price FROM fills WHERE order_key=?", (local["order_key"],)
                 )}
+                previous_state = local["state"]
+                previous_limit = local["limit_price"]
+                previous_executed = sum(value[0] for value in saved.values())
                 known = dict(saved)
                 conflict = False
                 for fill in matching_fills:
@@ -698,6 +940,7 @@ class SupervisedExecution:
                     ))
                 if broker_order:
                     broker_state = broker_order["status"]
+                    broker_timestamp = broker_order["timestamp"]
                     if (broker_order["reported_qty"] != executed or (broker_state == "COMPLETE" and executed != 1)
                             or (broker_state == "REJECTED" and executed)):
                         state = "RECONCILE"
@@ -707,21 +950,96 @@ class SupervisedExecution:
                         state = broker_state
                     db.execute("""UPDATE orders SET broker_id=?, state=?, broker_state=?, broker_timestamp=?
                                   WHERE order_key=?""",
-                               (broker_id, state, broker_state, broker_order["timestamp"], local["order_key"]))
+                               (broker_id, state, broker_state, broker_timestamp, local["order_key"]))
+                    candidates = []
+                    if (state == "PARTIAL" and
+                            (previous_state != "PARTIAL" or executed != previous_executed)):
+                        candidates.append(dict(
+                            kind="PARTIAL_FILL", source="kotak_order_and_trade_book",
+                            original_price=previous_limit, current_price=broker_order["limit"],
+                            broker_state=broker_state, broker_timestamp=broker_timestamp,
+                            reported_qty=broker_order["reported_qty"], executed_qty=executed,
+                            dedupe_key=(f"{local['order_key']}:PARTIAL_FILL:{executed}:"
+                                        f"{broker_state}:{broker_timestamp}"),
+                        ))
+                    if state == "REJECTED" and previous_state != "REJECTED":
+                        candidates.append(dict(
+                            kind="EXTERNAL_REJECT", source="kotak_order_book",
+                            original_price=previous_limit, current_price=broker_order["limit"],
+                            broker_state=broker_state, broker_timestamp=broker_timestamp,
+                            reported_qty=broker_order["reported_qty"], executed_qty=executed,
+                            dedupe_key=f"{local['order_key']}:EXTERNAL_REJECT:{broker_state}:{broker_timestamp}",
+                        ))
+                    if state == "CANCELLED" and previous_state != "CANCELLED":
+                        local_cancel = db.execute(
+                            "SELECT 1 FROM actions WHERE order_key=? AND action='cancel'",
+                            (local["order_key"],)).fetchone()
+                        if not local_cancel:
+                            candidates.append(dict(
+                                kind="EXTERNAL_CANCEL", source="kotak_order_book",
+                                original_price=previous_limit, current_price=broker_order["limit"],
+                                broker_state=broker_state, broker_timestamp=broker_timestamp,
+                                reported_qty=broker_order["reported_qty"], executed_qty=executed,
+                                dedupe_key=(f"{local['order_key']}:EXTERNAL_CANCEL:"
+                                            f"{broker_state}:{broker_timestamp}"),
+                            ))
+                    broker_limit = None
+                    if broker_order["limit"] is not None:
+                        try:
+                            parsed_limit = amount(broker_order["limit"])
+                            if parsed_limit > 0:
+                                broker_limit = parsed_limit
+                        except LiveCheckError:
+                            broker_limit = None
+                    if broker_limit is not None:
+                        pending = db.execute(
+                            """SELECT requested_price FROM actions WHERE order_key=? AND action='modify'
+                               AND status IN ('SUBMITTING','PENDING','UNKNOWN')""",
+                            (local["order_key"],)).fetchone()
+                        if pending and pending[0] and amount(pending[0]) == broker_limit:
+                            db.execute("UPDATE orders SET limit_price=? WHERE order_key=?",
+                                       (pending[0], local["order_key"]))
+                            db.execute(
+                                "UPDATE actions SET status='CONFIRMED' WHERE order_key=? AND action='modify'",
+                                (local["order_key"],))
+                            candidates.append(dict(
+                                kind="LOCAL_MODIFY_CONFIRMED", source="broker_order_confirmation",
+                                original_price=previous_limit, current_price=pending[0],
+                                broker_state=broker_state, broker_timestamp=broker_timestamp,
+                                reported_qty=broker_order["reported_qty"], executed_qty=executed,
+                                dedupe_key=(f"{local['order_key']}:LOCAL_MODIFY_CONFIRMED:"
+                                            f"{pending[0]}:{broker_state}:{broker_timestamp}"),
+                            ))
+                        elif amount(previous_limit) != broker_limit:
+                            current_limit = str(broker_limit)
+                            db.execute("UPDATE orders SET limit_price=? WHERE order_key=?",
+                                       (current_limit, local["order_key"]))
+                            candidates.append(dict(
+                                kind="EXTERNAL_MODIFY", source="kotak_order_book",
+                                original_price=previous_limit, current_price=current_limit,
+                                broker_state=broker_state, broker_timestamp=broker_timestamp,
+                                reported_qty=broker_order["reported_qty"], executed_qty=executed,
+                                dedupe_key=(f"{local['order_key']}:EXTERNAL_MODIFY:"
+                                            f"{previous_limit}:{current_limit}:"
+                                            f"{broker_state}:{broker_timestamp}"),
+                            ))
                     if state in TERMINAL:
                         db.execute("""UPDATE actions SET status='CLOSED' WHERE order_key=?
                                       AND status IN ('PENDING','UNKNOWN','SUBMITTING')""", (local["order_key"],))
-                    elif state in ACTIVE and broker_order["limit"] is not None:
-                        for action in db.execute("""SELECT requested_price FROM actions WHERE order_key=? AND action='modify'
-                                                    AND status IN ('PENDING','UNKNOWN','SUBMITTING')""",
-                                                 (local["order_key"],)):
-                            if amount(broker_order["limit"]) == amount(action[0]):
-                                db.execute("UPDATE orders SET limit_price=? WHERE order_key=?",
-                                           (action[0], local["order_key"]))
-                                db.execute("UPDATE actions SET status='CONFIRMED' WHERE order_key=? AND action='modify'",
-                                           (local["order_key"],))
+                    if candidates:
+                        # Defer history fetch outside the write transaction to
+                        # avoid blocking journal writes on a slow broker endpoint.
+                        pending_history.append((local["order_key"], broker_id, candidates))
                 elif local["state"] not in TERMINAL and local["state"] != "SUBMITTING":
                     db.execute("UPDATE orders SET state='UNKNOWN' WHERE order_key=?", (local["order_key"],))
+        # Fetch history outside the write transaction so a slow broker endpoint
+        # does not block journal writes (including stop requests).
+        for order_key, broker_id, candidates in pending_history:
+            history = self._order_history_evidence(self.broker, broker_id)
+            with self.journal.connect() as db:
+                for candidate in candidates:
+                    self._record_order_event(db, order_key=order_key, history=history,
+                                             recorded_at=now, **candidate)
         return book, positions[self.product], holdings
 
     def funds(self):
@@ -997,22 +1315,28 @@ class SupervisedExecution:
         if db.execute("SELECT 1 FROM orders WHERE state NOT IN ('COMPLETE','CANCELLED','REJECTED')").fetchone():
             raise LiveCheckError("An earlier order must be reconciled first.")
         if side == "B":
-            capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve)
-            if price + self.policy.fee_reserve > capital["remaining"]:
+            capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve,
+                                           mis_daily_limit=self.policy.mis_daily_entry_limit)
+            # Reusable capital already reflects open reservations, deployed lots and
+            # realized P&L. Cumulative daily spending is displayed separately and
+            # never double-counted against closed positions.
+            if price + self.policy.fee_reserve > capital["reusable_capital"]:
                 raise LiveCheckError("Order exceeds the remaining daily capital allocation.")
+            # Enforce the cumulative daily spending cap separately. A completed
+            # trade releases reusable capital but must not enable a second buy
+            # when the two buys and their reserves together exceed the daily allocation.
+            cumulative_after = capital["cumulative_daily_spending"] + price + self.policy.fee_reserve
+            if cumulative_after > capital["allocated"]:
+                raise LiveCheckError(
+                    "Cumulative daily spending plus this order and its reserve exceeds the daily allocation."
+                )
             if self.product == "MIS" and capital["deployed"]:
                 raise LiveCheckError("Resolve earlier deployed capital before another MIS test.")
             if self.product == "MIS":
-                entries = db.execute("""SELECT order_key, limit_price FROM orders
-                                        WHERE product='MIS' AND side='B' AND trade_date=?""", (day,)).fetchall()
-                if len(entries) >= self.policy.mis_daily_entry_limit:
+                entries = capital["mis_entries_today"]
+                if entries >= self.policy.mis_daily_entry_limit:
                     raise LiveCheckError("The MIS daily entry limit has been reached.")
-                spent = sum((sum(amount(fill["price"]) * fill["quantity"] for fill in db.execute(
-                    "SELECT price, quantity FROM fills WHERE order_key=?", (entry["order_key"],)))
-                    + self.policy.fee_reserve for entry in entries), Decimal(0))
-                if spent + price + self.policy.fee_reserve > capital["remaining"]:
-                    raise LiveCheckError("Order exceeds the cumulative daily MIS allocation.")
-                return len(entries)
+                return entries
         else:
             entry = self._check_prior_buy(db, day)
             if self.product == "MIS":
@@ -1097,9 +1421,11 @@ class SupervisedExecution:
             if expected_binding is not None and binding != expected_binding:
                 raise LiveCheckError("The MIS journal changed. Preview the exact action again.")
             entry = binding if self.product == "MIS" and side == "S" else None
-            db.execute("""INSERT INTO orders (order_key,tag,symbol,side,limit_price,submitted_at,trade_date,state,
-                          product,entry_order_key) VALUES (?,?,?,?,?,?,?,'SUBMITTING',?,?)""",
-                       (tag, tag, self.policy.symbol, side, str(price), stamp(now), day, self.product, entry))
+            db.execute("""INSERT INTO orders (order_key,tag,symbol,side,limit_price,original_limit_price,
+                          submitted_at,trade_date,state,product,entry_order_key)
+                          VALUES (?,?,?,?,?,?,?,?,'SUBMITTING',?,?)""",
+                       (tag, tag, self.policy.symbol, side, str(price), str(price),
+                        stamp(now), day, self.product, entry))
         # SUBMITTING is committed before the network call. A crash or timeout must never reissue this intent.
         with self.journal.connect() as db:
             if self.journal.setting(db, "halted", False):

@@ -245,7 +245,10 @@ class KotakGateway:
     def history(self, order_id):
         response = self._request("order_history", order_id=order_id)
         payload = response.get("data") if isinstance(response, dict) else None
-        return [order_summary(row) for row in rows(payload, "Order history")]
+        # Kotak has returned both a direct envelope and a double-wrapped envelope
+        # ({"data": {"stat": ..., "data": [...]}}) across SDK versions.
+        envelope = payload if isinstance(payload, dict) and "data" in payload else response
+        return [order_summary(row) for row in rows(envelope, "Order history")]
 
     def trades(self):
         return rows(self._request("trade_report"), "Trade book", allow_empty=True)

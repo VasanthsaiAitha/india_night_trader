@@ -3,7 +3,7 @@
 - [Project status](PROJECT_STATUS.md), [development roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
 - [System overview and API map](architecture/system-overview.md), [architecture decisions](architecture/decisions.md)
 - [Market data](architecture/market-data.md), [session management](architecture/session-management.md), [database schema](architecture/database-schema.md)
-- [Live execution runbook](architecture/live-execution.md), [risk management](architecture/risk-management.md)
+- [Live execution runbook](architecture/live-execution.md), [risk management](architecture/risk-management.md), [strategy integration plan](architecture/strategy-integration-plan.md)
 - [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [MIS policy verification](guides/mis-policy-verification.md), [troubleshooting](guides/troubleshooting.md)
 - [Test results](testing/test-results.md), [strategy validation and holdout](testing/strategy-validation.md)
 - [Oracle Cloud deployment plan](deployment/cloud-deployment-plan.md)

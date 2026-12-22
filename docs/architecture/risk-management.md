@@ -42,6 +42,14 @@ Invalidation — recompute verified cash against fresh broker data before the ne
 
 Execution always recomputes verified cash from fresh broker Limits and margin responses; the persisted result is a cache/display aid and never substitutes for a fresh check. Net remains the buying-power cap for budget and display, never a substitute for verified cash in funding checks. Collateral-only balances cannot fund a buy.
 
+### Reusable capital, realized P&L and daily counters
+
+Open buy lots are tracked FIFO (with MIS `entry_order_key` linking where present). A verified sell releases only the matched lot cost and realizes gross P&L for the India date; charges are estimated separately, and actual net is used in capital only when documented charges exist for every realized lot and fill. Otherwise realized gross P&L is reflected. Realized losses therefore reduce reusable capital and cannot be hidden by closing the position.
+
+Reusable capital is the available allocation after reserved intents, remaining deployed lot cost and realized P&L. Cumulative daily spending and MIS entry counts are separate counters: closing a position does not reset the daily entry limit, and a new entry still checks reusable capital, pending reservations, cleared MIS exposure and the configured daily entries. Estimated and actual charges are distinct; actual remains pending until statements. External broker order changes are recorded in appended `order_events` without overwriting original limits, preserving audit evidence for reconciliation.
+
+December 21, 2026 journal verification: reserved ₹0, deployed ₹0, reusable/remaining capital ₹99.96 against the ₹100 allocation after the −₹0.04 gross loss, estimated charges ₹0.01, estimated net −₹0.05, actual charges/net pending, cumulative daily spending ₹18.53 and MIS entries 1/1.
+
 ### Emergency stop
 
 The dashboard or terminal latches the local stop. It blocks new placement and modification. A request already sent can still fill. Use broker records to identify pending orders and actual exposure. A browser cancellation flag is local only. Verify the broker's result and any fill before recovery. See [live execution](live-execution.md).
@@ -54,3 +62,7 @@ See the [December 10 MIS readiness report](../MIS_READINESS.md). Live entry rema
 ## Post-trade cash verification
 
 Net minus explicit pledged Collateral bounds cash when the field is present. With zero NotionalCash, the alternate broker balance is usable only when its gross or adjusted value matches recorded Neo withdrawable cash, all adjustment fields are present and the adjusted value equals Net minus Collateral. Used margin and payouts reduce this value once. A missing Collateral field leaves only independently verified NotionalCash or a confirmed pay-in. Net and avlCash are caps.
+
+## Verified MIS round trip (December 21, 2026)
+
+The first intraday MIS round trip completed on YESBANK-EQ: buy ₹18.53 / sell ₹18.49, gross P&L −₹0.04 before charges. Both fills confirmed in the order and trade books. Zero residual exposure. Verified cash post-trade: ₹217.60 (source `collateral_verified`). Capital positions released (reserved ₹0, deployed ₹0); after the realized-loss accounting fix reusable/remaining capital is ₹99.96 against the ₹100 allocation, with estimated charges ₹0.01, estimated net −₹0.05 and actual/net pending contract notes. MIS entries today 1/1; closing the position did not reset the daily limit. The date-keyed cash reconciliation correctly resets on a new IST trading date; no safeguard weakening was performed.

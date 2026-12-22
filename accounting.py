@@ -124,10 +124,14 @@ def reconcile_mis(view):
     for day, pair in _mis_pairs(orders):
         buy, sell = [order["fills"][0] for order in pair]
         gross = number(sell["price"]) - number(buy["price"])
+        estimate = sum(number(estimate_charges("MIS", order["side"], order["fills"][0]["price"])["total"])
+                       for order in pair)
         charges = None
         if all(fill.get("charges") is not None for fill in (buy, sell)):
             charges = number(buy["charges"]) + number(sell["charges"])
         results.append({"trade_date": day, "symbol": pair[0]["symbol"], "gross_pnl": money(gross),
+                        "estimated_charges": money(estimate),
+                        "estimated_net_pnl": money(gross - estimate),
                         "actual_charges": money(charges) if charges is not None else None,
                         "net_pnl": money(gross - charges) if charges is not None else None})
     return results

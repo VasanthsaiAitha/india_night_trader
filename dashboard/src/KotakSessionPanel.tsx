@@ -21,7 +21,13 @@ type Status = {
   rms_preflight_required?: boolean;
   mis_eligibility_confirmed?: boolean;
   mis_cutoff_confirmed?: boolean;
-  capital: { allocated: string; reserved: string; deployed: string; remaining: string } | null;
+  capital: {
+    allocated: string; reserved: string; deployed: string; remaining: string;
+    deployed_mis?: string; reusable_capital?: string; realized_pnl?: string;
+    gross_realized_pnl?: string; estimated_charges?: string; estimated_net_pnl?: string;
+    actual_charges?: string | null; net_pnl?: string | null;
+    cumulative_daily_spending?: string; mis_entries_today?: number | string; mis_daily_limit?: number | string;
+  } | null;
   connected_here: boolean;
   session: { state: string; last_successful_request_at?: string; expires_at?: string | null;
     successful_requests?: number } | null;
@@ -125,8 +131,20 @@ export function KotakSessionPanel() {
       <dl>
         <dt>Allocated</dt><dd>₹{status.capital.allocated}</dd>
         <dt>Reserved</dt><dd>₹{status.capital.reserved}</dd>
-        <dt>Deployed</dt><dd>₹{status.capital.deployed}</dd>
-        <dt>Remaining</dt><dd>₹{status.capital.remaining}</dd>
+        <dt>Deployed</dt><dd>₹{status.capital.deployed}
+          {status.capital.deployed_mis != null && ` (MIS ₹${status.capital.deployed_mis})`}</dd>
+        <dt>Reusable capital</dt><dd>₹{status.capital.reusable_capital ?? status.capital.remaining}</dd>
+        {status.capital.realized_pnl != null && <>
+          <dt>Realized P&amp;L in capital</dt><dd>₹{status.capital.realized_pnl}</dd>
+          <dt>Gross realized P&amp;L today</dt><dd>₹{status.capital.gross_realized_pnl ?? '0.00'}</dd>
+          <dt>Estimated charges</dt><dd>₹{status.capital.estimated_charges ?? '0.00'}</dd>
+          <dt>Estimated net P&amp;L</dt><dd>₹{status.capital.estimated_net_pnl ?? '0.00'}</dd>
+          <dt>Actual charges</dt><dd>{status.capital.actual_charges == null ? 'Pending contract notes' : '₹' + status.capital.actual_charges}</dd>
+        </>}
+        {status.capital.cumulative_daily_spending != null &&
+          <div><dt>Cumulative daily spending</dt><dd>₹{status.capital.cumulative_daily_spending}</dd></div>}
+        {status.capital.mis_entries_today != null &&
+          <div><dt>MIS entries today</dt><dd>{status.capital.mis_entries_today}{status.capital.mis_daily_limit != null && ` / ${status.capital.mis_daily_limit}`}</dd></div>}
       </dl>
       <form key={status.capital.allocated} onSubmit={event => {
         event.preventDefault();
