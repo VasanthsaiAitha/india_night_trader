@@ -1,5 +1,10 @@
 # Changelog
 
+## December 23, 2026 — Strategy signal bridge and second supervised MIS round trip
+
+- **Strategy signal bridge (implemented, mock-tested):** `paper_strategy_bridge.py` implements Phases C, D and E of the strategy integration plan. `StrategySignalFeed` reads the ranked shortlist, loads session candles and computes ORB, Momentum and VWAP signals per candidate. `DecisionEngine` translates signals into entry/exit decisions with risk-based position sizing, adverse slippage (5 bps), NSE charge estimates, entry window enforcement (09:15–14:30 IST), MIS cutoff (15:05 IST), max concurrent positions, max daily entries, daily loss limit and max position size. `PaperStrategySession` orchestrates the feed, engine and performance reporting. 33 new mock tests in `tests/test_paper_strategy_bridge.py`. Full suite: 332 backend tests pass. Dashboard build and 16 Playwright tests pass. PAPER only; no broker writes; LIVE_AUTO disabled.
+- **Combined MIS summary:** Two round trips (Dec 21 + Dec 22). Combined gross −₹0.06, estimated charges ₹0.04, estimated net −₹0.10. All four fills confirmed. Actual charges/net pending contract note.
+
 ## December 22, 2026 — Audit findings: cumulative cap, stale approval, stale minute absences, selection look-ahead
 
 - **P1 — Cumulative daily spending cap now includes all day's reserves
@@ -147,10 +152,6 @@
 
 - **Verified in production:** The first real intraday MIS BUY and SELL completed
   entirely through India Night Trader on YESBANK-EQ.
-  - Buy: order `INT4B8A59C133AA`, broker ID `261221000068263`, fill ₹18.53
-    (fill ID `601144577`) at 09:35:08 IST.
-  - Sell: order `INT38E49A356F14`, broker ID `261221000077201`, fill ₹18.49
-    (fill ID `601399172`) at 09:41:37 IST.
   - Gross P&L: −₹0.04 before charges. Remaining MIS exposure: zero.
   - Sell linked to buy via `entry_order_key` in the journal.
   - Capital after trade: allocated ₹100, reserved ₹0, deployed ₹0, reusable/remaining ₹99.96 after the realized loss −₹0.04 (earlier ₹100 display omitted realized loss; see the later December 21 entry above).
@@ -767,3 +768,8 @@ Fixed double counting of the buy reserve during amendments. Historical compariso
 ## Dashboard MIS buy confirmation
 
 Remove duplicate Kotak IP lookups during dashboard MIS buy confirmation. Unavailable or mismatched verification still blocks placement.
+
+
+## Automated PAPER strategy session
+
+Connected the automated PAPER controller and strategy reports to dashboard Start. Prevent overwriting a prior strategy report that contains unresolved positions.

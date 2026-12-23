@@ -16,6 +16,7 @@ import './style.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const money = (paise: number) => currency.format(paise / 100);
+const rupeeAmount = (inr: number) => currency.format(inr);
 const signedCurrency = new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', signDisplay: 'exceptZero',
 });
@@ -115,6 +116,10 @@ function App() {
     .slice(-10)
     .reverse();
   const fills = report?.fills.filter(fill => side === 'all' || fill.side === side) ?? [];
+  const strategy = report?.strategy;
+  const strategyEvents = (report?.events ?? []).slice(-50).reverse();
+  const strategyRejections = strategy?.rejections ?? [];
+  const scanRejected = Object.entries(strategy?.scan?.rejected_by_reason ?? {});
 
   return (
     <main>
@@ -152,6 +157,96 @@ function App() {
           <Metric label="Simulated fills">{report.fills.length}</Metric>
           <Metric label="Open positions">{positions.length}</Metric>
         </dl>
+        {strategy && <Card title="Strategy performance">
+          <p>
+            Signal date: {strategy.signal_date ?? strategy.as_of ?? '—'} · Execution date: {strategy.session_date ?? '—'}
+            {strategy.strategies?.length ? ` · Strategies: ${strategy.strategies.join(', ')}` : ''}
+          </p>
+          {strategy.scan_error && <p className="pnl-loss">Strategy scan unavailable: {strategy.scan_error}</p>}
+          {strategy.scan && <p>
+            Point-in-time scan as of {strategy.scan.as_of ?? '—'} · {strategy.scan.universe_size ?? 0} universe ·
+            {' '}{strategy.scan.screened_count ?? 0} screened · {strategy.scan.shortlist_size ?? 0} shortlisted ·
+            {' '}{strategy.scan.evaluated_count ?? 0} evaluated · {strategy.scan.rejected_count ?? 0} rejected
+          </p>}
+          {strategy.performance && <>
+            <dl>
+              <Metric label="Strategy trades">{strategy.performance.total_trades ?? 0}</Metric>
+              <Metric label="Strategy win rate">{((strategy.performance.win_rate ?? 0) * 100).toFixed(1)}%</Metric>
+              <Metric label="Strategy net P&L" className={(strategy.performance.net_pnl_inr ?? 0) < 0 ? 'pnl-loss' : (strategy.performance.net_pnl_inr ?? 0) > 0 ? 'pnl-profit' : undefined}>
+                {rupeeAmount(strategy.performance.net_pnl_inr ?? 0)}
+              </Metric>
+              <Metric label="Estimated charges">{rupeeAmount(strategy.performance.fees_inr ?? 0)}</Metric>
+            </dl>
+            <p>
+              Winning: {strategy.performance.winning_trades ?? 0} · Losing: {strategy.performance.losing_trades ?? 0}
+              {' '}· Gross P&amp;L: {rupeeAmount(strategy.performance.gross_pnl_inr ?? 0)}
+              {strategy.performance.profit_factor != null ? ` · Profit factor: ${strategy.performance.profit_factor}` : ''}
+            </p>
+            {Object.keys(strategy.performance.by_strategy ?? {}).length > 0 && <DataTable columns={['Strategy', 'Trades', 'Win rate', 'Net P&L', 'Charges']}>
+              {Object.entries(strategy.performance.by_strategy ?? {}).map(([name, stats]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{stats.total_trades ?? 0}</td>
+                  <td>{((stats.win_rate ?? 0) * 100).toFixed(1)}%</td>
+                  <td>{rupeeAmount(stats.net_pnl_inr ?? 0)}</td>
+                  <td>{rupeeAmount(stats.fees_inr ?? 0)}</td>
+                </tr>
+              ))}
+            </DataTable>}
+            {Object.keys(strategy.performance.exit_reasons ?? {}).length > 0 && <p>
+              Exit reasons: {Object.entries(strategy.performance.exit_reasons ?? {}).map(([reason, count]) => `${reason} ${count}`).join(' · ')}
+            </p>}
+          </>}
+          {strategy.scan && <div>
+            <h3>Selection and rejection reasons</h3>
+            {scanRejected.length > 0 && <p>
+              Rejected by reason: {scanRejected.map(([reason, count]) => `${reason} (${count})`).join(' · ')}
+              {strategy.scan.rejected_truncated ? ` · plus ${strategy.scan.rejected_truncated} more in the full report` : ''}
+            </p>}
+            {(strategy.scan.candidates ?? []).length > 0 ? <DataTable columns={['Rank', 'Symbol', 'Score', 'Selection reason', 'Signals / rejection']}>
+              {(strategy.scan.candidates ?? []).map(candidate => (
+                <tr key={candidate.symbol}>
+                  <td>{candidate.rank ?? '—'}</td>
+                  <td>{candidate.symbol}</td>
+                  <td>{candidate.score ?? '—'}</td>
+                  <td>{candidate.selection_reason ?? '—'}</td>
+                  <td>
+                    {candidate.rejection_reason
+                      ? <span className="pnl-loss">{candidate.rejection_reason}</span>
+                      : (candidate.signals ?? []).map((signal, index) => (
+                        <div key={index}>
+                          <strong>{signal.strategy ?? 'strategy'} {signal.side ?? 'HOLD'}</strong>
+                          {signal.reason ? `: ${signal.reason}` : ''}
+                        </div>
+                      ))}
+                    {(candidate.failures ?? []).length > 0 && <div>Failures: {candidate.failures?.join('; ')}</div>}
+                  </td>
+                </tr>
+              ))}
+            </DataTable> : <p>No shortlisted candidates were evaluated.</p>}
+          </div>}
+          {(strategyRejections.length > 0 || (strategy.scan?.rejected_sample ?? []).length > 0) && <div>
+            <h3>Recorded rejections</h3>
+            {strategyRejections.length > 0 && <ul>
+              {strategyRejections.slice(-20).reverse().map((reason, index) => <li key={index}>{reason}</li>)}
+            </ul>}
+            {(strategy.scan?.rejected_sample ?? []).length > 0 && <p>
+              Screened-out sample: {(strategy.scan?.rejected_sample ?? []).slice(0, 10).map(item => `${item.symbol ?? '—'} (${item.reason ?? 'Screened out'})`).join(' · ')}
+            </p>}
+          </div>}
+          {strategyEvents.length > 0 && <div>
+            <h3>Strategy decisions and fills</h3>
+            <DataTable columns={['Kind', 'Symbol', 'Details']}>
+              {strategyEvents.map((event, index) => (
+                <tr key={index}>
+                  <td>{event.kind}</td>
+                  <td>{event.symbol || '—'}</td>
+                  <td>{event.detail}</td>
+                </tr>
+              ))}
+            </DataTable>
+          </div>}
+        </Card>}
         <Card title="Open positions">
           {positions.length ? <ul>{positions.map(([symbol, position]) => (
             <li key={symbol}>{symbol} · {position.qty} shares · {money(position.cost)} cost basis</li>

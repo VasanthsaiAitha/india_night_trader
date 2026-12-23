@@ -40,3 +40,8 @@ The supervised MIS guide covers local reconciliation after a direct broker exit.
 ## Post-trade cash verification
 
 See risk management for the conservative post-trade Limits interpretation.
+
+
+## Automated PAPER strategy session
+
+The strategy integration guide covers starting an automated PAPER session and the dated data it requires.

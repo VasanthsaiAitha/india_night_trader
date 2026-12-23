@@ -109,6 +109,8 @@ form [role="status"] { margin-top: .5rem; }
 }
 
 .session-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.strategy-session-status { margin: .5rem 0 0; padding: .6rem .75rem; border: 1px solid #2b3e5c; border-radius: .5rem; background: #111c2e; }
+.strategy-session-status p { margin: .2rem 0; }
 
 /* Strategy Intelligence styles */
 .strategy-intelligence { display: grid; gap: 1rem; }

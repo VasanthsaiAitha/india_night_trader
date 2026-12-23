@@ -2,12 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from './components/Button';
 import { Card } from './components/Card';
 
+type StrategyStatus = {
+  signal_as_of?: string | null;
+  session_date?: string;
+  strategies?: string[];
+  scan?: {
+    as_of?: string | null;
+    universe_size?: number;
+    screened_count?: number;
+    shortlist_size?: number;
+    evaluated_count?: number;
+    rejected_count?: number;
+  } | null;
+  scan_error?: string | null;
+  performance?: {
+    total_trades?: number;
+    net_pnl_inr?: number;
+    open_positions?: number;
+  } | null;
+  open_positions?: number;
+  rejections_count?: number;
+  outcome?: { status: string; detail: string } | null;
+};
+
 type Session = {
   enabled: boolean;
   state: 'idle' | 'running' | 'stopping' | 'stopped' | 'complete' | 'incomplete' | 'failed';
   paused: boolean;
   error: string | null;
   capital?: { allocated: number; reserved: number; deployed: number; remaining: number };
+  strategy?: StrategyStatus;
 };
 type Action = 'start' | 'pause' | 'resume' | 'stop';
 
@@ -97,6 +121,14 @@ export function PaperSessionControls() {
       {(actionError || statusError || session.error) &&
         <p role="alert">{actionError || statusError || session.error}</p>}
       {session.capital && <p>Paper capital: {rupees.format(session.capital.allocated / 100)} allocated · {rupees.format(session.capital.reserved / 100)} reserved · {rupees.format(session.capital.deployed / 100)} deployed · {rupees.format(session.capital.remaining / 100)} remaining</p>}
+      {session.strategy && <div className="strategy-session-status">
+        <p>Automated strategy PAPER session · signals as of {session.strategy.signal_as_of ?? 'pending scan'}
+          {session.strategy.strategies?.length ? ` · ${session.strategy.strategies.join(', ')}` : ''}</p>
+        {session.strategy.scan && <p>Scan: {session.strategy.scan.universe_size ?? 0} ranked · {session.strategy.scan.screened_count ?? 0} screened · {session.strategy.scan.shortlist_size ?? 0} shortlisted · {session.strategy.scan.evaluated_count ?? 0} evaluated · {session.strategy.scan.rejected_count ?? 0} rejected</p>}
+        {session.strategy.scan_error && <p>{session.strategy.scan_error}</p>}
+        {session.strategy.outcome && <p>Outcome: {session.strategy.outcome.status} · {session.strategy.outcome.detail}</p>}
+        {session.strategy.performance && <p>Simulated trades: {session.strategy.performance.total_trades ?? 0} · net P&amp;L {rupees.format(session.strategy.performance.net_pnl_inr ?? 0)} · open positions {session.strategy.open_positions ?? session.strategy.performance.open_positions ?? 0} · rejections recorded {session.strategy.rejections_count ?? 0}</p>}
+      </div>}
       <div className="session-actions">
         <Button disabled={busy || running || stopping} onClick={() => void apply('start')}>Start Paper Session</Button>
         <Button disabled={busy || !running} onClick={() => void apply(session.paused ? 'resume' : 'pause')}>

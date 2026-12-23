@@ -52,3 +52,8 @@ See market data for the dated instrument universe used by historical replay.
 ## Dashboard MIS buy confirmation
 
 See live execution for the dashboard MIS confirmation order and broker IP check.
+
+
+## Automated PAPER strategy session
+
+The strategy integration guide records the PAPER controller, data boundary and reporting design.

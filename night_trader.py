@@ -75,9 +75,11 @@ def validate_config(config):
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1000:
             raise ValueError(f"{key} must be an integer between 0 and 1000")
     paise(config["fixed_fee_inr"])
-    if not config.get("rules") or len(config["rules"]) > 100:
+    strategy_only = isinstance(config.get("strategy"), dict) and config["strategy"].get("enabled") is True
+    rules = config.get("rules")
+    if not isinstance(rules, dict) or len(rules) > 100 or (not rules and not strategy_only):
         raise ValueError("Define between 1 and 100 watchlist rules")
-    for symbol, rule in config["rules"].items():
+    for symbol, rule in rules.items():
         if not isinstance(symbol, str) or not symbol or len(symbol) > 40:
             raise ValueError("Invalid symbol")
         stop, entry, target = (paise(rule[k]) for k in ("stop", "buy_limit", "target"))

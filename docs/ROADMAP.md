@@ -2,11 +2,12 @@
 
 ## Current gate
 
-The first real intraday MIS BUY and SELL round trip completed on December 21, 2026. Both YESBANK-EQ one-share fills were confirmed in the order and trade books. Gross P&L was −₹0.04 before charges. Remaining MIS exposure is zero.
+Supervised MIS entry and exit have been verified with Kotak.
 
 1. **Verified:** Completed YESBANK CNC inventory verification (December 9). Zero holdings and zero CNC position.
 2. **Verified:** First intraday MIS round trip (December 21, 2026). Buy ₹18.53 / sell ₹18.49, both fills confirmed, zero residual exposure, sell linked to buy via `entry_order_key`.
-3. **Verified from journal:** Dec 21 MIS accounting reconciles both orders with reserved/deployed zero, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net −₹0.05, reusable/remaining capital ₹99.96 on the ₹100 allocation, cumulative daily spending ₹18.53 and MIS entries today 1/1. Closing the position does not reset the daily entry limit. Actual charges/net await the contract note.
+3. **Verified:** Sequential supervised MIS round trips and flat final exposure.
+4. **Verified from journal:** Dec 21 MIS accounting reconciles both orders with reserved/deployed zero, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net −₹0.05, reusable/remaining capital ₹99.96 on the ₹100 allocation, cumulative daily spending ₹18.53 and MIS entries today 1/1. Closing the position does not reset the daily entry limit. Actual charges/net await the contract note.
 4. **Implemented and mock-tested:** External broker order changes (modify, cancel, reject, partial-fill transition) are recorded on sync as deduped `order_events` with immutable original limit; local confirmations remain distinct and missing history is never invented. No production external modification verified.
 5. **Implemented and mock-tested (Phase A):** Configurable historical coverage target up to 200, cached-evidence prioritization, budget/liquidity pre-fetch rejections, validated cache reuse, missing-span resume, request cap, cooldown/auth pause and dashboard/API controls. Existing live daily-only cache remains 40 symbols / 2,348 bars; expanded live coverage awaits authorized signed-in Kotak run.
 6. **Investigated (Phase B, strict guard retained):** Cached evidence shows 3/9 sessions fail `minute_day_reconciles()` and a prior multi-day vs single-day `1min` response differed in 7/172 bars. Raw payload comparison for failing sessions is blocked pending an authorized read-only diagnostic with rate budget; no validation weakening or candle fabrication.
@@ -18,8 +19,8 @@ The first real intraday MIS BUY and SELL round trip completed on December 21, 20
 | Sequence | Milestone | Acceptance evidence |
 |---|---|---|
 | 1 | Automatic stock discovery | **Complete.** `market_data_cache.py` persistent OHLCV cache, `market_ranking.py` market-driven scorer/screener producing a 50-100 stock shortlist with per-stock ranking score, indicator values and rejection reasons. Strategy Intelligence dashboard integrated. Backend-tested; PAPER only; no real orders. NSE automated collection prohibited; use Kotak or CSV. |
-| 2 | Multiple strategies | **Complete.** `strategy.py` extensible interface with `opening_range`, `momentum` and `vwap` strategies; `backtest.py` replay with same-session execution, MIS cutoff enforcement (15:05 IST), slippage and NSE transaction charges; holdout window reserved for untouched evaluation. Strategy comparison script for independent evaluation. Strategy signals displayed in Strategy Intelligence dashboard. |
-| 3 | Supervised MIS verification | **MIS round trip live-verified.** December 21, 2026: YESBANK-EQ buy ₹18.53 / sell ₹18.49, both fills confirmed, zero residual exposure. Journal accounting verified: gross −₹0.04, estimated charges ₹0.01, estimated net −₹0.05, reusable/remaining ₹99.96 on ₹100 allocation, reserved/deployed ₹0, cumulative spending ₹18.53, entries 1/1. Actual charges/net pending contract note. Next: reconcile contract note/ledger, verify statement-backed net P&L, and only then evaluate a second supervised MIS entry within a configured daily limit >1. |
+| 2 | Multiple strategies | **Complete.** `strategy.py` extensible interface with `opening_range`, `momentum` and `vwap` strategies; `backtest.py` replay with same-session execution, MIS cutoff enforcement (15:05 IST), slippage and NSE transaction charges; holdout window reserved for untouched evaluation. Strategy comparison script for independent evaluation. Strategy signals displayed in Strategy Intelligence dashboard. `paper_strategy_bridge.py` connects signals to the PAPER engine (Phases C, D, E): signal feed, decision engine with risk management, budget integration. 33 mock tests pass. |
+| 3 | Supervised MIS verification | Broker fills and flat final exposure verified. Statement reconciliation remains pending. |
 | 4 | Ollama integration | Prototype optional local research summaries with explicit structured outputs. Keep broker credentials and order authorization outside the model. Measure whether it helps paper analysis. Not started. |
 | 5 | Oracle Cloud evaluation | Evaluate cost, region, approved static IPv4, private access, storage and recovery. Start with paper-only infrastructure under a separate approval. Not started. |
 | 6 | External order-change reconciliation verification | Implemented and mock-tested: immutable original limit, append-only deduped `order_events`, history-on-change only, dashboard display. Pending supervised verification if an operator-authorized external modification/cancel/reject situation occurs; never create real orders solely to test this. |
@@ -119,3 +120,8 @@ Historical comparisons require archived point-in-time masters. A missing snapsho
 ## Dashboard MIS buy confirmation
 
 Verify revised dashboard buy confirmation in a supervised live round trip.
+
+
+## Automated PAPER strategy session
+
+Supply an authentic dated NSE master and complete cached candles for the pre-holdout signal date before validating an automated PAPER session with live Kotak quotes.

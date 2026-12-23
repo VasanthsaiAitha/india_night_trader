@@ -31,18 +31,33 @@ const priceFields = [
   ['target', 'Target'],
 ] as const;
 
+const strategies = [
+  ['opening_range', 'Opening range (ORB)'],
+  ['momentum', 'Momentum (EMA/RSI)'],
+  ['vwap', 'VWAP reversion'],
+] as const;
+
 const session = Object.values(template.sessions)[0];
 type Rule = Record<(typeof priceFields)[number][0], number>;
+type SavedStrategy = {
+  enabled?: boolean;
+  strategies?: string[];
+  max_concurrent_positions?: number;
+};
 type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
   rules: Record<string, Rule>;
   sessions: Record<string, typeof session>;
+  strategy?: SavedStrategy;
 };
+type Selection = 'manual' | 'automatic' | 'strategy';
 
 export function PaperSessionSetup({ showControls = true }: { showControls?: boolean }) {
-  const [automatic,setAutomatic] = useState(false);
-  const [scan,setScan] = useState<Scan>();
-  const [cap,setCap] = useState(1000000);
-  const [budget,setBudget] = useState(0);
+  const [selection, setSelection] = useState<Selection>('manual');
+  const automatic = selection === 'automatic';
+  const strategyMode = selection === 'strategy';
+  const [scan, setScan] = useState<Scan>();
+  const [cap, setCap] = useState(1000000);
+  const [budget, setBudget] = useState(0);
   const nextRow = useRef(2);
   const [rows, setRows] = useState([1]);
   const [error, setError] = useState('');
@@ -60,6 +75,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
         const config: Saved = result.config;
         const rowCount = Object.keys(config.rules).length;
         setSaved(config);
+        if (config.strategy?.enabled) setSelection('strategy');
         setRows(Array.from({ length: rowCount }, (_, index) => index + 1));
         nextRow.current = rowCount + 1;
       })
@@ -71,7 +87,9 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
     event.preventDefault();
     setError('');
     setMessage('');
-    const download = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'download';
+    const intent = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+    const download = intent === 'download';
+    const startAfterSave = intent === 'start';
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(name) ?? '').trim();
     const date = field('session_date');
@@ -82,7 +100,12 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
     }
 
     const rules = new Map<string, { buy_limit: number; stop: number; target: number }>();
-    if (automatic) {
+    if (strategyMode) {
+      if (!data.getAll('strategy').length) {
+        setError('Select at least one strategy for the automated session.');
+        return;
+      }
+    } else if (automatic) {
       const effective = Math.min(Number(field('starting_cash_inr')),Number(field('max_position_inr')));
       const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format();
       if (date !== today || scan?.budget !== effective || scan.cap !== cap || !fresh(scan).length) {
@@ -106,12 +129,28 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
       rules.set(symbol, { buy_limit, stop, target });
     }
 
+    let strategy: SavedStrategy | undefined;
+    if (strategyMode) {
+      const picked = data.getAll('strategy').map(String);
+      const maxConcurrent = Number(field('max_concurrent_positions'));
+      if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 100) {
+        setError('Max concurrent positions must be an integer between 1 and 100.');
+        return;
+      }
+      strategy = {
+        enabled: true,
+        strategies: picked,
+        max_concurrent_positions: maxConcurrent,
+      };
+    }
+
     const config = {
       ...template,
       ...Object.fromEntries(riskFields.map(([key]) => [key, Number(field(key))])),
       data_label: automatic ? 'external' : field('data_label'),
       sessions: { [date]: Object.fromEntries(timeFields.map(([key]) => [key, field(key)])) },
       rules: Object.fromEntries(rules),
+      ...(strategy ? { strategy } : {}),
     };
     if (!download) {
       setSaving(true);
@@ -121,8 +160,17 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || 'Could not save paper session.');
+        if (startAfterSave) {
+          const started = await fetch('/api/session/start', {
+            method: 'POST', headers: { 'X-Paper-Control': '1' },
+          });
+          const startedResult = await started.json();
+          if (!started.ok) throw new Error(startedResult.detail || 'Could not start paper session.');
+          setMessage('Automated paper session started.');
+        } else {
+          setMessage('Paper session settings saved.');
+        }
         setRevision(previous => previous + 1);
-        setMessage('Paper session settings saved.');
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not save paper session.');
       } finally {
@@ -143,6 +191,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
 
   const savedSession = Object.entries(saved?.sessions ?? {})[0];
   const savedRules = Object.entries(saved?.rules ?? {});
+  const savedStrategy = saved?.strategy;
   return (
     <>
     <Card title="Paper Session Setup">
@@ -155,7 +204,12 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
           <div className="setup-grid">
             <InputField label="Session date" name="session_date" type="date" required
               defaultValue={savedSession?.[0] ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format()} />
-            {automatic ? <p>External quotes · PAPER</p> : <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'synthetic'}>
+            {automatic ? <p>External quotes · PAPER</p> : strategyMode ? (
+              <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'external'}>
+                <option value="external">External quotes</option>
+                <option value="synthetic">Synthetic test</option>
+              </Select></label>
+            ) : <label>Quote source<Select name="data_label" defaultValue={saved?.data_label ?? 'synthetic'}>
               <option value="external">External quotes</option>
               <option value="synthetic">Synthetic test</option>
             </Select></label>}
@@ -175,10 +229,28 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
             })}
           </div>
         </FieldGroup>
-        <label>Stock selection<Select value={automatic?'automatic':'manual'} onChange={e=>{setScan(undefined);setAutomatic(e.target.value==='automatic');}}>
-          <option value="manual">Manual</option><option value="automatic">Automatic</option>
+        <label>Stock selection<Select value={selection} onChange={e=>{setScan(undefined);setSelection(e.target.value as Selection);}}>
+          <option value="manual">Manual</option>
+          <option value="automatic">Automatic</option>
+          <option value="strategy">Strategy automation</option>
         </Select></label>
-        {automatic ? <Discovery budget={budget} cap={cap} setCap={setCap} scan={scan} update={setScan}/> : <FieldGroup title="Watchlist prices in INR">
+        {strategyMode && <FieldGroup title="Automated strategy session">
+          <p>Ranks NSE stocks from point-in-time cached history and evaluates strategies on complete minute sessions. Stale, missing, or incomplete data is rejected with reasons recorded in the session report. No real orders are submitted.</p>
+          <div className="setup-grid">
+            {strategies.map(([name, label]) => (
+              <label key={name}>
+                <span>{label}</span>
+                <input type="checkbox" name="strategy" value={name}
+                  defaultChecked={savedStrategy?.strategies?.includes(name) ?? true} />
+              </label>
+            ))}
+            <InputField label="Max concurrent positions" name="max_concurrent_positions" type="number"
+              required min={1} max={100} step={1}
+              defaultValue={savedStrategy?.max_concurrent_positions ?? 1} />
+          </div>
+          <p>Signals use complete cached minute sessions from the latest completed NSE date before today (and before the research holdout). Live PAPER entries and exits use fresh validated quotes, budget and risk limits, stop/target, and the mandatory 15:05 IST MIS cutoff.</p>
+        </FieldGroup>}
+        {automatic ? <Discovery budget={budget} cap={cap} setCap={setCap} scan={scan} update={setScan}/> : strategyMode ? null : <FieldGroup title="Watchlist prices in INR">
           {rows.map((row, index) => (
             <div className="setup-grid setup-row" key={row}>
               <InputField label={`Stock ${index + 1} symbol`} name={`symbol-${row}`} maxLength={40} required
@@ -195,8 +267,13 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
             onClick={() => setRows([...rows, nextRow.current++])}>Add stock</Button>
         </FieldGroup>}
         {error && <p role="alert">{error}</p>}
-        <Button type="submit" disabled={saving}>Save paper session</Button>
-        <Button type="submit" value="download" disabled={saving}>Download paper config</Button>
+        <div className="session-actions">
+          <Button type="submit" disabled={saving}>Save paper session</Button>
+          {strategyMode && <Button type="submit" value="start" disabled={saving}>
+            Start automated strategy session
+          </Button>}
+          <Button type="submit" value="download" disabled={saving}>Download paper config</Button>
+        </div>
         {message && <p role="status">{message}</p>}
       </form>
     </Card>

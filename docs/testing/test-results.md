@@ -1,5 +1,17 @@
 # Test results
 
+## December 23, 2026 — Strategy signal bridge and second MIS round trip
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **332 tests OK** (`python -m unittest discover -s tests -q`) |
+| Dashboard TypeScript and Vite production build | **Passed** (`tsc --noEmit && vite build`; 54 modules transformed) |
+| Playwright browser suite | **16 passed** (`npx playwright test --workers 1` in `dashboard`) |
+| Strategy signal bridge (mocked) | **33 new tests pass** in `tests/test_paper_strategy_bridge.py`: signal proposals, decision engine entry/exit, risk limits (max concurrent positions, max daily entries, daily loss limit, max position size), slippage application, position sizing (risk-based and capped), stop/target/MIS-cutoff/session-close exits, performance reporting, PAPER safeguards. No broker writes; LIVE_AUTO disabled. |
+| Live verification boundary | Read-only existing journal/cache only; no new real orders, modifications, cancellations or historical requests. PAPER remains default; LIVE_AUTO disabled; all funding and holdout safeguards intact. |
+
+New regression tests are in `tests/test_paper_strategy_bridge.py`. The strategy bridge module (`paper_strategy_bridge.py`) is PAPER-only with no broker imports or order placement functions. All existing safeguards remain intact.
+
 ## December 21, 2026 (later update) — External change reconciliation, reusable capital, coverage Phase A and minute investigation
 
 | Check | Result |
@@ -178,3 +190,7 @@ All 51 historical dashboard tests and four focused live execution tests passed w
 ## Dashboard MIS buy confirmation
 
 Five targeted execution tests passed with mocks, including no buy intent or broker placement on IP failure and one fresh IP check on success.
+
+## Automated PAPER integration verification
+
+The full backend suite passed 353 tests and the full Playwright suite passed 18 tests. The production dashboard build passed. After adding the unresolved-report safeguard, all 11 strategy session backend tests passed, including the new safeguard regression. Automated tests use synthetic fixtures or mocked market data. Live market-hours verification remains pending.

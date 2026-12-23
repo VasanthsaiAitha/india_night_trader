@@ -13,12 +13,14 @@ from live_execution import IST, UTC, Mode, Policy, SupervisedExecution, verified
 from live_test import authenticate
 from night_trader import atomic_write, validate_config
 from paper_session import PaperSession, SessionConflict
+from paper_strategy_bridge import strategy_enabled, validate_strategy_config
+from paper_strategy_controller import StrategyPaperSessionController
 
 
 PAPER_CONFIG_FIELDS = {
     "mode", "currency", "data_label", "starting_cash_inr", "max_position_inr", "risk_per_entry_inr",
     "daily_loss_inr", "max_entries_per_day", "max_quote_age_seconds", "max_spread_bps", "fee_bps",
-    "fixed_fee_inr", "slippage_bps", "sessions", "rules",
+    "fixed_fee_inr", "slippage_bps", "sessions", "rules", "strategy",
 }
 
 
@@ -564,9 +566,14 @@ def recent(value, now):
 class DashboardPaper:
     """Persist browser settings and use a separate watcher directory for each revision."""
 
-    def __init__(self, root, settings, broker_quotes):
+    def __init__(self, root, settings, broker_quotes, *, cache_factory=None,
+                 instruments=None, now_fn=None, poll_seconds=5.0):
         self.root, self.settings = root, settings
         self.broker_quotes = broker_quotes
+        self.cache_factory = cache_factory
+        self.instruments = instruments
+        self.now_fn = now_fn
+        self.poll_seconds = poll_seconds
         self.controller = None
         self.config = None
         self.lock = Lock()
@@ -582,8 +589,16 @@ class DashboardPaper:
         path = output / "config.json"
         atomic_write(path, json.dumps(config))
         self.config = config
-        self.controller = PaperSession(path, output / "quotes.json", output, browser_config=config,
-                                       broker_quotes=self.broker_quotes)
+        if strategy_enabled(config):
+            self.controller = StrategyPaperSessionController(
+                path, output / "quotes.json", output, browser_config=config,
+                broker_quotes=self.broker_quotes, cache_factory=self.cache_factory,
+                instruments=self.instruments, now_fn=self.now_fn,
+                poll_seconds=self.poll_seconds,
+            )
+        else:
+            self.controller = PaperSession(path, output / "quotes.json", output, browser_config=config,
+                                           broker_quotes=self.broker_quotes)
 
     def save(self, config):
         if (not set(config) <= PAPER_CONFIG_FIELDS
@@ -591,6 +606,8 @@ class DashboardPaper:
                        for session in config["sessions"].values())
                 or any(set(rule) != {"buy_limit", "stop", "target"} for rule in config["rules"].values())):
             raise SessionConflict("Paper settings contain unsupported fields.")
+        if "strategy" in config:
+            validate_strategy_config(config["strategy"])
         validate_config(config)
         with self.lock:
             if self.controller and self.controller.status()["state"] in {"running", "stopping"}:

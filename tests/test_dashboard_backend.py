@@ -325,6 +325,15 @@ class DashboardBackendTests(unittest.TestCase):
         self.sdk.search_scrip.assert_called_once()
         self.sdk.place_order.assert_not_called()
 
+    def test_paper_quotes_requires_sign_in_and_complete_depth_snapshot(self):
+        with self.assertRaisesRegex(LiveCheckError, "Sign in to Kotak"):
+            self.service.paper_quotes(("TST",))
+        self.prepare_orders()
+        self.sdk.quotes.return_value = []
+        with self.assertRaisesRegex(LiveCheckError, "incomplete paper watchlist snapshot"):
+            self.service.paper_quotes(("TST",))
+        self.sdk.place_order.assert_not_called()
+
     def test_browser_paper_watcher_keeps_running_between_requests(self):
         root = self.root / "browser"
         settings = Journal(root / "settings.sqlite3")
