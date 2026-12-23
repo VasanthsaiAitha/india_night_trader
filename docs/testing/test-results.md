@@ -173,3 +173,8 @@ The dashboard historical pilot passed its mock fetch, incremental reuse and time
 ## Dated historical universe and amendment reserve
 
 All 51 historical dashboard tests and four focused live execution tests passed with mocks. The dashboard production build passed. Coverage includes snapshot cutoff selection, missing snapshot handling in the loader, separate counts, and exclusion of the amended buy reserve from cumulative commitments.
+
+
+## Dashboard MIS buy confirmation
+
+Five targeted execution tests passed with mocks, including no buy intent or broker placement on IP failure and one fresh IP check on success.

@@ -165,6 +165,21 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(mis_risk(view, self.now)["level"], "clear")
         self.assertEqual(self.sdk.place_order.call_count, 2)
 
+    def test_reviewed_mis_buy_requires_one_fresh_ip_check(self):
+        engine = self.mis()
+        binding = engine.preview("buy", "20")["intent_binding"]
+        challenge = "AUTHORIZE ABC123"
+        self.sdk.whatsmyip.side_effect = LiveCheckError("IP temporarily unavailable")
+        with self.assertRaisesRegex(LiveCheckError, "IP temporarily unavailable"):
+            engine.place("B", "20", lambda _: challenge, challenge=challenge, expected_binding=binding)
+        self.sdk.place_order.assert_not_called()
+        self.assertEqual(self.journal.view()["mis_orders"], [])
+        self.sdk.whatsmyip.side_effect = None
+        self.sdk.whatsmyip.reset_mock()
+        engine.place("B", "20", lambda _: challenge, challenge=challenge, expected_binding=binding)
+        self.sdk.whatsmyip.assert_called_once()
+        self.sdk.place_order.assert_called_once()
+
     def test_separate_daily_limit_and_linked_mis_exits(self):
         engine = self.mis(mis_daily_entry_limit=2)
         book, trades = [], []

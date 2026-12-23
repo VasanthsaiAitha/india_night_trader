@@ -114,3 +114,8 @@ Read-only diagnostics on December 19, 2026 verified daily OHLCV reconciliation (
 ## Historical universe and amendment reserves
 
 Historical comparisons require archived point-in-time masters. A missing snapshot blocks a comparison until the appropriate historical file is available.
+
+
+## Dashboard MIS buy confirmation
+
+Verify revised dashboard buy confirmation in a supervised live round trip.

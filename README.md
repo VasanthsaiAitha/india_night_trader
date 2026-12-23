@@ -96,3 +96,8 @@ Historical Data includes daily reconciliation and a one-minute diagnostic for th
 ## Historical universe and amendment reserves
 
 Intraday historical comparisons require a dated NSE master captured before replay begins. Coverage reports the full master, eligible instruments, and selected sample separately.
+
+
+## Dashboard MIS buy confirmation
+
+Supervised dashboard MIS confirmation uses one fresh broker IP verification after order checks.

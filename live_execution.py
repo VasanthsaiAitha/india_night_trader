@@ -1405,17 +1405,17 @@ class SupervisedExecution:
     def place(self, side, limit, confirm, *, challenge=None, expected_binding=None):
         if side not in {"B", "S"}:
             raise LiveCheckError("Only one-share cash buys and covered sells are supported.")
-        reviewed_mis_exit = self.product == "MIS" and side == "S" and challenge is not None
-        if not reviewed_mis_exit:
+        reviewed_mis_order = self.product == "MIS" and challenge is not None
+        if not reviewed_mis_order:
             self.preflight(mutation=True)
         price = self.price(side, limit)
         with self.journal.connect() as db:
             if self.journal.setting(db, "halted", False):
                 raise LiveCheckError("Emergency stop is active.")
         preview = self._placement_checks(side, price)
-        # Dashboard exits already have a separate preview. Recheck broker state
+        # Dashboard MIS orders already have a separate preview. Recheck broker state
         # once at confirmation, with the mandatory IP check closest to placement.
-        if reviewed_mis_exit:
+        if reviewed_mis_order:
             self.preflight(mutation=True)
             self.fresh_quote()
         quote = (f"; bid INR {preview['bid']}, ask INR {preview['ask']}, quote {preview['quote_time']}"
@@ -1423,7 +1423,7 @@ class SupervisedExecution:
         self._confirm(confirm, f"REAL NSE {self.product} LIMIT {'BUY' if side == 'B' else 'SELL'} 1 "
                       f"{self.policy.symbol} at INR {price}; budget INR {self.policy.budget}; "
                       f"charge reserve INR {self.policy.fee_reserve}{quote}", challenge)
-        if not reviewed_mis_exit:
+        if not reviewed_mis_order:
             self.preflight(mutation=True)
             self._placement_checks(side, price, require_quote=challenge is not None)
             self.preflight(mutation=True)

@@ -110,3 +110,8 @@ December 21, 2026 journal verification with the ₹100 allocation: reserved ₹0
 ## Historical universe and amendment reserves
 
 Amendment capital calculations exclude the order being replaced from cumulative commitments and add the proposed price and reserve once.
+
+
+## Dashboard MIS buy confirmation
+
+Dashboard MIS buy and sell confirmations recheck broker state, verify IPv4 once near placement, refresh the quote and enforce approval expiry before reserving the order. Broker read retries remain in effect.

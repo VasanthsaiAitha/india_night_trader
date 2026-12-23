@@ -182,3 +182,8 @@ Four previously partial findings from the December 21 audit are now fixed. All 2
 ## Historical universe and amendment reserves
 
 Amendments count their buy reserve once. Historical intraday replay requires a pre-replay master snapshot and reports master, eligible, and sampled counts separately.
+
+
+## Dashboard MIS buy confirmation
+
+The dashboard MIS buy confirmation now uses the same single fresh IP verification as the sell. The updated buy path passed mock regressions.

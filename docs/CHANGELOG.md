@@ -762,3 +762,8 @@ Added pre/post daily OHLCV reconciliation, excluded-date reporting, and a single
 ## Historical universe and amendment reserves
 
 Fixed double counting of the buy reserve during amendments. Historical comparison now selects the newest dated master from before replay and reports universe, eligibility, and sample counts separately.
+
+
+## Dashboard MIS buy confirmation
+
+Remove duplicate Kotak IP lookups during dashboard MIS buy confirmation. Unavailable or mismatched verification still blocks placement.
