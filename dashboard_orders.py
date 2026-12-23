@@ -173,14 +173,17 @@ def confirm(service, payload):
                 raise LiveCheckError("The order is no longer in the journal. Reconcile before acting.")
             if review.reviewed_limit is not None and str(row["limit_price"]) != str(review.reviewed_limit):
                 raise LiveCheckError("The order limit changed after review. Review the action again.")
-            if review.reviewed_status is not None and row["state"] not in {"PENDING", "PARTIAL"}:
+            if review.reviewed_status is not None and str(row["state"]) != str(review.reviewed_status):
                 raise LiveCheckError("The order state changed after review. Reconcile before acting.")
             if (review.reviewed_timestamp is not None
                     and row["broker_timestamp"] is not None
                     and str(row["broker_timestamp"]) != str(review.reviewed_timestamp)):
                 raise LiveCheckError("The order was modified at the broker after review. Review the action again.")
             order_id = review.order_id
-            engine.amend(order_id, review.action, authorization, limit=review.limit, challenge=review.challenge)
+            engine.amend(order_id, review.action, authorization, limit=review.limit,
+                         challenge=review.challenge, reviewed_state=review.reviewed_status,
+                         reviewed_limit=review.reviewed_limit,
+                         reviewed_timestamp=review.reviewed_timestamp)
         message = f"Broker acknowledged {review.action} for order {order_id}."
         try:
             engine.refresh()

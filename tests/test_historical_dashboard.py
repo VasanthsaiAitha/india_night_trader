@@ -13,6 +13,20 @@ from market_data_cache import HistoricalCache
 
 
 class HistoricalPilotTests(unittest.TestCase):
+    def test_dated_master_excludes_replay_day_and_newer_snapshots(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "output" / "discovery"
+            folder.mkdir(parents=True)
+            (folder / "2026-11-19.json").write_text(
+                '{"instruments":{"1":{"symbol":"HIST-EQ"}}}', encoding="utf8")
+            (folder / "2026-11-20.json").write_text(
+                '{"instruments":{"2":{"symbol":"NEW-EQ"}}}', encoding="utf8")
+            with patch("market_data_cache.__file__", str(Path(root) / "market_data_cache.py")):
+                self.assertEqual(list(HistoricalCache.load_nse_instruments(as_of=date(2026, 11, 19))), ["1"])
+                self.assertEqual(list(HistoricalCache.load_nse_instruments()), ["2"])
+                with self.assertRaises(FileNotFoundError):
+                    HistoricalCache.load_nse_instruments(as_of=date(2026, 11, 18))
+
     def test_rate_limit_metadata_excludes_broker_body(self):
         payload = {"fault": {"code": 429, "message": "private message"},
                    "account": "private identifier"}
@@ -829,44 +843,42 @@ class NoTradeMinutePolicyTests(unittest.TestCase):
                              return_value={"1": {"symbol": "TEST-EQ"}}):
             job.start(broker, True, daily_only=False)
             result = job.snapshot()
-            self.assertEqual(result["status"], "complete", result)
-            self.assertEqual(result["failures"], [])
-            self.assertEqual(result["compared_symbols"], 1)
-            self.assertEqual(set(result["comparison"]),
-                             {"opening_range", "momentum", "vwap"})
-            self.assertIsNone(result["comparison"]["vwap"].get("error"))
-            self.assertGreater(result["comparison"]["vwap"]["trades"], 0)
+            # Inferred no-trade minutes are never auto-confirmed; the minute
+            # interval stays incomplete even when daily reconciliation passes.
+            self.assertEqual(result["status"], "partial", result)
+            self.assertGreater(len(result["failures"]), 0)
+            self.assertEqual(result["compared_symbols"], 0)
+            self.assertIsNone(result["comparison"])
             minute = [c for c in result["coverage"] if c["interval"] == "1min"][0]
-            self.assertGreater(minute["confirmed_absent"], 0)
-            self.assertEqual(minute["unresolved_missing"], 0)
-            self.assertTrue(minute["fresh"])
-            self.assertEqual(minute["confirmed_absent"] + minute["present"],
-                             minute["expected"])
+            # No absences are confirmed because the code never records them.
+            self.assertEqual(minute["confirmed_absent"], 0)
+            self.assertGreater(minute["unresolved_missing"], 0)
+            self.assertFalse(minute["fresh"])
+            self.assertLess(minute["coverage_ratio"], 1.0)
 
             cache = HistoricalCache(path=Path(temp) / "minutes.sqlite3")
             try:
+                # No minute absences should be persisted.
                 absences = cache.confirmed_minute_absences(
                     "TEST-EQ", "1", SOURCE, date(2026, 11, 1), date(2026, 12, 3))
-                self.assertEqual(len(absences), minute["confirmed_absent"])
+                self.assertEqual(len(absences), 0)
                 intraday = [bar for bar in cache.load_candles("TEST-EQ", "1")
                             if bar.trade_timestamp.time() != time(0, 0)]
                 self.assertEqual(len(intraday), minute["present"])
-                self.assertTrue(set(absences).isdisjoint(
-                    {bar.trade_timestamp for bar in intraday}))
             finally:
                 cache.close()
 
-            # A repeat run reuses the confirmed absences with no broker calls.
+            # A repeat run reuses cached candles but re-tries fetching missing
+            # minutes (which remain unresolved). Daily data is fully cached.
             calls_before = len(broker.calls)
             job.start(broker, True, daily_only=False)
             reused = job.snapshot()
-            self.assertEqual(reused["status"], "complete", reused)
-            self.assertEqual(len(broker.calls), calls_before)
+            self.assertEqual(reused["status"], "partial", reused)
+            # At most one extra request for the still-missing minute gaps.
+            self.assertLessEqual(len(broker.calls), calls_before + 1)
             minute_reused = [c for c in reused["coverage"] if c["interval"] == "1min"][0]
-            self.assertEqual(minute_reused["stored"], 0)
-            self.assertEqual(minute_reused["confirmed_absent"],
-                             minute["confirmed_absent"])
-            self.assertEqual(minute_reused["unresolved_missing"], 0)
+            self.assertEqual(minute_reused["confirmed_absent"], 0)
+            self.assertGreater(minute_reused["unresolved_missing"], 0)
 
     def test_unreconciled_minute_omissions_stay_unresolved(self):
         from historical_dashboard import SOURCE
@@ -1118,6 +1130,8 @@ class HistoricalExpansionTests(unittest.TestCase):
         self.assertIn("cached liquidity", result["selection"][0]["reason"])
         self.assertIn("No cached", result["selection"][1]["reason"])
         rejected = {item["symbol"]: item["reason"] for item in result["candidate_rejections"]}
+        self.assertEqual(result["master_size"], len(instruments))
+        self.assertEqual(result["eligible_size"], len(instruments) - len(rejected))
         self.assertEqual(set(rejected), {"BBB-EQ", "CCC-EQ"})
         self.assertIn("budget", rejected["BBB-EQ"].lower())
         self.assertIn("volume", rejected["CCC-EQ"].lower())

@@ -286,6 +286,16 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(capital["realized_pnl"], Decimal("-0.05"))
         self.assertEqual(capital["reusable_capital"], Decimal("199.95"))
 
+    def test_amendment_excludes_current_reserve_from_cumulative_commitment(self):
+        engine = self.mis()
+        engine.place("B", "20", authorize)
+        entry = self.journal.view()["mis_orders"][0]["order_key"]
+        day = self.now.date().isoformat()
+        with self.journal.connect(read_only=True) as db:
+            args = (db, day, self.policy.budget, self.policy.fee_reserve)
+            self.assertEqual(self.journal.capital(*args)["cumulative_reserve"], self.policy.fee_reserve)
+            self.assertEqual(self.journal.capital(*args, exclude_order=entry)["cumulative_reserve"], 0)
+
     def test_mis_closed_round_trips_release_capital_without_resetting_daily_limit(self):
         # Budget must be high enough that the cumulative daily spending cap
         # does not fire before the daily entry limit. With price=20,

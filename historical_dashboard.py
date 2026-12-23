@@ -416,7 +416,6 @@ class HistoricalJob:
         max_requests = int(options.get("max_requests", DEFAULT_MAX_REQUESTS))
         cache = None
         try:
-            instruments = HistoricalCache.load_nse_instruments()
             end = min(DEFAULT_HOLDOUT_FROM - timedelta(days=1),
                       datetime.now(IST).date() - timedelta(days=1))
 
@@ -425,6 +424,16 @@ class HistoricalJob:
             # Intraday: use up to 13 days (within the 30-day 1min limit).
             daily_start = end - timedelta(days=PRE_RETRIEVAL_LOOKBACK_DAYS)
             minute_start = end - timedelta(days=13) if not daily_only else None
+            selection_as_of = minute_start - timedelta(days=1) if minute_start else end
+            try:
+                instruments = (HistoricalCache.load_nse_instruments() if daily_only
+                               else HistoricalCache.load_nse_instruments(as_of=selection_as_of))
+            except FileNotFoundError:
+                message = ("No cached NSE instrument master is available." if daily_only else
+                           f"Replay requires a dated NSE instrument master on or before {selection_as_of}.")
+                self.update(status="failed", error=message)
+                return
+
 
             if daily_only:
                 # Daily-only mode: only track D interval expected bars.
@@ -439,11 +448,6 @@ class HistoricalJob:
             target = min(max(1, int(batch_size)), max(1, len(instruments)))
             if not instruments:
                 target = 0
-            # For strategy comparison (not daily_only), use minute_start as the
-            # as_of date for candidate selection to avoid look-ahead bias. The
-            # instrument master itself is not point-in-time, so a residual bias
-            # remains from the current universe definition. Documented limitation.
-            selection_as_of = minute_start if not daily_only else end
             chosen, selection, rejections = prioritize_candidates(
                 cache, instruments, selection_as_of, daily_start, target=target,
                 max_price_inr=max_price_inr, min_average_volume=min_average_volume,
@@ -451,6 +455,7 @@ class HistoricalJob:
             sample = {item["token"]: instruments[item["token"]] for item in chosen}
             total_series = len(sample) * len(intervals)
             self.update(total=total_series, sample_size=len(sample), master_size=len(instruments),
+                        eligible_size=len(instruments) - len(rejections),
                         through=end.isoformat(), daily_from=daily_start.isoformat(),
                         intraday_from=minute_start.isoformat() if minute_start else None,
                         daily_only=daily_only, target_size=target, coverage_target=target,
@@ -481,6 +486,13 @@ class HistoricalJob:
                 with self.lock:
                     self.state["attempts"].append(attempt)
                 return attempt
+
+            # Invalidate minute absences cached under the old heuristic before
+            # processing. The current code never auto-confirms inferred gaps
+            # (lines 594-605), so any pre-existing minute_absences records are
+            # stale and must not be trusted.
+            if not daily_only:
+                cache.purge_minute_absences(SOURCE)
 
             for token, stock in sample.items():
                 symbol = stock["symbol"]

@@ -830,6 +830,19 @@ class HistoricalCache:
                 db.commit()
         return recorded
 
+    def purge_minute_absences(self, source_name: str) -> int:
+        """Delete all minute absence records for a source.
+
+        Returns the number of records deleted. Used to invalidate stale
+        absences that were cached under an older heuristic before the
+        reconciliation policy was enforced.
+        """
+        with self._lock:
+            with self._connect() as db:
+                cursor = db.execute("DELETE FROM minute_absences WHERE source=?", (source_name,))
+                db.commit()
+                return cursor.rowcount
+
     def confirmed_minute_absences(
         self,
         symbol: str,
@@ -1235,17 +1248,17 @@ class HistoricalCache:
         }
 
     @staticmethod
-    def load_nse_instruments(master_path: Optional[Path] = None) -> Mapping[str, dict]:
+    def load_nse_instruments(master_path: Optional[Path] = None, *, as_of: Optional[date] = None) -> Mapping[str, dict]:
         """Load the NSE instrument universe from the most recent cached master.
 
         Returns a mapping of token -> instrument dict with keys: symbol, token,
         tick, isin, name. Uses the most recent cached master file from
         output/discovery/ if no explicit path is provided.
 
-        Raises FileNotFoundError if no cached master is available.
+        With as_of, require an ISO-dated snapshot on or before that date.
         """
         import json
-        from pathlib import Path
+        import re
 
         if master_path is None:
             # Find the most recent master file in output/discovery/
@@ -1255,6 +1268,10 @@ class HistoricalCache:
                     "No cached NSE master available. Run discovery first to fetch the master."
                 )
             master_files = sorted(discovery_dir.glob("*.json"), reverse=True)
+            if as_of is not None:
+                master_files = [path for path in master_files
+                                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", path.stem)
+                                and path.stem <= as_of.isoformat()]
             if not master_files:
                 raise FileNotFoundError(
                     "No cached NSE master available. Run discovery first to fetch the master."

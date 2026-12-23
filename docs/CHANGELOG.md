@@ -1,5 +1,58 @@
 # Changelog
 
+## December 22, 2026 — Audit findings: cumulative cap, stale approval, stale minute absences, selection look-ahead
+
+- **P1 — Cumulative daily spending cap now includes all day's reserves
+  (implemented, mock-tested):** `_new_intent_check()` in
+  `live_execution.py` previously computed `cumulative_after` as filled
+  spending plus the new order and its reserve, omitting reserves held by
+  prior intents. A targeted check confirmed ₹45 spent + ₹50 order +
+  ₹5 reserve passed a ₹100 cap even though a prior ₹5 reserve would bring
+  the total to ₹105. Fixed by adding `capital["cumulative_reserve"]` (all
+  reserves committed for the day, including completed entries whose
+  reserves have been released from the open-order total) to the
+  cumulative calculation. This ensures the cap reflects the full day's
+  commitment, not just open intents. Buy amendments now also enforce the
+  cumulative cap, counting the amended order once alongside all other
+  day's commitments.
+- **P1 — Stale approval after external modification (implemented,
+  mock-tested):** Three sub-issues fixed. (a) `dashboard_orders.py`
+  `confirm()` now compares the exact reviewed state (`str(row["state"])
+  != str(review.reviewed_status)`) instead of allowing any state in
+  `{"PENDING", "PARTIAL"}`, so a PENDING→PARTIAL transition after review
+  is rejected. (b) `amend()` in `live_execution.py` accepts optional
+  `reviewed_state`, `reviewed_limit` and `reviewed_timestamp` parameters
+  and re-checks all three after its own refresh, closing the window where
+  external changes (including price-only changes) between the
+  confirm-check and amend-refresh went undetected. (c) The final
+  pre-submit check in `amend()` now re-reads and verifies all reviewed
+  fields (state, limit, timestamp) immediately before reserving the
+  amendment for submission, ensuring no late broker change can slip
+  through. The dashboard passes all reviewed fields through to `amend()`.
+- **P2 — Stale cached minute absences invalidated (implemented,
+  mock-tested):** `HistoricalCache` gains `purge_minute_absences(source)`
+  to delete all minute absence records for a source.
+  `historical_dashboard.py` calls this at the start of each non-daily-only
+  run, ensuring absences cached under the old heuristic (before the
+  reconciliation policy was enforced) are not trusted. The current code
+  never auto-confirms inferred gaps, so minute intervals stay incomplete
+  until explicit broker evidence is available. The regression test
+  `test_reconciled_no_trade_minutes_complete_and_enable_comparison` is
+  updated to expect `partial` status, zero confirmed absences and
+  unresolved missing minutes for inferred gaps.
+- **P2 — Historical selection look-ahead reduced (implemented,
+  mock-tested):** `selection_as_of` in `historical_dashboard.py` changed
+  from `minute_start` to `minute_start - timedelta(days=1)` so candidate
+  selection only uses data strictly before the first replayed decision,
+  avoiding look-ahead from the replay start day's closing data. The
+  instrument universe is now approximated as point-in-time by filtering
+  out instruments with no cached daily evidence within the lookback
+  window (when the cache already has data from a prior run). Instruments
+  listed after the historical period are excluded, reducing look-ahead
+  bias from the current universe definition.
+- **Tests:** 296 backend tests pass. All four previously partial findings
+  are now fixed. The SQLite write-lock issue (P2) was already fixed.
+
 ## December 21, 2026 — External change reconciliation, reusable capital, coverage policy and minute-reconciliation investigation
 
 - **External order-modification reconciliation (implemented, mock-tested):**
@@ -704,3 +757,8 @@ Added a read-only Kotak daily and one-minute fetch through the existing dashboar
 Historical fetch now starts with a one-stock diagnostic, captures sanitized broker codes and Retry-After, persists the cooldown, and expands in resumable batches after complete coverage.
 
 Added pre/post daily OHLCV reconciliation, excluded-date reporting, and a single-session, one-minute Kotak diagnostic.
+
+
+## Historical universe and amendment reserves
+
+Fixed double counting of the buy reserve during amendments. Historical comparison now selects the newest dated master from before replay and reports universe, eligibility, and sample counts separately.

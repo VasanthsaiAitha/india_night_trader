@@ -2,7 +2,7 @@
 
 The first real intraday MIS BUY and SELL round trip completed entirely through India Night Trader on December 21, 2026. Both one-share YESBANK-EQ fills were confirmed in the order and trade books. The sell was linked to the buy via `entry_order_key`. Gross P&L was −₹0.04 before charges; remaining MIS exposure is zero. Journal-based accounting now verifies estimated charges ₹0.01 (estimated net −₹0.05), actual charges/net pending the contract note, reusable/remaining capital ₹99.96 against the ₹100 allocation after the realized loss, reserved/deployed ₹0, cumulative daily spending ₹18.53 and MIS entries 1/1. External order-change reconciliation, reusable-capital accounting and the historical coverage/minute-reconciliation investigations were completed on December 21 and are documented below. The application runs locally on Windows. PAPER is the default and LIVE_AUTO is disabled.
 
-As of December 21, 2026.
+As of December 22, 2026.
 
 | Area | Status | Evidence or remaining work |
 |---|---|---|
@@ -167,3 +167,18 @@ Root causes/defects fixed: `capital()` previously zeroed an entire product's dep
 ### Task 5 — verification (mocked vs live separated)
 
 Full backend suite: **296 tests OK** (`python -m unittest discover -s tests -q`). Dashboard TypeScript/Vite production build: **passed** (`tsc --noEmit && vite build`). Playwright browser suite: **16 passed** (`npm run test:e2e`, including new historical-data and order-reconciliation specs). New mocked tests cover external change events/dedupe, gateway history envelopes, legacy view/migration, estimated/actual charges and reusable capital/daily limit, historical target/prioritisation/reuse/resume/request cap/cooldown/API validation, and reconciliation detail. Live verification in this pass is limited to reading the existing Dec 21 journal and cached historical data; no new live broker writes, no order modification/cancellation, no new historical network requests, and LIVE_AUTO remains disabled. PAPER remains the default and all existing safeguards are intact.
+
+## December 22, 2026 — Audit findings resolved
+
+Four previously partial findings from the December 21 audit are now fixed. All 296 backend tests pass.
+
+- **P1 — Cumulative daily spending cap:** `_new_intent_check()` now includes `capital["cumulative_reserve"]` (all reserves committed for the day, including completed entries whose reserves have been released from the open-order total) in the cumulative calculation. This prevents multiple concurrent intents from each passing the cap individually while their combined spending plus reserves exceed the daily allocation, and also counts reserves for completed entries. Buy amendments now also enforce the cumulative cap, counting the amended order once alongside all other day's commitments.
+- **P1 — Stale approval after external modification:** `dashboard_orders.py` `confirm()` now compares the exact reviewed state instead of allowing any state in `{"PENDING", "PARTIAL"}`. `amend()` accepts optional `reviewed_state`, `reviewed_limit` and `reviewed_timestamp` parameters and re-checks all three after its own refresh, closing the window where external changes (including price-only changes) between the confirm-check and amend-refresh went undetected. The final pre-submit check in `amend()` now re-reads and verifies all reviewed fields immediately before reserving the amendment for submission.
+- **P2 — Stale cached minute absences:** `HistoricalCache` gains `purge_minute_absences(source)`. `historical_dashboard.py` calls this at the start of each non-daily-only run to invalidate absences cached under the old heuristic. The regression test is updated to expect `partial` status and unresolved missing minutes for inferred gaps.
+- **P2 — Historical selection look-ahead:** `selection_as_of` changed from `minute_start` to `minute_start - timedelta(days=1)` so selection only uses data strictly before the first replayed decision. The instrument universe is now approximated as point-in-time by filtering out instruments with no cached daily evidence within the lookback window (when the cache already has data from a prior run), reducing look-ahead bias from the current universe definition.
+- **P2 — Broker history under SQLite write lock:** Already fixed on December 21.
+
+
+## Historical universe and amendment reserves
+
+Amendments count their buy reserve once. Historical intraday replay requires a pre-replay master snapshot and reports master, eligible, and sampled counts separately.

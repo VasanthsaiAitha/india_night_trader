@@ -169,3 +169,7 @@ All 126 backend tests passed. The regression rejects missing trade evidence and 
 All 127 Python tests and 14 Playwright tests passed after correcting the fallback and updating its test expectations. The restarted live dashboard corroborated post-trade cash against operator evidence, deducted used margin once and passed the read-only order margin and funding checks. The alternate instrument was not submitted.
 
 The dashboard historical pilot passed its mock fetch, incremental reuse and timestamp-grid tests. The backend regression run passed 228 tests, and the dashboard production build passed. No account-specific candle fetch was performed.
+
+## Dated historical universe and amendment reserve
+
+All 51 historical dashboard tests and four focused live execution tests passed with mocks. The dashboard production build passed. Coverage includes snapshot cutoff selection, missing snapshot handling in the loader, separate counts, and exclusion of the amended buy reserve from cumulative commitments.

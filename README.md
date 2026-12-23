@@ -91,3 +91,8 @@ The historical fetch probes one stock first and defaults to daily-only mode, req
 Live daily-only verification on December 19, 2026 completed batches 1, 5, 10, 20 and 40 plus zero-request reuse at 40; the 40-symbol sample (2,348 stored daily bars, 12 broker-confirmed daily absences across 3 very low-volume symbols) produced the first live non-empty PAPER ranking with one shortlist candidate and 39 rejections. The cache remains 4,120 candles (2,348 daily across 40 symbols plus 1,772 intraday rows for `20MICRONS-EQ` across 9 sessions), 12 `daily_absences`, 0 `minute_absences`, zero holdout rows. Full mode remains `partial`: cached evidence shows 3 of 9 sessions fail the strict reconciliation guard (`2026-11-23`, `2026-11-26`, `2026-11-27`), and a prior single-day vs multi-day response differed in 7 of 172 bars for `2026-12-03`. The strict guard is retained; no candles were fabricated or validation weakened. Raw payload comparison for the failing sessions is blocked pending an authorized signed-in read-only diagnostic with rate-limit budget. The expanded coverage policy and reconciliation diagnostics are implemented and mock-tested (296 backend tests pass, dashboard build passes, 16 Playwright tests pass). See the [market data guide](docs/architecture/market-data.md) for verified coverage, detailed Phase A/Phase B evidence and blockers.
 
 Historical Data includes daily reconciliation and a one-minute diagnostic for the last regular session before the holdout.
+
+
+## Historical universe and amendment reserves
+
+Intraday historical comparisons require a dated NSE master captured before replay begins. Coverage reports the full master, eligible instruments, and selected sample separately.

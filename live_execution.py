@@ -618,12 +618,20 @@ class Journal:
                 "SELECT fill_id, quantity, price, timestamp, charges FROM fills "
                 "WHERE order_key=? ORDER BY timestamp, fill_id", (item["order_key"],))]
             orders.append(item)
+        cumulative_reserve = Decimal(0)
         for item in orders:
-            if item["side"] == "B" and item["trade_date"] == day:
+            if (item["order_key"] != exclude_order and item["side"] == "B"
+                    and item["trade_date"] == day):
                 if item["product"] == "MIS":
                     mis_entries_today += 1
                 daily_spending += sum(amount(fill["price"]) * fill["quantity"]
                                       for fill in item["fills"])
+                # Count the reserve committed for every buy order on the day,
+                # including completed ones whose reserves have been released
+                # from the open-order reserved total. The cumulative spending
+                # cap must reflect the full day's commitment, not just open
+                # intents.
+                cumulative_reserve += reserve
 
         lots = []
         for item in orders:
@@ -709,6 +717,7 @@ class Journal:
             "estimated_net_pnl": realized_gross - estimated_charges,
             "actual_charges": actual_value, "net_pnl": net_pnl,
             "cumulative_daily_spending": daily_spending,
+            "cumulative_reserve": cumulative_reserve,
             "mis_entries_today": mis_entries_today,
         }
         if mis_daily_limit is not None:
@@ -1324,8 +1333,13 @@ class SupervisedExecution:
                 raise LiveCheckError("Order exceeds the remaining daily capital allocation.")
             # Enforce the cumulative daily spending cap separately. A completed
             # trade releases reusable capital but must not enable a second buy
-            # when the two buys and their reserves together exceed the daily allocation.
-            cumulative_after = capital["cumulative_daily_spending"] + price + self.policy.fee_reserve
+            # when the two buys and their reserves together exceed the daily
+            # allocation. All reserves committed for the day are included
+            # (both open and completed) so that prior entries' reserves are
+            # counted even after they are released from the open-order total.
+            cumulative_after = (capital["cumulative_daily_spending"]
+                                + capital["cumulative_reserve"]
+                                + price + self.policy.fee_reserve)
             if cumulative_after > capital["allocated"]:
                 raise LiveCheckError(
                     "Cumulative daily spending plus this order and its reserve exceeds the daily allocation."
@@ -1459,7 +1473,8 @@ class SupervisedExecution:
             raise LiveCheckError("Placement is unverified. Reconcile by saved tag; do not retry the order.")
         return broker_id
 
-    def amend(self, order_id, action, confirm, limit=None, *, challenge=None):
+    def amend(self, order_id, action, confirm, limit=None, *, challenge=None,
+              reviewed_state=None, reviewed_limit=None, reviewed_timestamp=None):
         if action not in {"modify", "cancel"} or not re.fullmatch(r"[0-9]{1,30}", order_id):
             raise LiveCheckError("Choose a known test order and a modify or cancel action.")
         self.preflight(mutation=True)
@@ -1481,15 +1496,35 @@ class SupervisedExecution:
                 raise LiveCheckError("This action was already submitted. Reconcile before any manual recovery.")
             if action == "modify" and (row["state"] == "PARTIAL" or self.journal.setting(db, "halted", False)):
                 raise LiveCheckError("A fill or emergency stop blocks modification. Reconcile any outstanding order.")
+            # Verify the exact reviewed state after refresh to detect external
+            # changes between the confirm-check and this point.
+            if reviewed_state is not None and str(row["state"]) != str(reviewed_state):
+                raise LiveCheckError("The order state changed after review. Reconcile before acting.")
+            if reviewed_limit is not None and str(row["limit_price"]) != str(reviewed_limit):
+                raise LiveCheckError("The order limit changed after review. Review the action again.")
+            if (reviewed_timestamp is not None
+                    and row["broker_timestamp"] is not None
+                    and str(row["broker_timestamp"]) != str(reviewed_timestamp)):
+                raise LiveCheckError("The order was modified at the broker after review. Review the action again.")
             key, side = row["order_key"], row["side"]
         if price is not None:
             self._placement_checks(side, price, modify_id=order_id, require_quote=challenge is not None)
         self.preflight(mutation=True)
         with self.journal.connect() as db:
-            fresh = db.execute("SELECT state FROM orders WHERE order_key=?", (key,)).fetchone()
+            # Final pre-submit check: re-read the order and verify all reviewed
+            # fields immediately before reserving the amendment for submission.
+            fresh = db.execute("SELECT state, limit_price, broker_timestamp FROM orders WHERE order_key=?", (key,)).fetchone()
             if (fresh["state"] not in ACTIVE or
                     (action == "modify" and (fresh["state"] == "PARTIAL" or self.journal.setting(db, "halted", False)))):
                 raise LiveCheckError("The order changed or emergency stop is active.")
+            if reviewed_state is not None and str(fresh["state"]) != str(reviewed_state):
+                raise LiveCheckError("The order state changed after review. Reconcile before acting.")
+            if reviewed_limit is not None and str(fresh["limit_price"]) != str(reviewed_limit):
+                raise LiveCheckError("The order limit changed after review. Review the action again.")
+            if (reviewed_timestamp is not None
+                    and fresh["broker_timestamp"] is not None
+                    and str(fresh["broker_timestamp"]) != str(reviewed_timestamp)):
+                raise LiveCheckError("The order was modified at the broker after review. Review the action again.")
             if db.execute("SELECT 1 FROM actions WHERE order_key=? AND action=?", (key, action)).fetchone():
                 raise LiveCheckError("This action was already submitted. Reconcile before any manual recovery.")
             if db.execute("SELECT 1 FROM actions WHERE order_key=? AND status='SUBMITTING'", (key,)).fetchone():
@@ -1501,6 +1536,16 @@ class SupervisedExecution:
                 capital = self.journal.capital(db, day, self.policy.budget, self.policy.fee_reserve, exclude_order=key)
                 if price + self.policy.fee_reserve > capital["remaining"]:
                     raise LiveCheckError("Modification exceeds the remaining daily capital allocation.")
+                # Apply the cumulative daily spending cap to amendments too.
+                # The amended order is excluded from capital(), so count it once
+                # in the cumulative total alongside all other day's commitments.
+                cumulative_after = (capital["cumulative_daily_spending"]
+                                    + capital["cumulative_reserve"]
+                                    + price + self.policy.fee_reserve)
+                if cumulative_after > capital["allocated"]:
+                    raise LiveCheckError(
+                        "Cumulative daily spending plus this modification and its reserve exceeds the daily allocation."
+                    )
             db.execute("INSERT INTO actions VALUES (?,?,?,'SUBMITTING',?)",
                        (key, action, stamp(self.now()), str(price) if price is not None else None))
         try:

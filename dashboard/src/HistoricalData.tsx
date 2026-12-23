@@ -18,7 +18,7 @@ type CandidateRejection = {
   price_inr: number | null; average_volume: number | null;
 };
 type State = {
-  status: string; completed?: number; total?: number; sample_size?: number; master_size?: number;
+  status: string; completed?: number; total?: number; sample_size?: number; master_size?: number; eligible_size?: number;
   through?: string; error?: string; coverage?: Coverage[]; shortlist?: Score[]; rejected?: Score[];
   failures?: { symbol: string; interval: string; reason: string }[];
   comparison?: Record<string, { trades?: number; total_pnl_inr?: number; total_fees_inr?: number;
@@ -212,6 +212,7 @@ export function HistoricalData() {
     {state.status !== 'idle' && <p role="status">{state.status} · {state.completed ?? 0}/{state.total ?? 0} series checked
       {state.daily_only !== undefined && <> · {state.daily_only ? 'Daily only' : 'Daily + intraday'}</>}
       {state.sample_size !== undefined && <> · {state.sample_size} selected from {state.master_size} master stocks · Through {state.through}</>}
+      {state.eligible_size !== undefined && <> · {state.eligible_size} eligible</>}
       {state.coverage_target !== undefined && <> · Coverage target {state.covered_symbols ?? 0}/{state.coverage_target} stocks{state.coverage_target_met ? ' met' : ''}</>}
       {state.max_requests !== undefined && <> · Requests {state.requests_made ?? 0}/{state.max_requests}</>}
       {state.batch_size !== undefined && <> · Batch {state.batch_size}</>}

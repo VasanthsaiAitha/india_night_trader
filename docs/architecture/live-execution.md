@@ -105,3 +105,8 @@ POST /api/dashboard/mis-recovery requires the usual same-origin local dashboard 
 `_new_intent_check()` checks reusable capital and `mis_entries_today`, so realized losses reduce available capital and closing a position does not reset the daily entry limit. `accounting.reconcile_mis()` reports `gross_pnl`, `estimated_charges`, `estimated_net_pnl`, `actual_charges` and `net_pnl`. Dashboard status sends `mis_daily_limit` and preserves integer counts and `None` while serializing Decimals as strings.
 
 December 21, 2026 journal verification with the ₹100 allocation: reserved ₹0, deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net P&L −₹0.05, actual charges/net pending contract notes, reusable/remaining capital ₹99.96, cumulative daily spending ₹18.53 and MIS entries today 1/1. The earlier display's ₹100 remaining ignored the realized loss and has been corrected; actual contract-note charges remain pending.
+
+
+## Historical universe and amendment reserves
+
+Amendment capital calculations exclude the order being replaced from cumulative commitments and add the proposed price and reserve once.

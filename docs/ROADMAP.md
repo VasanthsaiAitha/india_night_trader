@@ -109,3 +109,8 @@ Read-only live verification after the missing-day fix confirmed daily-only batch
 The 40-symbol sample (reported separately from the 2,435-instrument master) produced the first live non-empty PAPER ranking: shortlist **1** (`MADHAVIPL-EQ`, price INR 7.97, relative volume 1.86, ATR 4.91%, completeness 1.0) and 39 rejections (37 price above INR 25, 1 average volume below 50,000, 1 relative volume below 1.0). This ranking is research only; no order was submitted.
 
 Read-only diagnostics on December 19, 2026 verified daily OHLCV reconciliation (21/21 cached `20MICRONS-EQ` daily bars matched the fresh response; one out-of-grid Sunday special-session row ignored) and one-minute access. Kotak's one-minute endpoint returned 172 valid bars for `20MICRONS-EQ` on `2026-12-03` whose summed volume and high/low reconciled with the daily bar, confirming it returns trade-minute bars only. That is 172 of 375 expected regular-session minutes, so the strict grid marks it incomplete. The no-trade minute policy, opening-range window and walk-forward replay are implemented and mock-tested (282 backend tests, dashboard build and 14 Playwright tests pass). A later live full-mode batch 1 returned `partial` with 0 confirmed no-trade minutes and no strategy comparison (see the full-mode attempt section), so real-data strategy comparison remains unverified.
+
+
+## Historical universe and amendment reserves
+
+Historical comparisons require archived point-in-time masters. A missing snapshot blocks a comparison until the appropriate historical file is available.

@@ -42,3 +42,8 @@ The live execution design and database schema describe broker-verified external 
 ## Post-trade cash verification
 
 The risk-management document records which evidence can establish post-trade cash.
+
+
+## Historical universe and amendment reserves
+
+See market data for the dated instrument universe used by historical replay.

@@ -177,3 +177,8 @@ Proposed next step: after an operator signs in and any persisted cooldown expire
 ### Current live verification boundary
 
 Phase A is implemented and mock-tested; the existing live daily-only cache (40 symbols, 2,348 daily bars through `2026-12-03`) remains unchanged. No new live historical request or expanded-target (>40) live verification was performed in this update; the dashboard provides sign-in/permission instructions and reports paused/cooldown/auth reasons. Real-data full-mode completion and strategy comparison remain unverified under the strict reconciliation guard.
+
+
+## Historical universe and amendment reserves
+
+Intraday comparison uses the newest YYYY-MM-DD.json master in output/discovery dated no later than the day before replay. Without that snapshot, the job stops before retrieval. Daily-only diagnostics still use the latest master. Master size counts the full unfiltered snapshot. Eligibility and the selected sample are reported separately.
