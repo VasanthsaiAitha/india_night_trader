@@ -46,3 +46,5 @@ See risk management for the conservative post-trade Limits interpretation.
 
 The strategy integration guide covers starting an automated PAPER session and the dated data it requires.
 The [full-day prospective PAPER runbook](guides/paper-full-day.md) covers the Windows launcher and live evidence.
+
+- [Agent entry point](../AGENTS.md), [task routing](ai/TASK_ROUTING.md), [rolling handoff](ai/LAST_SESSION.md)

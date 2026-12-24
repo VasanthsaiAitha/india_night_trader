@@ -1,0 +1,18 @@
+# File map
+
+| Feature | File path | Responsibility | Main symbols |
+| --- | --- | --- | --- |
+| API | `report_api.py` | Local FastAPI entry point | `app` |
+| Dashboard services | `dashboard_backend.py` | PAPER and Kotak state | `DashboardPaper`, `DashboardKotak` |
+| Broker session | `kotak_session.py` | SDK session and recovery | `KotakSession`, `BrokerRequests` |
+| Broker gateway | `kotak_live.py` | Broker payload normalization and calls | `KotakGateway` |
+| Discovery | `discovery.py` | PAPER shortlist | `Discovery` |
+| History | `market_data_cache.py`, `historical_dashboard.py` | Candle storage and bounded pilot | `HistoricalCache`, `HistoricalJob` |
+| Ranking | `market_ranking.py` | Score and screen candidates | `MarketRanker` |
+| Strategies | `strategy.py` | Signal contract and registry | `Signal`, `Strategy`, `load_strategy` |
+| Backtesting | `backtest.py`, `compare_strategies.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
+| PAPER | `night_trader.py`, `paper_session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
+| Automated PAPER | `paper_strategy_bridge.py`, `paper_strategy_controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
+| Live risk and execution | `live_execution.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
+| Journal and accounting | `live_execution.py`, `accounting.py` | SQLite ledger and statement reconciliation | `Journal`, `estimate_charges` |
+| Dashboard | `dashboard/src/main.tsx` | UI composition | `App` |

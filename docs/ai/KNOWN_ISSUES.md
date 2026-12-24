@@ -1,0 +1,6 @@
+# Known issues
+
+- Cached daily and minute aggregates disagree for several pre-holdout sessions. See the evidence and reproduction prerequisites in [market data](../architecture/market-data.md#minute-reconciliation-investigation-phase-b).
+- Opening-range entry/exit and completion through market close remain unverified in prospective live PAPER. See [strategy validation](../testing/strategy-validation.md).
+- Contract-note charges, some broker lifecycle cases and broader historical coverage remain pending. See [project status](../PROJECT_STATUS.md).
+- See the [baseline audit](../architecture/modular-monolith.md) for local test environment observations.

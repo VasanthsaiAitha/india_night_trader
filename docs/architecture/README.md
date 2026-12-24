@@ -61,3 +61,4 @@ See live execution for the dashboard MIS confirmation order and broker IP check.
 ## Automated PAPER strategy session
 
 The strategy integration guide records the PAPER controller, data boundary and reporting design.
+- [Modular monolith refactor](modular-monolith.md)

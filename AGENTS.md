@@ -1,9 +1,16 @@
 # Working on India Night Trader
 
-- Read the [documentation index](docs/README.md), [project status](docs/PROJECT_STATUS.md), [roadmap](docs/ROADMAP.md), and the files needed for the current step.
-- Work one step at a time. Reuse existing code and add dependencies only when the task calls for them.
-- Report the change, verification and next step briefly. Record architecture decisions in [docs/architecture](docs/architecture/README.md).
-- Keep PAPER as the default and LIVE_AUTO disabled. LIVE_TEST broker writes require explicit operator authorization for the exact action. Automated tests use mocks. Keep credentials, account identifiers, session tokens and private broker outputs out of Git and documentation.
+India Night Trader researches Indian equities, runs simulated PAPER sessions and supports explicitly supervised Kotak Neo orders. Python, FastAPI and SQLite serve a React/TypeScript/Vite dashboard.
+
+## Start here
+
+- Point any coding agent to this file explicitly if it does not discover repository instructions. For ChatGPT or agents without workspace access, attach this file and the relevant task documents.
+- Read the [documentation index](docs/README.md), [project status](docs/PROJECT_STATUS.md), [roadmap](docs/ROADMAP.md) and the relevant [task routing](docs/ai/TASK_ROUTING.md) row. Use headings and targeted searches to limit scope.
+- Locate exact files using the [file map](docs/ai/FILE_MAP.md). Read [current state](docs/ai/CURRENT_STATE.md) or [last session](docs/ai/LAST_SESSION.md) when needed. Consult [context](docs/ai/PROJECT_CONTEXT.md), [known issues](docs/ai/KNOWN_ISSUES.md), [coding rules](docs/ai/CODING_RULES.md) and [dependencies](docs/ai/MODULE_DEPENDENCIES.md) as needed.
+- Aim for roughly 2,000–3,000 tokens of initial routine context. Search symbols before opening large files and review Git diffs. Skip generated files, dependency folders, historical logs and unrelated guides. Expand inspection for safety, architecture and complex debugging.
+- Check the branch and working tree before editing. Preserve unrelated changes and work on a dedicated branch for refactors. Use small commits and keep merges and pushes under operator control.
+- Keep signal generation independent of broker writes, PAPER isolated from order placement and business logic outside HTTP routes. See the [architecture](docs/ai/ARCHITECTURE.md).
+- Run relevant [offline tests](docs/ai/TEST_COMMANDS.md), record actual results and update the rolling handoff. Work one step at a time and add dependencies only when required. Record architecture decisions in [docs/architecture](docs/architecture/README.md). Keep credentials, account identifiers, tokens and private broker outputs out of Git and documentation.
 
 ## Definition of done
 

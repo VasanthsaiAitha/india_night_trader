@@ -107,3 +107,5 @@ Supervised dashboard MIS confirmation uses one fresh broker IP verification afte
 ## Full-day prospective PAPER session
 
 Use the [Windows runbook](docs/guides/paper-full-day.md) for the dated launcher, read-only data and session reports.
+
+For repository navigation and development rules, see [AGENTS.md](AGENTS.md).

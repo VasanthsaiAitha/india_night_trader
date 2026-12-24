@@ -20,5 +20,5 @@ The flat Python source tree shares calendar rules through `live_execution.py` an
 
 - Backend unittest discovery passed 374 tests.
 - TypeScript and the Vite production build passed using the installed lockfile versions copied into the isolated worktree after offline npm installation reported a cache miss.
-- Playwright started loopback servers with disposable state. Sandboxed Edge exited during launch. Outside the sandbox, the six-worker run passed 15 tests and timed out on five. A serial retry is underway.
+- Playwright started loopback servers with disposable state. Sandboxed Edge exited during launch. Outside the sandbox, the six-worker run passed 15 tests and timed out on five. The one-worker retry passed all 20 tests.
 - Windows process inspection found test processes and no matching separate application process at the time of inspection.

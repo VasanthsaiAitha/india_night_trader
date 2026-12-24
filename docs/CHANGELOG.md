@@ -785,3 +785,7 @@ Remove duplicate Kotak IP lookups during dashboard MIS buy confirmation. Unavail
 ## Automated PAPER strategy session
 
 Connected the automated PAPER controller and strategy reports to dashboard Start. Prevent overwriting a prior strategy report that contains unresolved positions.
+
+### Modular monolith refactor
+
+- Audited the committed baseline and added task-based agent navigation.

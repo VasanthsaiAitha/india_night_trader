@@ -379,3 +379,5 @@ Use Strategy Intelligence → Historical Data after authenticating and confirmin
 For a throttled historical fetch, check Broker request diagnostics in Historical Data. The one-stock probe stops on a throttle, stores the cooldown locally and retains candles already written. Do not assume the old generic rate-limited classification proves an exact broker code or a specific Retry-After value. Keep broker monitoring enabled.
 
 Run the daily reconciliation and one-minute diagnostic separately using the existing signed-in PAPER dashboard. If throttled, honor the persisted cooldown. The 21 previously stored daily bars covered the full regular calendar, but the original rejected row was not retained.
+
+For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
