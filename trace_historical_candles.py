@@ -10,10 +10,10 @@ from os.path import relpath
 from pathlib import Path
 from urllib.parse import quote
 
-from historical_opening_range import table
+from backend.backtesting.historical_opening_range import table
 from backend.core.market_time import IST, timestamp
 from backend.core.money import paise
-from opening_range import MINUTE, WATCHLIST, candle
+from backend.backtesting.opening_range import MINUTE, WATCHLIST, candle
 
 
 CASES = [

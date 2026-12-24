@@ -180,7 +180,7 @@ class DashboardKotak:
         from backend.market_data.cache import HistoricalCache, _normalize_candle
 
         # Enforce holdout: never request candles at or after the cutoff.
-        from backtest import DEFAULT_HOLDOUT_FROM
+        from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM
         if end >= DEFAULT_HOLDOUT_FROM:
             end = DEFAULT_HOLDOUT_FROM - timedelta(days=1)
         if start > end:

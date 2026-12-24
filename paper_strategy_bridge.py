@@ -43,7 +43,7 @@ from backend.market_data.cache import (
     _valid_ohlc,
 )
 from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG as RANKING_DEFAULT_CONFIG
-from strategy import Signal, load_strategy, list_strategies
+from backend.strategies.registry import Signal, load_strategy, list_strategies
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ def resolve_signal_date(today: date, holdout_from: Optional[date] = None) -> dat
     partial session or any date on/after the research holdout cutoff.
     """
     if holdout_from is None:
-        from backtest import DEFAULT_HOLDOUT_FROM as holdout_from
+        from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM as holdout_from
     cutoff = min(today - timedelta(days=1), holdout_from - timedelta(days=1))
     while not NSE_CALENDAR.is_trading_day(cutoff):
         cutoff -= timedelta(days=1)

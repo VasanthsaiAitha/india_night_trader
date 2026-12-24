@@ -417,10 +417,10 @@ async def strategy_intelligence(request: Request):
     type (historical, simulated, or live).
     """
     require_dashboard(request)
-    from backtest import DEFAULT_HOLDOUT_FROM
+    from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM
     from backend.market_data.cache import HistoricalCache, _session_bounds
     from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG
-    from strategy import load_strategy, list_strategies
+    from backend.strategies.registry import load_strategy, list_strategies
     from accounting import estimate_charges
 
     try:
@@ -559,7 +559,7 @@ async def daily_history_diagnostic(request: Request):
 
     # Look up 20MICRONS-EQ in the instrument master.
     from backend.market_data.cache import HistoricalCache
-    from backtest import DEFAULT_HOLDOUT_FROM
+    from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM
     try:
         instruments = HistoricalCache.load_nse_instruments()
     except (FileNotFoundError, ValueError) as exc:

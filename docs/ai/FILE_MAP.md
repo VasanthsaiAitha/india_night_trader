@@ -9,8 +9,8 @@
 | Discovery | `backend/market_data/discovery.py` | PAPER shortlist | `Discovery` |
 | History | `backend/market_data/cache.py`, `backend/market_data/historical.py` | Candle storage and bounded pilot | `HistoricalCache`, `HistoricalJob` |
 | Ranking | `backend/market_data/ranking.py` | Score and screen candidates | `MarketRanker` |
-| Strategies | `strategy.py` | Signal contract and registry | `Signal`, `Strategy`, `load_strategy` |
-| Backtesting | `backtest.py`, `compare_strategies.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
+| Strategies | `backend/strategies/registry.py` | Signal contract and registry | `Signal`, `Strategy`, `load_strategy` |
+| Backtesting | `backend/backtesting/engine.py`, `backend/backtesting/comparison.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
 | PAPER | `night_trader.py`, `paper_session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
 | Automated PAPER | `paper_strategy_bridge.py`, `paper_strategy_controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
 | Live risk and execution | `live_execution.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
