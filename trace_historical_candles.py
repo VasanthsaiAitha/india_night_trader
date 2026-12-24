@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from historical_opening_range import table
-from night_trader import IST, paise, timestamp
+from backend.core.market_time import IST, timestamp
+from backend.core.money import paise
 from opening_range import MINUTE, WATCHLIST, candle
 
 

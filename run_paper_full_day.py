@@ -9,14 +9,14 @@ from datetime import date, datetime
 from pathlib import Path
 
 from discovery import Discovery
-from live_execution import IST, NSE_CALENDAR
+from backend.core.market_time import IST, NSE_CALENDAR
 from live_market_data import KotakReadOnlyMarketData
 from market_data_cache import HistoricalCache
 from night_trader import clock, validate_config
 from paper_strategy_bridge import validate_strategy_config
 from paper_strategy_controller import StrategyPaperSessionController
 
-ROOT = Path(__file__).resolve().parent
+from backend.core.paths import ROOT
 CONFIG = ROOT / "config.paper-full-day.json"
 PACING_SECONDS = 6.5
 

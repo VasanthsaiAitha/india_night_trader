@@ -25,10 +25,11 @@ from historical_dashboard import HistoricalJob, SOURCE as HISTORY_SOURCE, expect
 from kotak_live import LiveCheckError
 from kotak_quote_check import QuoteCheckError
 from kotak_session import session_process_alive
-from live_execution import IST, Journal, mis_risk
+from backend.core.market_time import IST
+from live_execution import Journal, mis_risk
 from paper_session import PaperSession, SessionConflict
 
-ROOT = Path(__file__).resolve().parent
+from backend.core.paths import ROOT
 DEFAULT_REPORT = ROOT / "output" / "report.json"
 CONTROL_ROOT = Path(os.environ.get("NIGHT_TRADER_DASHBOARD_ROOT", ROOT / "output" / "dashboard"))
 LIVE_POLICY = Path(os.environ.get("NIGHT_TRADER_LIVE_ROOT", ROOT / "output" / "live-test")) / "policy.json"
@@ -577,7 +578,7 @@ async def daily_history_diagnostic(request: Request):
     end = min(datetime.now(IST).date() - timedelta(days=1),
               DEFAULT_HOLDOUT_FROM - timedelta(days=1))
     if request.url.path.endswith("/minute-history-diagnostic"):
-        from live_execution import NSE_CALENDAR
+        from backend.core.market_time import NSE_CALENDAR
         while not NSE_CALENDAR.is_trading_day(end):
             end -= timedelta(days=1)
         try:

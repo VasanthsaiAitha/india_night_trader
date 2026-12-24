@@ -16,3 +16,4 @@
 | Live risk and execution | `live_execution.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
 | Journal and accounting | `live_execution.py`, `accounting.py` | SQLite ledger and statement reconciliation | `Journal`, `estimate_charges` |
 | Dashboard | `dashboard/src/main.tsx` | UI composition | `App` |
+| Shared foundations | `backend/core/` | Paths, exchange calendar, atomic writes and money conversion | `ROOT`, `NSE_CALENDAR`, `atomic_write`, `paise` |

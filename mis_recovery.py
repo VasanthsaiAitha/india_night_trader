@@ -4,7 +4,8 @@ import re
 from datetime import datetime
 
 from kotak_live import LiveCheckError, amount, trade_summary
-from live_execution import EXTERNAL_EXIT_PREFIX, IST, TERMINAL, stamp
+from backend.core.market_time import IST, stamp
+from live_execution import EXTERNAL_EXIT_PREFIX, TERMINAL
 
 
 def broker_time(value):

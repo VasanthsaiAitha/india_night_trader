@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from accounting import estimate_charges
-from live_execution import NSE_CALENDAR, current_trading_date, MIS_BROKER_CUTOFF
+from backend.core.market_time import NSE_CALENDAR, current_trading_date, MIS_BROKER_CUTOFF
 from market_data_cache import (
     Candle,
     HistoricalCache,
@@ -49,7 +49,7 @@ from market_data_cache import (
     _session_bounds,
     paise,
 )
-from night_trader import IST
+from backend.core.market_time import IST
 from strategy import Signal, Strategy, load_strategy
 
 # Side mapping for the NSE charge estimator, which accepts "B"/"S" (not "BUY"/"SELL").

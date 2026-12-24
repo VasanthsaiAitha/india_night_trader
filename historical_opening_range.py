@@ -7,7 +7,9 @@ from datetime import date, datetime
 from html import escape
 from pathlib import Path
 
-from night_trader import IST, ROOT, clock, timestamp
+from backend.core.market_time import IST, timestamp
+from backend.core.paths import ROOT
+from night_trader import clock
 from opening_range import MINUTE, OPENING_MINUTES, WATCHLIST, candle, replay_frames
 
 SESSION_COUNT = 20

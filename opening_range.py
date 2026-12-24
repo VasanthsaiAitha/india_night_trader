@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from night_trader import IST, ROOT, PaperEngine, clock, paise, timestamp, validate_config
+from backend.core.market_time import IST, timestamp
+from backend.core.money import paise
+from backend.core.paths import ROOT
+from night_trader import PaperEngine, clock, validate_config
 
 WATCHLIST = ("TRIDENT", "YESBANK", "HCC")
 MINUTE = timedelta(minutes=1)

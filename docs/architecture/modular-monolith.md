@@ -22,3 +22,9 @@ The flat Python source tree shares calendar rules through `live_execution.py` an
 - TypeScript and the Vite production build passed using the installed lockfile versions copied into the isolated worktree after offline npm installation reported a cache miss.
 - Playwright started loopback servers with disposable state. Sandboxed Edge exited during launch. Outside the sandbox, the six-worker run passed 15 tests and timed out on five. The one-worker retry passed all 20 tests.
 - Windows process inspection found test processes and no matching separate application process at the time of inspection.
+
+## Shared foundations
+
+`backend/core/paths.py` anchors checkout-relative defaults at the repository root. Existing working-directory-relative arguments and environment overrides retain their original resolution. Dedicated core modules own clock and calendar values, paise conversion and atomic file publication. Both execution modes and research can import these without depending on an execution engine.
+
+The targeted backend suite passed 133 tests covering PAPER engine, file interruptions, supervised execution and market cache.

@@ -38,14 +38,16 @@ from pathlib import Path
 from threading import Event, RLock, Thread
 from typing import Mapping, Optional, Sequence
 
-from live_execution import IST, MIS_BROKER_CUTOFF
+from backend.core.market_time import IST, MIS_BROKER_CUTOFF
 from live_market_data import (
     LIVE_MINUTE_SOURCE,
     LIVE_QUOTE_SOURCE,
     KotakReadOnlyMarketData,
 )
 from market_data_cache import HistoricalCache, SESSION_CLOSE
-from night_trader import ROOT, atomic_write, canonical, clock as parse_time, validate_config
+from backend.core.file_io import atomic_write, canonical
+from backend.core.paths import ROOT
+from night_trader import clock as parse_time, validate_config
 from paper_session import SessionConflict
 from paper_strategy_bridge import (
     ENTRY_WINDOW_END,

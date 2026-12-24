@@ -6,7 +6,10 @@ from datetime import datetime
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
-from night_trader import IST, UTC, atomic_write, clock, main, paise, validate_config
+from backend.core.market_time import IST, UTC
+from backend.core.file_io import atomic_write
+from backend.core.money import paise
+from night_trader import clock, main, validate_config
 
 
 log = logging.getLogger(__name__)

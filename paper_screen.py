@@ -4,7 +4,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from night_trader import timestamp, paise
+from backend.core.market_time import timestamp
+from backend.core.money import paise
 
 
 def screen(snapshot, now, cap="25", budget="200", spread_bps=50, age=30):

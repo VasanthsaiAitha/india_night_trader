@@ -11,38 +11,14 @@ import hashlib
 import json
 import sqlite3
 import sys
-import tempfile
 import time
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import datetime, timedelta
 from pathlib import Path
 
-IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-UTC = timezone.utc
-ROOT = Path(__file__).resolve().parent
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def timestamp(value):
-    if not isinstance(value, str):
-        raise ValueError("A timestamp must be an ISO-8601 string with a UTC offset")
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if result.tzinfo is None:
-        raise ValueError("Timestamps require a UTC offset, e.g. +05:30")
-    return result.astimezone(UTC)
-
-
-def paise(value):
-    try:
-        result = Decimal(str(value))
-    except InvalidOperation as exc:
-        raise ValueError("Invalid rupee amount") from exc
-    if not result.is_finite() or result < 0 or result > Decimal("1000000000"):
-        raise ValueError("Amounts must be finite, nonnegative, and at most INR 1 billion")
-    return int((result * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+from backend.core.file_io import atomic_write, canonical, retry_windows_file_access
+from backend.core.market_time import IST, UTC, timestamp
+from backend.core.money import paise
+from backend.core.paths import ROOT
 
 
 def positive_int(value, label):
@@ -441,36 +417,6 @@ class PaperEngine:
         payload = canonical(data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
         atomic_write(output / "report.html", template.replace("__REPORT_DATA__", payload))
         return data
-
-
-def retry_windows_file_access(operation):
-    # A Windows file handle may briefly deny access or replacement.
-    retry_delays = (0.01, 0.02, 0.04, 0.08, 0.16, 0.25)
-    for attempt in range(len(retry_delays) + 1):
-        try:
-            return operation()
-        except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == len(retry_delays):
-                raise
-            time.sleep(retry_delays[attempt])
-
-
-def atomic_write(path, contents):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(contents)
-        retry_windows_file_access(lambda: temporary.replace(path))
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                # Preserve the publication error if the temporary file is also locked.
-                pass
 
 
 def main(argv=None, *, stop_event=None):

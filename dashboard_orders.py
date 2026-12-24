@@ -9,7 +9,8 @@ from datetime import datetime, timedelta
 
 from accounting import estimate_charges
 from kotak_live import LiveCheckError, amount
-from live_execution import IST, NSE_CALENDAR, Mode, Policy, SupervisedExecution
+from backend.core.market_time import IST, NSE_CALENDAR
+from live_execution import Mode, Policy, SupervisedExecution
 
 
 def writes_enabled():

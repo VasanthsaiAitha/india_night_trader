@@ -14,7 +14,8 @@ from pathlib import Path
 from kotak_live import KotakGateway, LiveCheckError, amount
 from kotak_quote_check import QuoteCheckError, check_rest_depth, local_credential, secret
 from kotak_session import KotakSession
-from live_execution import IST, LIVE_DB, Journal, Mode, Policy, SupervisedExecution
+from backend.core.market_time import IST
+from live_execution import LIVE_DB, Journal, Mode, Policy, SupervisedExecution
 
 
 COMMANDS = (

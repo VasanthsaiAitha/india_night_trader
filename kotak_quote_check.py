@@ -10,8 +10,10 @@ from datetime import datetime, timezone
 from getpass import GetPassWarning, getpass
 from pathlib import Path
 
+from backend.core.paths import ROOT
 
-LOG_PATH = Path(__file__).resolve().parent / "output" / "kotak_quote_check.log"
+
+LOG_PATH = ROOT / "output" / "kotak_quote_check.log"
 
 
 class QuoteCheckError(Exception):
@@ -26,7 +28,7 @@ def secret(prompt):
     return value
 
 
-def local_credential(key, prompt, path=Path(__file__).resolve().with_name(".env"), *, allow_prompt=True):
+def local_credential(key, prompt, path=ROOT / ".env", *, allow_prompt=True):
     if path.is_file():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             name, _, value = line.partition("=")

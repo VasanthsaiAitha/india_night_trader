@@ -38,7 +38,7 @@ from market_data_cache import (
     current_trading_date,
     paise,
 )
-from night_trader import IST
+from backend.core.market_time import IST
 
 DEFAULT_SHORTLIST_PATH = Path("output/market-data/shortlist.json")
 

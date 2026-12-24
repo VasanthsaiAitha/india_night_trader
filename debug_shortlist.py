@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tests.test_market_ranking import FakeCache, make_candles
 from market_ranking import MarketRanker, DEFAULT_CONFIG
 from market_data_cache import Candle
-from night_trader import paise
+from backend.core.money import paise
 
 
 def main():

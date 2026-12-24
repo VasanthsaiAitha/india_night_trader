@@ -33,7 +33,7 @@ from typing import Mapping, Optional, Sequence
 
 from accounting import estimate_charges
 from historical_dashboard import SOURCE as HISTORY_SOURCE, expected_bars
-from live_execution import IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, NSE_CALENDAR, current_trading_date
+from backend.core.market_time import IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, NSE_CALENDAR, current_trading_date
 from market_data_cache import (
     Candle,
     HistoricalCache,

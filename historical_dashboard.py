@@ -23,7 +23,7 @@ from threading import Lock, Thread
 from backtest import DEFAULT_HOLDOUT_FROM
 from compare_strategies import compare_strategies
 from kotak_live import LiveCheckError
-from live_execution import IST, NSE_CALENDAR
+from backend.core.market_time import IST, NSE_CALENDAR
 from market_data_cache import HistoricalCache, PRICE_UNIT_RUPEES, _session_bounds
 from market_ranking import DEFAULT_CONFIG, MarketRanker
 

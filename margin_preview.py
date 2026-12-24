@@ -5,7 +5,8 @@ import sqlite3
 from accounting import estimate_charges
 from kotak_live import LiveCheckError, amount
 from kotak_quote_check import QuoteCheckError, read_rest_depth
-from live_execution import IST, reconcile_verified_cash
+from backend.core.market_time import IST
+from live_execution import reconcile_verified_cash
 
 
 def _parse_rupees(raw, label):

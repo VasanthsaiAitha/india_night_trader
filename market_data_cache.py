@@ -42,8 +42,11 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
-from night_trader import IST, ROOT, atomic_write, paise, timestamp
-from live_execution import NSE_CALENDAR, current_trading_date
+from backend.core.market_time import IST, timestamp
+from backend.core.file_io import atomic_write
+from backend.core.money import paise
+from backend.core.paths import ROOT
+from backend.core.market_time import NSE_CALENDAR, current_trading_date
 
 DEFAULT_CACHE_PATH = ROOT / "output" / "market-data" / "historical_cache.sqlite3"
 DISCOVERY_DIR = ROOT / "output" / "discovery"
@@ -1262,7 +1265,7 @@ class HistoricalCache:
 
         if master_path is None:
             # Find the most recent master file in output/discovery/
-            discovery_dir = Path(__file__).resolve().parent / "output" / "discovery"
+            discovery_dir = ROOT / "output" / "discovery"
             if not discovery_dir.exists():
                 raise FileNotFoundError(
                     "No cached NSE master available. Run discovery first to fetch the master."

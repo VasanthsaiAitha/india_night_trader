@@ -5,6 +5,8 @@ from email.utils import parsedate_to_datetime
 import os
 import re
 from pathlib import Path
+
+from backend.core.paths import ROOT
 import base64
 import json
 import sqlite3
@@ -13,7 +15,7 @@ from datetime import datetime, timezone
 from threading import RLock
 
 from kotak_live import KotakGateway, LiveCheckError
-from live_execution import stamp, utc_now
+from backend.core.market_time import stamp, utc_now
 
 
 def historical_response_metadata(body, http_status, retry_after):
@@ -182,7 +184,7 @@ class BrokerRequests:
                     self.health[method] = state
                     if method in {"whatsmyip", "quotes"} and (state != "responding" or previous != state):
                         try:
-                            path = Path(__file__).resolve().parent / "output/broker-health.jsonl"
+                            path = ROOT / "output/broker-health.jsonl"
                             with path.open("a", encoding="utf8") as stream:
                                 stream.write(json.dumps(dict(at=datetime.now(timezone.utc).isoformat(),
                                     source=type(self).__name__, method=method, attempt=attempt+1,
@@ -381,7 +383,7 @@ class KotakSession(BrokerRequests):
                     if self.http == 200 and isinstance(result, dict):
                         diag = self.historical_diagnostic
                         try:
-                            path = Path(__file__).resolve().parent / "output/live-test/historical_debug.json"
+                            path = ROOT / "output/live-test/historical_debug.json"
                             path.parent.mkdir(parents=True, exist_ok=True)
                             entry = dict(
                                 at=datetime.now(timezone.utc).isoformat(),
@@ -409,7 +411,7 @@ class KotakSession(BrokerRequests):
                 trace, self._limits_trace = self._limits_trace, None
                 if trace is not None:
                     try:
-                        path = Path(__file__).resolve().parent / "output/live-test/limits_debug.json"
+                        path = ROOT / "output/live-test/limits_debug.json"
                         data = dict(at=datetime.now(timezone.utc).isoformat(), transport=trace, sdk=limits_safe(result))
                         tmp = path.with_suffix(".tmp")
                         tmp.write_text(json.dumps(data), encoding="utf-8")

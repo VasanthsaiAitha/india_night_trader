@@ -9,9 +9,11 @@ from threading import Lock
 
 from kotak_live import LiveCheckError, amount
 from kotak_session import KotakSession
-from live_execution import IST, UTC, Mode, Policy, SupervisedExecution, verified_cash, reconcile_verified_cash, current_trading_date, NSE_CALENDAR, SessionConfig, BrokerEligibility
+from backend.core.market_time import IST, UTC, current_trading_date, NSE_CALENDAR
+from live_execution import Mode, Policy, SupervisedExecution, verified_cash, reconcile_verified_cash, SessionConfig, BrokerEligibility
 from live_test import authenticate
-from night_trader import atomic_write, validate_config
+from backend.core.file_io import atomic_write
+from night_trader import validate_config
 from paper_session import PaperSession, SessionConflict
 from paper_strategy_bridge import strategy_enabled, validate_strategy_config
 from paper_strategy_controller import StrategyPaperSessionController

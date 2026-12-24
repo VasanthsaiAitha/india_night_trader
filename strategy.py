@@ -29,7 +29,7 @@ from market_data_cache import (
     SESSION_CLOSE,
     SESSION_OPEN,
 )
-from night_trader import IST
+from backend.core.market_time import IST
 
 
 @dataclass(frozen=True)

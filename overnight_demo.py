@@ -7,7 +7,9 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from night_trader import IST, ROOT, PaperEngine, timestamp
+from backend.core.market_time import IST, timestamp
+from backend.core.paths import ROOT
+from night_trader import PaperEngine
 
 
 def wait_until(when):

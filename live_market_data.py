@@ -22,7 +22,7 @@ from typing import Callable, Mapping, Optional, Sequence
 
 import httpx
 
-from live_execution import IST
+from backend.core.market_time import IST
 from market_data_cache import (
     Candle,
     _normalize_candle,

@@ -10,13 +10,16 @@ from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+
+from backend.core.paths import ROOT
 from urllib.parse import urlsplit
 
 import httpx
 from accounting import estimate_charges
 from kotak_session import BrokerRequests
-from live_execution import IST
-from night_trader import atomic_write, timestamp
+from backend.core.market_time import IST
+from backend.core.market_time import timestamp
+from backend.core.file_io import atomic_write
 from paper_screen import screen
 
 
@@ -125,7 +128,7 @@ class Discovery(BrokerRequests):
         return getattr(self.client, method)(**kwargs)
 
     def load(self, day):
-        path = Path(__file__).resolve().parent / "output/discovery" / (day+".json")
+        path = ROOT / "output/discovery" / (day+".json")
         if path.exists():
             data = json.loads(path.read_text(encoding="utf8"))
         else:
