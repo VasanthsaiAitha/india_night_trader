@@ -1,0 +1,50 @@
+{
+  "mode": "paper",
+  "currency": "INR",
+  "data_label": "external",
+  "starting_cash_inr": 100000,
+  "max_position_inr": 25000,
+  "risk_per_entry_inr": 1000,
+  "daily_loss_inr": 2000,
+  "max_entries_per_day": 5,
+  "max_quote_age_seconds": 60,
+  "max_spread_bps": 50,
+  "fee_bps": 10,
+  "fixed_fee_inr": 0,
+  "slippage_bps": 5,
+  "sessions": {
+    "2026-12-28": {
+      "open": "09:15",
+      "entries_until": "14:30",
+      "exit_after": "15:05",
+      "close": "15:30"
+    }
+  },
+  "rules": {},
+  "strategy": {
+    "enabled": true,
+    "strategies": [
+      "opening_range",
+      "momentum",
+      "vwap"
+    ],
+    "max_concurrent_positions": 2,
+    "signal_mode": "live",
+    "live_symbols": [
+      "RELIANCE-EQ",
+      "HDFCBANK-EQ",
+      "ICICIBANK-EQ",
+      "INFY-EQ",
+      "TCS-EQ",
+      "SBIN-EQ",
+      "BHARTIARTL-EQ",
+      "ITC-EQ",
+      "LT-EQ",
+      "AXISBANK-EQ",
+      "KOTAKBANK-EQ",
+      "HINDUNILVR-EQ",
+      "SUNPHARMA-EQ",
+      "MARUTI-EQ"
+    ]
+  }
+}

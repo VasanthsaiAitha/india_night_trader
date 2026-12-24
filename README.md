@@ -103,3 +103,7 @@ Intraday historical comparisons require a dated NSE master captured before repla
 ## Dashboard MIS buy confirmation
 
 Supervised dashboard MIS confirmation uses one fresh broker IP verification after order checks.
+
+## Full-day prospective PAPER session
+
+Use the [Windows runbook](docs/guides/paper-full-day.md) for the dated launcher, read-only data and session reports.

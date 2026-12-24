@@ -606,6 +606,12 @@ class StrategyControllerTests(unittest.TestCase):
                 self.assertGreaterEqual(exit_state["exit_fills"], 1)
                 self.assertIn("simulated exit fills observed", exit_state["detail"])
                 broker.assert_not_called()
+                clock.set(datetime(2026, 12, 15, 15, 14, 45, tzinfo=IST))
+                wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and r["strategy"]["verification"]["market_data"]["last_quote_accepted_at"]
+                    == clock().astimezone(timezone.utc).isoformat()
+                ), message="No fresh watchlist quote was accepted after the scheduled exit")
             finally:
                 controller.stop()
                 controller.close()

@@ -13,6 +13,7 @@ separate from historical replay and the research holdout.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from datetime import date, datetime, timezone
@@ -30,6 +31,7 @@ from market_data_cache import (
 )
 
 UTC = timezone.utc
+log = logging.getLogger(__name__)
 
 MINUTE_URL = "https://mis.kotaksecurities.com/market-data/1.0/historical/details"
 MINUTE_INTERVAL = "1min"
@@ -91,7 +93,11 @@ class KotakReadOnlyMarketData:
             wait = self._last_request_at + self._min_request_interval - now
             if wait > 0:
                 self._sleep(wait)
-        self._last_request_at = self._monotonic()
+        started = self._monotonic()
+        if self._last_request_at is not None:
+            log.debug("Read-only Kotak request spacing %.3fs (target %.3fs)",
+                      started - self._last_request_at, self._min_request_interval)
+        self._last_request_at = started
 
     def _start_cooldown(self, seconds: Optional[float] = None) -> None:
         wait = self._cooldown_seconds if seconds is None else max(1.0, float(seconds))

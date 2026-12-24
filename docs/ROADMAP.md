@@ -2,6 +2,8 @@
 
 ## Current gate
 
+The next full-close prospective PAPER run is prepared for December 28. Same-day master, startup, measured pacing and final results remain pending. Follow the [Windows runbook](guides/paper-full-day.md).
+
 Supervised MIS entry and exit have been verified with Kotak.
 
 1. **Verified:** Completed YESBANK CNC inventory verification (December 9). Zero holdings and zero CNC position.

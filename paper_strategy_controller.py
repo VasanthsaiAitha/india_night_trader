@@ -798,6 +798,7 @@ class StrategyPaperSessionController:
         close_time = min(parse_time(session_times["close"]), SESSION_CLOSE)
         entries_until = parse_time(session_times["entries_until"])
         exit_after = parse_time(session_times["exit_after"])
+        exit_deadline = datetime.combine(today, min(exit_after, MIS_BROKER_CUTOFF), IST)
         strategy_cfg = validate_strategy_config(config.get("strategy"))
         live_mode = strategy_cfg["signal_mode"] == "live"
         signal_date = today if live_mode else resolve_signal_date(today)
@@ -812,7 +813,8 @@ class StrategyPaperSessionController:
         last_scan_health = None
         last_health = self._last_health
         try:
-            cache = self.cache_factory()
+            if not live_mode:
+                cache = self.cache_factory()
             provider = None
             if live_mode:
                 provider = self.live_market_data or KotakReadOnlyMarketData()
@@ -920,6 +922,7 @@ class StrategyPaperSessionController:
 
                 open_symbols = list(session.decision_engine.open_positions)
                 if (live_mode and not scan_error and
+                        now < exit_deadline - timedelta(minutes=3) and
                         (last_live_scan_at is None or
                          (now - last_live_scan_at).total_seconds() >= self.live_scan_seconds)):
                     try:
@@ -939,7 +942,7 @@ class StrategyPaperSessionController:
                         continue
                     else:
                         self._scan_error = None
-                        last_live_scan_at = now
+                        last_live_scan_at = self._now()
                         self._record_scan(scan, now)
                         last_scan_health = (
                             f"Live scan for {today.isoformat()}: {scan.get('sampled_count', 0)} sampled, "
@@ -950,14 +953,25 @@ class StrategyPaperSessionController:
                         last_health = last_scan_health
                         self._last_health = last_health
                         open_symbols = list(session.decision_engine.open_positions)
+                now = self._now()
+                if now.date() != today or now.time() >= close_time:
+                    reached_close = True
+                    break
                 needed: list[str] = []
-                for symbol in [*open_symbols, *self._actionable_symbols(session)]:
+                actionable = self._actionable_symbols(session)
+                if live_mode and now >= exit_deadline:
+                    actionable = strategy_cfg.get("live_symbols") or actionable
+                for symbol in [*open_symbols, *actionable]:
                     if symbol not in needed:
                         needed.append(symbol)
                 paused = self.pause_file.exists()
                 if needed:
                     quote_needed_ever = True
                     raw_quotes, feed_error = self._fetch_quotes(needed, config, now)
+                    now = self._now()
+                    if now.date() != today or now.time() >= close_time:
+                        reached_close = True
+                        break
                     if feed_error:
                         last_health = f"Quote feed unavailable: {feed_error}"
                         self._last_health = last_health

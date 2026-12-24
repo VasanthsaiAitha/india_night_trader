@@ -1,5 +1,10 @@
 # Changelog
 
+## December 24, 2026 — Full-day PAPER launch preparation
+
+- Added a dated Windows launcher for December 28 with the existing 14-symbol watchlist and shared risk limits. Offline validation passed. Live startup remains pending.
+- Prospective live PAPER skips historical cache initialization, validates quotes against the clock after network calls, and continues watchlist quote monitoring after the exit deadline. The launcher logs actual read-only request spacing.
+
 ## December 24, 2026 — Prospective live PAPER validation with read-only consumer-key market data
 
 - **Explicit signal mode and read-only live provider (implemented, mock-tested):** `strategy.signal_mode` defaults to `historical`; `"live"` evaluates today's read-only `historical/details` 1-minute bars and `NeoAPI.quotes` snapshots using `NEO_CONSUMER_KEY` only (no sign-in, no order endpoints, no historical cache writes). Optional `strategy.live_symbols` bounds live scanning to at most 20 unique NSE EQ symbols; empty falls back to live current-master ranking. Live bars may be partial sessions; malformed, duplicate, wrong-date/out-of-session, stale or identity-mismatched data is rejected with explicit reasons. Default pacing is 6.5 seconds with HTTP 429 cooldown; 12 new mocked tests in `tests/test_live_market_data.py`.

@@ -2,6 +2,8 @@
 
 Supervised MIS entry and exit were verified with Kotak. Automated PAPER strategy sessions support historical replay (default, mock-tested) and a separate prospective live read-only validation path.
 
+The December 28 full-day PAPER configuration and Windows launcher passed offline validation. Live startup, current master validation, measured broker pacing and full-close evidence are pending. See the [full-day runbook](guides/paper-full-day.md).
+
 External order-change reconciliation, reusable-capital accounting and the historical coverage/minute-reconciliation investigations were completed on December 21. The strategy signal bridge connecting intelligent stock ranking, strategy signals (ORB, Momentum, VWAP) and the PAPER trading engine was implemented and mock-tested on December 23. On December 24 a bounded prospective live PAPER validation ran against real consumer-key read-only market data: Momentum and VWAP entry/exit were live-exercised, while opening-range entry/exit remain unverified and historical replay blockers remain. The application runs locally on Windows. PAPER is the default and LIVE_AUTO is disabled.
 
 As of December 24, 2026.
