@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from dashboard_backend import DashboardKotak, DashboardPaper
-from historical_dashboard import HistoricalJob, SOURCE as HISTORY_SOURCE, expected_bars
+from backend.market_data.historical import HistoricalJob, SOURCE as HISTORY_SOURCE, expected_bars
 from kotak_live import LiveCheckError
 from kotak_quote_check import QuoteCheckError
 from kotak_session import session_process_alive
@@ -341,9 +341,9 @@ def live_test_request_cancel(order_id: str, request: Request):
 @app.post("/api/dashboard/discovery")
 async def discover_paper(request: Request):
     require_dashboard(request)
-    from discovery import discovery
-    from market_ranking import rank_universe
-    from market_data_cache import HistoricalCache
+    from backend.market_data.discovery import discovery
+    from backend.market_data.ranking import rank_universe
+    from backend.market_data.cache import HistoricalCache
     payload = await dashboard_json(request, limit=256)
     try:
         # Rank the universe and set the shortlist on the singleton discovery.
@@ -418,8 +418,8 @@ async def strategy_intelligence(request: Request):
     """
     require_dashboard(request)
     from backtest import DEFAULT_HOLDOUT_FROM
-    from market_data_cache import HistoricalCache, _session_bounds
-    from market_ranking import MarketRanker, DEFAULT_CONFIG
+    from backend.market_data.cache import HistoricalCache, _session_bounds
+    from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG
     from strategy import load_strategy, list_strategies
     from accounting import estimate_charges
 
@@ -558,7 +558,7 @@ async def daily_history_diagnostic(request: Request):
     service = request.app.state.dashboard_kotak
 
     # Look up 20MICRONS-EQ in the instrument master.
-    from market_data_cache import HistoricalCache
+    from backend.market_data.cache import HistoricalCache
     from backtest import DEFAULT_HOLDOUT_FROM
     try:
         instruments = HistoricalCache.load_nse_instruments()

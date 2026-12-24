@@ -21,7 +21,7 @@ class HistoricalPilotTests(unittest.TestCase):
                 '{"instruments":{"1":{"symbol":"HIST-EQ"}}}', encoding="utf8")
             (folder / "2026-11-20.json").write_text(
                 '{"instruments":{"2":{"symbol":"NEW-EQ"}}}', encoding="utf8")
-            with patch("market_data_cache.__file__", str(Path(root) / "market_data_cache.py")):
+            with patch("backend.market_data.cache.ROOT", Path(root)):
                 self.assertEqual(list(HistoricalCache.load_nse_instruments(as_of=date(2026, 11, 19))), ["1"])
                 self.assertEqual(list(HistoricalCache.load_nse_instruments()), ["2"])
                 with self.assertRaises(FileNotFoundError):

@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Sequence
 
-from market_data_cache import (
+from backend.market_data.cache import (
     Candle,
     HistoricalCache,
     SESSION_CLOSE,
@@ -217,7 +217,7 @@ class MomentumStrategy(Strategy):
         self.rsi_oversold = rsi_oversold
 
     def indicators(self, candles: Sequence[Candle]) -> dict:
-        from market_data_cache import HistoricalCache
+        from backend.market_data.cache import HistoricalCache
         return {
             "ema": HistoricalCache.ema(candles, window=self.ema_window),
             "rsi": HistoricalCache.rsi(candles, window=self.rsi_window),
@@ -299,7 +299,7 @@ class VWAPStrategy(Strategy):
         self.rsi_oversold = rsi_oversold
 
     def indicators(self, candles: Sequence[Candle]) -> dict:
-        from market_data_cache import HistoricalCache
+        from backend.market_data.cache import HistoricalCache
         # VWAP resets each session; use the most recent session's VWAP.
         vwap = None
         if candles:

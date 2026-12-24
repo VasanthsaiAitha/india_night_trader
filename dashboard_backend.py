@@ -176,8 +176,8 @@ class DashboardKotak:
         validation checks pass. Sends one series request. Preserves
         the December 4 holdout.
         """
-        from historical_dashboard import broker_rows, expected_bars, SOURCE
-        from market_data_cache import HistoricalCache, _normalize_candle
+        from backend.market_data.historical import broker_rows, expected_bars, SOURCE
+        from backend.market_data.cache import HistoricalCache, _normalize_candle
 
         # Enforce holdout: never request candles at or after the cutoff.
         from backtest import DEFAULT_HOLDOUT_FROM

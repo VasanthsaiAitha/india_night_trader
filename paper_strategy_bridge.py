@@ -32,9 +32,9 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from accounting import estimate_charges
-from historical_dashboard import SOURCE as HISTORY_SOURCE, expected_bars
+from backend.market_data.historical import SOURCE as HISTORY_SOURCE, expected_bars
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, NSE_CALENDAR, current_trading_date
-from market_data_cache import (
+from backend.market_data.cache import (
     Candle,
     HistoricalCache,
     SESSION_CLOSE,
@@ -42,7 +42,7 @@ from market_data_cache import (
     _session_bounds,
     _valid_ohlc,
 )
-from market_ranking import MarketRanker, DEFAULT_CONFIG as RANKING_DEFAULT_CONFIG
+from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG as RANKING_DEFAULT_CONFIG
 from strategy import Signal, load_strategy, list_strategies
 
 logger = logging.getLogger(__name__)

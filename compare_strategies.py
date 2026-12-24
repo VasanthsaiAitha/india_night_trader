@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from backtest import Backtester, DEFAULT_HOLDOUT_FROM
-from market_data_cache import HistoricalCache
+from backend.market_data.cache import HistoricalCache
 from strategy import load_strategy, list_strategies
 
 

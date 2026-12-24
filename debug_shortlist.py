@@ -7,8 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tests.test_market_ranking import FakeCache, make_candles
-from market_ranking import MarketRanker, DEFAULT_CONFIG
-from market_data_cache import Candle
+from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG
+from backend.market_data.cache import Candle
 from backend.core.money import paise
 
 
