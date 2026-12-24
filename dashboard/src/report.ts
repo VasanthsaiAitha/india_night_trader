@@ -17,6 +17,8 @@ export type StrategyCandidate = {
   rank?: number;
   score?: number;
   price_inr?: number | null;
+  data_source?: string;
+  provenance?: Record<string, unknown>;
   selection_reason?: string;
   rejection_reason?: string | null;
   failures?: string[];
@@ -29,10 +31,15 @@ export type StrategyCandidate = {
 
 export type StrategyScan = {
   as_of?: string;
+  signal_mode?: string;
   data_source?: string;
+  selection_source?: string;
   universe_size?: number;
+  master_size?: number;
   screened_count?: number;
   shortlist_size?: number;
+  sampled_count?: number;
+  sampled_symbols?: string[];
   candidate_limit?: number;
   evaluated_count?: number;
   rejected_count?: number;
@@ -40,6 +47,68 @@ export type StrategyScan = {
   rejected_by_reason?: Record<string, number>;
   rejected_sample?: { symbol?: string; reason?: string }[];
   rejected_truncated?: number;
+};
+
+export type StrategyVerificationStrategy = {
+  signal?: string;
+  actionable_signal?: string;
+  entry?: string;
+  exit?: string;
+  evaluations?: number;
+  side_counts?: Record<string, number>;
+  last_signal?: StrategySignal | null;
+  last_rejection?: string | null;
+  entry_fills?: number;
+  exit_fills?: number;
+  observed_bars?: number;
+  data_source?: string | null;
+  last_observed_at?: string | null;
+  detail?: string;
+};
+
+export type StrategyVerificationSymbol = {
+  source?: string | null;
+  observed_at?: string | null;
+  bar_count?: number | null;
+  first_bar_at?: string | null;
+  last_bar_at?: string | null;
+  first_close_inr?: number | null;
+  last_close_inr?: number | null;
+  high_inr?: number | null;
+  low_inr?: number | null;
+  volume?: number | null;
+  skipped_rows?: number | null;
+  rejected_provider_bars?: number | null;
+  rejection_reason?: string | null;
+  error?: string | null;
+  cache_written?: boolean;
+  holdout_touched?: boolean;
+};
+
+export type StrategyVerification = {
+  scope?: string;
+  paper_only?: boolean;
+  live_auto_enabled?: boolean;
+  real_orders_submitted?: number;
+  signal_mode?: string;
+  evaluated_at?: string;
+  historical_cache_written?: boolean;
+  holdout_touched?: boolean;
+  market_data?: {
+    minute_sources?: string[];
+    quote_source?: string;
+    last_quote_accepted_at?: string | null;
+    symbols?: Record<string, StrategyVerificationSymbol>;
+  };
+  strategies?: Record<string, StrategyVerificationStrategy>;
+  summary?: {
+    signal_verified?: string[];
+    actionable_signal_verified?: string[];
+    entry_verified?: string[];
+    exit_verified?: string[];
+    all_strategies_entry_exit_verified?: boolean;
+  };
+  disclosures?: string[];
 };
 
 export type StrategyPerformance = {
@@ -64,11 +133,15 @@ export type StrategyReport = {
   as_of?: string;
   signal_date?: string;
   session_date?: string;
+  signal_mode?: string;
+  data_source?: string;
+  quote_source?: string;
   strategies?: string[];
   scan?: StrategyScan | null;
   scan_error?: string | null;
   performance?: StrategyPerformance | null;
   rejections?: string[];
+  verification?: StrategyVerification;
 };
 
 export type Report = {
@@ -109,6 +182,16 @@ export function isPaperReport(value: unknown): value is Report {
         (strategy.performance !== undefined && strategy.performance !== null && !isRecord(strategy.performance)) ||
         (strategy.rejections !== undefined &&
           (!Array.isArray(strategy.rejections) || !strategy.rejections.every(item => typeof item === 'string'))) ||
+        (strategy.signal_mode !== undefined && typeof strategy.signal_mode !== 'string') ||
+        (strategy.data_source !== undefined && typeof strategy.data_source !== 'string') ||
+        (strategy.quote_source !== undefined && typeof strategy.quote_source !== 'string') ||
+        (strategy.verification !== undefined && (
+          !isRecord(strategy.verification) ||
+          (strategy.verification.strategies !== undefined &&
+            !isRecord(strategy.verification.strategies)) ||
+          (strategy.verification.summary !== undefined &&
+            !isRecord(strategy.verification.summary))
+        )) ||
         (strategy.strategies !== undefined &&
           (!Array.isArray(strategy.strategies) || !strategy.strategies.every(item => typeof item === 'string')))) {
       return false;

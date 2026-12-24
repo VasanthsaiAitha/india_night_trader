@@ -339,6 +339,7 @@ class TestStrategyConfig(unittest.TestCase):
             "enabled": False,
             "strategies": ["opening_range", "momentum", "vwap"],
             "max_concurrent_positions": 1,
+            "signal_mode": "historical",
         })
         cleaned = validate_strategy_config({
             "enabled": True,
@@ -349,6 +350,21 @@ class TestStrategyConfig(unittest.TestCase):
             "enabled": True,
             "strategies": ["momentum", "vwap"],
             "max_concurrent_positions": 3,
+            "signal_mode": "historical",
+        })
+        live = validate_strategy_config({
+            "enabled": True,
+            "strategies": ["opening_range", "momentum", "vwap"],
+            "max_concurrent_positions": 2,
+            "signal_mode": "live",
+            "live_symbols": ["TEST-EQ", "RELIANCE-EQ"],
+        })
+        self.assertEqual(live, {
+            "enabled": True,
+            "strategies": ["opening_range", "momentum", "vwap"],
+            "max_concurrent_positions": 2,
+            "signal_mode": "live",
+            "live_symbols": ["TEST-EQ", "RELIANCE-EQ"],
         })
 
     def test_validate_strategy_config_rejects_invalid_values(self):
@@ -363,6 +379,13 @@ class TestStrategyConfig(unittest.TestCase):
             {"enabled": True, "max_concurrent_positions": 0},
             {"enabled": True, "max_concurrent_positions": 101},
             {"enabled": True, "extra": 1},
+            {"enabled": True, "signal_mode": "intraday"},
+            {"enabled": True, "signal_mode": "historical", "live_symbols": ["TEST-EQ"]},
+            {"enabled": True, "signal_mode": "live", "live_symbols": ["bad symbol"]},
+            {"enabled": True, "signal_mode": "live", "live_symbols": ["TEST-EQ", "TEST-EQ"]},
+            {"enabled": True, "signal_mode": "live",
+             "live_symbols": [f"SYM{i}-EQ" for i in range(21)]},
+            {"enabled": True, "signal_mode": "live", "live_symbols": "TEST-EQ"},
         ]
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -1206,6 +1229,94 @@ class TestPaperStrategySession(unittest.TestCase):
         )
         self.assertEqual(result["fills"], [])
         self.assertEqual(result["open_positions"], 0)
+
+
+class TestLiveSignalFeed(unittest.TestCase):
+    def test_live_watchlist_evaluates_todays_bars_without_cache(self):
+        cache = FakeCache(minute=[])  # proves live mode never needs cached minute bars
+        calls = []
+
+        def live_candles(symbol, token, trade_date):
+            calls.append((symbol, token, trade_date))
+            bars = minute_candles(symbol, token, trade_date)
+            return bars, {
+                "source": "test_live_read_only",
+                "observed_at": "2026-12-15T04:30:00+00:00",
+                "trade_date": trade_date.isoformat(),
+                "bar_count": len(bars),
+                "skipped_rows": 0,
+                "cache_written": False,
+                "holdout_touched": False,
+            }
+
+        feed = StrategySignalFeed(
+            cache,
+            instruments_fixture(),
+            strategies=["opening_range", "momentum", "vwap"],
+            as_of=SESSION_DATE,
+            signal_mode="live",
+            live_candles=live_candles,
+            live_symbols=[SYMBOL],
+        )
+        scan = feed.scan()
+        self.assertEqual(calls, [(SYMBOL, TOKEN, SESSION_DATE)])
+        self.assertEqual(scan["signal_mode"], "live")
+        self.assertEqual(scan["data_source"], "live_read_only")
+        self.assertEqual(scan["selection_source"], "live_watchlist")
+        self.assertEqual(scan["as_of"], SESSION_DATE.isoformat())
+        self.assertEqual(scan["sampled_symbols"], [SYMBOL])
+        self.assertEqual(scan["evaluated_count"], 1)
+        candidate = scan["candidates"][0]
+        self.assertIsNone(candidate["rejection_reason"])
+        self.assertEqual(candidate["data_source"], "test_live_read_only")
+        self.assertEqual(candidate["candle_count"], 375)
+        self.assertEqual(candidate["expected_bars"], 0)
+        self.assertFalse(candidate["provenance"]["cache_written"])
+        self.assertFalse(candidate["provenance"]["holdout_touched"])
+        signals = {item["strategy"]: item["side"] for item in candidate["signals"]}
+        self.assertEqual(signals, {
+            "opening_range": "BUY", "momentum": "BUY", "vwap": "HOLD",
+        })
+
+    def test_live_provider_failure_is_recorded_without_fabricated_signals(self):
+        def failing(symbol, token, trade_date):
+            raise RuntimeError("rate limited")
+
+        feed = StrategySignalFeed(
+            FakeCache(minute=[]), instruments_fixture(), as_of=SESSION_DATE,
+            signal_mode="live", live_candles=failing, live_symbols=[SYMBOL],
+        )
+        scan = feed.scan()
+        candidate = scan["candidates"][0]
+        self.assertEqual(candidate["signals"], [])
+        self.assertIn("Live market data unavailable", candidate["rejection_reason"])
+        self.assertEqual(candidate["data_source"], "live_unavailable")
+        self.assertEqual(candidate["candle_count"], 0)
+        self.assertFalse(candidate["provenance"]["cache_written"])
+        self.assertIn("rate limited", candidate["provenance"]["error"])
+
+    def test_live_short_history_returns_hold_without_rejection(self):
+        short = minute_candles(trade_date=SESSION_DATE)[:5]
+
+        feed = StrategySignalFeed(
+            FakeCache(minute=[]), instruments_fixture(), as_of=SESSION_DATE,
+            signal_mode="live",
+            live_candles=lambda symbol, token, day: (short, {"source": "test_live_read_only"}),
+            live_symbols=[SYMBOL],
+        )
+        scan = feed.scan()
+        candidate = scan["candidates"][0]
+        self.assertIsNone(candidate["rejection_reason"])
+        self.assertEqual(candidate["candle_count"], 5)
+        self.assertEqual({item["side"] for item in candidate["signals"]}, {"HOLD"})
+        self.assertTrue(all(item["reason"] for item in candidate["signals"]))
+
+    def test_live_configuration_requires_provider(self):
+        with self.assertRaisesRegex(ValueError, "live candle provider"):
+            StrategySignalFeed(
+                FakeCache(), instruments_fixture(), as_of=SESSION_DATE,
+                signal_mode="live", live_candles=None, live_symbols=[SYMBOL],
+            )
 
 
 class TestSafeguards(unittest.TestCase):

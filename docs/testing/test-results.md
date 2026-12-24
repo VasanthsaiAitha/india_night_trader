@@ -1,5 +1,18 @@
 # Test results
 
+## December 24, 2026 — Prospective live PAPER strategy validation
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **374 tests OK** (`python -m unittest discover -s tests -q`) |
+| Dashboard TypeScript and Vite production build | **Passed** (`tsc --noEmit && vite build`; 54 modules transformed) |
+| Playwright browser suite | **20 passed** (`npx playwright test --workers 1` in `dashboard`, 38.2s), including live setup/report specs in `strategy-session.spec.ts` |
+| Read-only live market-data provider (mocked) | **12 tests pass** in `tests/test_live_market_data.py`: consumer-key 1-minute fetch, 6.5s default pacing, HTTP 429 cooldown, quote identity/staleness/depth parsing, bar validation, no sign-in or cache writes. Related suites: `tests/test_paper_strategy_bridge.py` (47 tests) and `tests/test_paper_strategy_session.py` (15 tests). |
+| Live PAPER strategy run (read-only real data, simulated orders) | **Live-exercised, bounded and incomplete:** 14/14 watchlist symbols with 232 live 1-minute bars each at the final scan (09:15–13:06 IST), 14/14 validated quotes, 14 evaluated / 0 scan rejections. 5 simulated round trips (10 fills), all positions closed; Momentum and VWAP entry and exit verified, opening-range signal/actionable verified but **entry/exit unverified**. Modeled gross −₹126.13, fees ₹43.59, net −₹169.72. Outcome `incomplete` because the run was stopped at the 1,500-second bound before configured close. |
+| Live safeguards and cache boundary | Read-only consumer-key calls only; no broker sign-in, no order endpoints, no real orders, `LIVE_AUTO` disabled, PAPER default. Historical cache SHA-256 unchanged before/after (`253f60e6...e2e`, 1,298,432 bytes); `historical_cache_written=false`, `holdout_touched=false`. Live run used old 0.75s pacing and recorded 429/cooldown rejections; 6.5s default pacing is mock-tested only. |
+
+New and updated regressions are in `tests/test_live_market_data.py`, `tests/test_paper_strategy_bridge.py`, `tests/test_paper_strategy_session.py` and `dashboard/e2e/strategy-session.spec.ts`. Full live run details, fills, verification statuses, rejections and remaining unverified legs are in [strategy validation](strategy-validation.md). Historical replay blockers (3/9 sessions fail strict reconciliation, no complete 375-minute session, real-data comparison unverified) are unchanged.
+
 ## December 23, 2026 — Strategy signal bridge and second MIS round trip
 
 | Check | Result |

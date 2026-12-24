@@ -567,13 +567,15 @@ class DashboardPaper:
     """Persist browser settings and use a separate watcher directory for each revision."""
 
     def __init__(self, root, settings, broker_quotes, *, cache_factory=None,
-                 instruments=None, now_fn=None, poll_seconds=5.0):
+                 instruments=None, now_fn=None, poll_seconds=5.0,
+                 live_market_data=None):
         self.root, self.settings = root, settings
         self.broker_quotes = broker_quotes
         self.cache_factory = cache_factory
         self.instruments = instruments
         self.now_fn = now_fn
         self.poll_seconds = poll_seconds
+        self.live_market_data = live_market_data
         self.controller = None
         self.config = None
         self.lock = Lock()
@@ -592,7 +594,8 @@ class DashboardPaper:
         if strategy_enabled(config):
             self.controller = StrategyPaperSessionController(
                 path, output / "quotes.json", output, browser_config=config,
-                broker_quotes=self.broker_quotes, cache_factory=self.cache_factory,
+                broker_quotes=self.broker_quotes, live_market_data=self.live_market_data,
+                cache_factory=self.cache_factory,
                 instruments=self.instruments, now_fn=self.now_fn,
                 poll_seconds=self.poll_seconds,
             )

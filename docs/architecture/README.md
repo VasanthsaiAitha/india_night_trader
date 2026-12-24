@@ -12,6 +12,10 @@ Start with the [system overview and API map](system-overview.md). See the [docum
 - [Inventory and charges](accounting.md)
 - [Intraday controls](../guides/supervised-mis.md)
 
+### December 24, 2026 · Prospective live PAPER strategy validation
+
+`strategy.signal_mode` now separates historical cached replay (default) from explicit live read-only PAPER validation (`live`). `live_market_data.py` provides read-only consumer-key 1-minute bars and quotes with pacing/cooldown and no sign-in, order endpoints or cache writes. The controller, report and `/api/session` expose live data/quote sources, per-symbol provenance and per-strategy `signal`/`actionable_signal`/`entry`/`exit` verification; the dashboard adds live setup controls and verification views. The live run record, observed fills, unverified legs and historical replay blockers are documented in [strategy validation](../testing/strategy-validation.md). No real orders; LIVE_AUTO disabled; PAPER default.
+
 ### December 21, 2026 · Reconciliation, capital, coverage and minute diagnostics
 
 - External order changes are now detected during broker sync and stored as append-only, deduped `order_events` alongside an immutable original limit price; local and external actions stay distinct, and missing history is recorded as unavailable rather than invented. See [live execution](live-execution.md#external-order-change-reconciliation) and [database schema](database-schema.md).

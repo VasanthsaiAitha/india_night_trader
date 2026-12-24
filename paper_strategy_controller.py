@@ -6,9 +6,14 @@ is compatible with the existing PAPER report schema and dashboard.
 
 Safeguards
 ----------
-* PAPER only. Never imports a broker SDK and never submits real orders.
-* Signals use only complete cached minute sessions on a point-in-time date
-  (latest completed NSE session before today and before the research holdout).
+* PAPER only. Never imports an order SDK and never submits real orders.
+* ``strategy.signal_mode`` defaults to ``historical``: signals use only
+  complete cached minute sessions on a point-in-time date (latest completed
+  NSE session before today and before the research holdout).
+* ``strategy.signal_mode = "live"`` is an explicit prospective live PAPER
+  validation mode: signals evaluate today's read-only consumer-key Kotak
+  1-minute bars and read-only quotes without writing historical cache rows,
+  touching the holdout or depending on a signed-in/order session.
 * Quotes must be fresh, same-date, complete and uncrossed before any simulated
   fill; rejected quotes are recorded with an explicit reason.
 * Budget, position size, per-trade risk, daily loss and daily entry limits are
@@ -34,6 +39,11 @@ from threading import Event, RLock, Thread
 from typing import Mapping, Optional, Sequence
 
 from live_execution import IST, MIS_BROKER_CUTOFF
+from live_market_data import (
+    LIVE_MINUTE_SOURCE,
+    LIVE_QUOTE_SOURCE,
+    KotakReadOnlyMarketData,
+)
 from market_data_cache import HistoricalCache, SESSION_CLOSE
 from night_trader import ROOT, atomic_write, canonical, clock as parse_time, validate_config
 from paper_session import SessionConflict
@@ -77,10 +87,12 @@ class StrategyPaperSessionController:
         *,
         browser_config=None,
         broker_quotes=None,
+        live_market_data=None,
         cache_factory=None,
         instruments: Optional[Mapping[str, dict]] = None,
         now_fn=None,
         poll_seconds: float = 5.0,
+        live_scan_seconds: float = 60.0,
     ):
         self.config = Path(config)
         self.feed = Path(feed)
@@ -101,10 +113,12 @@ class StrategyPaperSessionController:
         self.error = None
         self.browser_config = browser_config
         self.broker_quotes = broker_quotes
+        self.live_market_data = live_market_data
         self.cache_factory = cache_factory or HistoricalCache
         self.instruments = dict(instruments) if instruments is not None else None
         self.now_fn = now_fn
         self.poll_seconds = max(0.05, float(poll_seconds))
+        self.live_scan_seconds = max(0.05, float(live_scan_seconds))
         self._snapshot: dict = {}
         self._config: Optional[dict] = None
         self._session: Optional[PaperStrategySession] = None
@@ -119,6 +133,17 @@ class StrategyPaperSessionController:
         self._last_health = "Strategy session has not started."
         self._last_quotes: dict[str, dict] = {}
         self._run_started_at: Optional[datetime] = None
+        self._signal_mode = "historical"
+        self._quote_source = "unset"
+        self._instruments: dict = {}
+        self._live_provider = None
+        self._observed_signals: dict[str, dict] = {}
+        self._evaluated_strategies: set[str] = set()
+        self._live_bars_seen: dict[str, int] = {}
+        self._last_quote_ok_at: Optional[str] = None
+        self._live_symbol_evidence: dict[str, dict] = {}
+        self._strategy_observations: dict[str, dict] = {}
+        self._live_bars_observed = 0
 
     # --------------------------------------------------------------- clock/io
     def _now(self) -> datetime:
@@ -199,7 +224,19 @@ class StrategyPaperSessionController:
             self._last_quotes = {}
             self._session = None
             self._run_started_at = now
+            self._signal_mode = strategy["signal_mode"]
+            self._quote_source = "unset"
+            self._instruments = {}
+            self._live_provider = None
+            self._observed_signals = {}
+            self._evaluated_strategies = set()
+            self._live_bars_seen = {}
+            self._last_quote_ok_at = None
+            self._live_symbol_evidence = {}
+            self._strategy_observations = {}
+            self._live_bars_observed = 0
             allocated = _money_paise(config["starting_cash_inr"])
+            live_mode = strategy["signal_mode"] == "live"
             self._snapshot = {
                 "capital": {
                     "allocated": allocated, "reserved": 0,
@@ -208,9 +245,13 @@ class StrategyPaperSessionController:
                 "strategy": {
                     "signal_as_of": None,
                     "session_date": now.date().isoformat(),
+                    "signal_mode": strategy["signal_mode"],
+                    "data_source": "live_read_only" if live_mode else "historical_cache",
+                    "quote_source": "unset",
                     "strategies": strategy["strategies"],
                     "scan": None,
                     "performance": None,
+                    "verification": None,
                     "rejections_count": 0,
                     "outcome": {
                         "status": "running",
@@ -271,9 +312,15 @@ class StrategyPaperSessionController:
             return None
         return {
             "as_of": self._scan.get("as_of"),
+            "signal_mode": self._scan.get("signal_mode", self._signal_mode),
+            "data_source": self._scan.get("data_source"),
+            "selection_source": self._scan.get("selection_source"),
             "universe_size": self._scan.get("universe_size"),
+            "master_size": self._scan.get("master_size"),
             "screened_count": self._scan.get("screened_count"),
             "shortlist_size": self._scan.get("shortlist_size"),
+            "sampled_count": self._scan.get("sampled_count"),
+            "sampled_symbols": list(self._scan.get("sampled_symbols") or []),
             "evaluated_count": self._scan.get("evaluated_count"),
             "rejected_count": self._scan.get("rejected_count"),
         }
@@ -289,10 +336,15 @@ class StrategyPaperSessionController:
         sample = rejected[:MAX_REPORTED_REJECTED]
         return {
             "as_of": self._scan.get("as_of"),
+            "signal_mode": self._scan.get("signal_mode", self._signal_mode),
             "data_source": self._scan.get("data_source"),
+            "selection_source": self._scan.get("selection_source"),
             "universe_size": self._scan.get("universe_size"),
+            "master_size": self._scan.get("master_size"),
             "screened_count": self._scan.get("screened_count"),
             "shortlist_size": self._scan.get("shortlist_size"),
+            "sampled_count": self._scan.get("sampled_count"),
+            "sampled_symbols": list(self._scan.get("sampled_symbols") or []),
             "candidate_limit": self._scan.get("candidate_limit"),
             "evaluated_count": self._scan.get("evaluated_count"),
             "rejected_count": self._scan.get("rejected_count"),
@@ -301,6 +353,145 @@ class StrategyPaperSessionController:
             "rejected_sample": sample,
             "rejected_truncated": max(0, len(rejected) - len(sample)),
             "config": self._scan.get("config"),
+        }
+
+    def _verification(self, session: PaperStrategySession) -> Optional[dict]:
+        """Live PAPER verification evidence, separate from historical replay.
+
+        A feature is marked ``verified`` only when the controller actually
+        observed it on this session's read-only live data. HOLD-only or
+        absent signals leave entry/exit explicitly ``unverified``.
+        """
+        if self._signal_mode != "live":
+            return None
+        engine = session.decision_engine
+        fills = list(engine.fills)
+        strategies: dict[str, dict] = {}
+        signal_verified: list[str] = []
+        actionable_verified: list[str] = []
+        entry_verified: list[str] = []
+        exit_verified: list[str] = []
+        for name in session.signal_feed.strategies:
+            rec = self._strategy_observations.get(name) or {}
+            evaluations = int(rec.get("successful_evaluations", 0))
+            sides = dict(rec.get("side_counts") or {})
+            actionable = int(sides.get("BUY", 0)) + int(sides.get("SELL", 0))
+            eval_ok = evaluations > 0 and int(rec.get("last_candle_count", 0)) > 0
+            strategy_fills = [fill for fill in fills if fill.get("strategy") == name]
+            entries = [fill for fill in strategy_fills if fill.get("side") == "BUY"]
+            exits = [fill for fill in strategy_fills if fill.get("side") == "SELL"]
+            last_rejection = next(
+                (item for item in reversed(self._rejections) if f" {name} " in item),
+                None,
+            )
+            signal_status = "verified" if eval_ok else "unverified"
+            if eval_ok:
+                signal_verified.append(name)
+            actionable_status = "verified" if actionable > 0 else "unverified"
+            if actionable > 0:
+                actionable_verified.append(name)
+            entry_status = "verified" if entries else "unverified"
+            if entries:
+                entry_verified.append(name)
+            exit_status = "verified" if exits else "unverified"
+            if exits:
+                exit_verified.append(name)
+            if not eval_ok:
+                detail = "No successful live strategy evaluation on observed minute bars."
+            elif actionable == 0:
+                detail = (
+                    "Signal evaluation observed on live minute bars; only HOLD/neutral "
+                    "signals occurred. No BUY/SELL signal occurred, so entry and exit "
+                    "remain unverified."
+                )
+            elif not entries:
+                detail = (
+                    "BUY/SELL signal observed on live minute bars, but no simulated "
+                    "entry fill occurred; entry and exit remain unverified."
+                )
+                if last_rejection:
+                    detail += f" Latest rejection: {last_rejection}"
+            elif not exits:
+                detail = (
+                    "Simulated entry fill observed from a live signal; no simulated "
+                    "exit fill observed yet, so exit remains unverified."
+                )
+            else:
+                detail = "Live signal, simulated entry and simulated exit fills observed."
+            strategies[name] = {
+                "signal": signal_status,
+                "actionable_signal": actionable_status,
+                "entry": entry_status,
+                "exit": exit_status,
+                "evaluations": evaluations,
+                "side_counts": sides,
+                "last_signal": rec.get("last_signal"),
+                "last_rejection": last_rejection,
+                "entry_fills": len(entries),
+                "exit_fills": len(exits),
+                "observed_bars": int(rec.get("last_candle_count", 0) or 0),
+                "data_source": rec.get("last_data_source"),
+                "last_observed_at": rec.get("last_observed_at"),
+                "detail": detail,
+            }
+
+        symbols: dict[str, dict] = {}
+        minute_sources: set[str] = set()
+        for symbol, item in sorted(self._live_symbol_evidence.items()):
+            provenance = dict(item.get("provenance") or {})
+            source = item.get("source") or provenance.get("source")
+            if source:
+                minute_sources.add(str(source))
+            symbols[symbol] = {
+                "source": source,
+                "observed_at": item.get("observed_at"),
+                "bar_count": item.get("candle_count"),
+                "first_bar_at": provenance.get("first_bar_at"),
+                "last_bar_at": provenance.get("last_bar_at"),
+                "first_close_inr": provenance.get("first_close_inr"),
+                "last_close_inr": provenance.get("last_close_inr"),
+                "high_inr": provenance.get("high_inr"),
+                "low_inr": provenance.get("low_inr"),
+                "volume": provenance.get("volume"),
+                "skipped_rows": provenance.get("skipped_rows"),
+                "rejected_provider_bars": provenance.get("rejected_provider_bars"),
+                "rejection_reason": item.get("rejection_reason"),
+                "error": provenance.get("error"),
+                "cache_written": bool(provenance.get("cache_written", False)),
+                "holdout_touched": bool(provenance.get("holdout_touched", False)),
+            }
+        return {
+            "scope": "prospective_live_paper",
+            "paper_only": True,
+            "live_auto_enabled": False,
+            "real_orders_submitted": 0,
+            "signal_mode": "live",
+            "evaluated_at": self._now().astimezone(UTC).isoformat(),
+            "historical_cache_written": False,
+            "holdout_touched": False,
+            "market_data": {
+                "minute_sources": sorted(minute_sources),
+                "quote_source": self._quote_source,
+                "last_quote_accepted_at": self._last_quote_ok_at,
+                "symbols": symbols,
+            },
+            "strategies": strategies,
+            "summary": {
+                "signal_verified": signal_verified,
+                "actionable_signal_verified": actionable_verified,
+                "entry_verified": entry_verified,
+                "exit_verified": exit_verified,
+                "all_strategies_entry_exit_verified": bool(strategies) and (
+                    len(entry_verified) == len(strategies)
+                    and len(exit_verified) == len(strategies)
+                ),
+            },
+            "disclosures": [
+                "Prospective live PAPER validation uses today's read-only market data only.",
+                "No historical replay or holdout decision uses today's data.",
+                "Simulated fills only; no broker order endpoint is called and LIVE_AUTO is disabled.",
+                "Entry and exit remain unverified unless simulated fills were actually observed.",
+            ],
         }
 
     def _write_report(self, session: PaperStrategySession, config: dict, today,
@@ -342,6 +533,9 @@ class StrategyPaperSessionController:
             "as_of": session.as_of.isoformat(),
             "signal_date": session.as_of.isoformat(),
             "session_date": session.session_date.isoformat(),
+            "signal_mode": self._signal_mode,
+            "data_source": "live_read_only" if self._signal_mode == "live" else "historical_cache",
+            "quote_source": self._quote_source,
             "strategies": list(session.signal_feed.strategies),
             "scan": self._report_scan(),
             "scan_error": self._scan_error,
@@ -349,6 +543,9 @@ class StrategyPaperSessionController:
             "performance": performance,
             "rejections": list(self._rejections[-MAX_REJECTIONS:]),
         }
+        verification = self._verification(session)
+        if verification is not None:
+            strategy_extension["verification"] = verification
         data = {
             "mode": "PAPER ONLY",
             "data_label": config["data_label"],
@@ -368,6 +565,21 @@ class StrategyPaperSessionController:
         atomic_write(self.html_report, template.replace("__REPORT_DATA__", payload))
         deployed = sum(position.cost_basis_paise for position in engine.open_positions.values())
         with self.lock:
+            strategy_snapshot = {
+                "signal_as_of": session.as_of.isoformat(),
+                "session_date": session.session_date.isoformat(),
+                "signal_mode": self._signal_mode,
+                "data_source": "live_read_only" if self._signal_mode == "live" else "historical_cache",
+                "quote_source": self._quote_source,
+                "strategies": list(session.signal_feed.strategies),
+                "scan": self._scan_summary(),
+                "scan_error": self._scan_error,
+                "performance": performance,
+                "open_positions": len(engine.open_positions),
+                "rejections_count": len(self._rejections),
+                "outcome": {"status": outcome[0], "detail": outcome[1]},
+                "verification": verification,
+            }
             self._snapshot = {
                 "capital": {
                     "allocated": engine.starting_capital_paise,
@@ -375,17 +587,7 @@ class StrategyPaperSessionController:
                     "deployed": deployed,
                     "remaining": engine.cash_paise,
                 },
-                "strategy": {
-                    "signal_as_of": session.as_of.isoformat(),
-                    "session_date": session.session_date.isoformat(),
-                    "strategies": list(session.signal_feed.strategies),
-                    "scan": self._scan_summary(),
-                    "scan_error": self._scan_error,
-                    "performance": performance,
-                    "open_positions": len(engine.open_positions),
-                    "rejections_count": len(self._rejections),
-                    "outcome": {"status": outcome[0], "detail": outcome[1]},
-                },
+                "strategy": strategy_snapshot,
             }
         return performance
 
@@ -411,6 +613,8 @@ class StrategyPaperSessionController:
 
     def _record_scan(self, scan: dict, now: datetime):
         self._scan = scan
+        live_scan = scan.get("signal_mode") == "live"
+        observed_at = now.astimezone(UTC).isoformat()
         by_reason: dict[str, int] = {}
         for item in scan.get("rejected", []):
             reason = str(item.get("reason") or "Screened out")
@@ -422,6 +626,17 @@ class StrategyPaperSessionController:
         for candidate in scan.get("candidates", []):
             symbol = candidate.get("symbol", "")
             rejection = candidate.get("rejection_reason")
+            if live_scan:
+                candle_count = int(candidate.get("candle_count") or 0)
+                self._live_bars_observed = max(self._live_bars_observed, candle_count)
+                self._live_symbol_evidence[symbol] = {
+                    "symbol": symbol,
+                    "source": candidate.get("data_source"),
+                    "provenance": dict(candidate.get("provenance") or {}),
+                    "candle_count": candle_count,
+                    "rejection_reason": rejection,
+                    "observed_at": observed_at,
+                }
             if rejection:
                 detail = f"Signal rejected: {rejection}"
                 self._event(now, "BLOCK", symbol, detail)
@@ -433,13 +648,45 @@ class StrategyPaperSessionController:
                 side = sig.get("side", "HOLD")
                 reason = sig.get("reason", "")
                 signal_parts.append(f"{name} {side}: {reason}")
+                if live_scan:
+                    rec = self._strategy_observations.setdefault(name, {
+                        "successful_evaluations": 0,
+                        "side_counts": {},
+                        "last_signal": None,
+                        "last_candle_count": 0,
+                        "last_data_source": None,
+                        "last_observed_at": None,
+                    })
+                    rec["successful_evaluations"] += 1
+                    side_key = str(side).upper()
+                    rec["side_counts"][side_key] = rec["side_counts"].get(side_key, 0) + 1
+                    rec["last_signal"] = {
+                        "strategy": name,
+                        "side": side_key,
+                        "reason": reason,
+                        "confidence": sig.get("confidence"),
+                        "entry_inr": sig.get("entry_inr"),
+                        "stop_inr": sig.get("stop_inr"),
+                        "target_inr": sig.get("target_inr"),
+                        "as_of": sig.get("as_of"),
+                    }
+                    rec["last_candle_count"] = int(candidate.get("candle_count") or 0)
+                    rec["last_data_source"] = candidate.get("data_source")
+                    rec["last_observed_at"] = observed_at
             if not signal_parts and candidate.get("failures"):
                 signal_parts = [f"failures: {'; '.join(candidate['failures'])}"]
-            detail = (
-                f"Selected rank #{candidate.get('rank')} score "
-                f"{candidate.get('score')} ({candidate.get('selection_reason', '')}). "
-                f"Signals: {' | '.join(signal_parts) if signal_parts else 'none'}."
-            )
+            if live_scan:
+                detail = (
+                    f"Live watchlist ({candidate.get('selection_reason', '')}). "
+                    f"Observed {candidate.get('candle_count', 0)} live 1-min bar(s). "
+                    f"Signals: {' | '.join(signal_parts) if signal_parts else 'none'}."
+                )
+            else:
+                detail = (
+                    f"Selected rank #{candidate.get('rank')} score "
+                    f"{candidate.get('score')} ({candidate.get('selection_reason', '')}). "
+                    f"Signals: {' | '.join(signal_parts) if signal_parts else 'none'}."
+                )
             self._event(now, "STRATEGY", symbol, detail)
         if self._scan_error:
             self._event(now, "BLOCK", "", self._scan_error, once=("scan_error", self._scan_error))
@@ -463,12 +710,17 @@ class StrategyPaperSessionController:
             self._add_rejection(str(rejection))
 
     # --------------------------------------------------------------- quotes
-    def _load_instruments(self, signal_date):
+    def _load_instruments(self, signal_date, *, live: bool = False):
         if self.instruments is not None:
             return dict(self.instruments), None
         try:
             instruments = HistoricalCache.load_nse_instruments(as_of=signal_date)
         except FileNotFoundError:
+            if live:
+                return {}, (
+                    f"No dated NSE instrument master snapshot on or before "
+                    f"{signal_date.isoformat()}; cannot resolve live watchlist symbols."
+                )
             return {}, (
                 f"No dated NSE instrument master snapshot on or before {signal_date.isoformat()}; "
                 "refusing to apply a later or current universe to historical signal decisions."
@@ -480,7 +732,9 @@ class StrategyPaperSessionController:
     def _fetch_quotes(self, symbols: Sequence[str], config: dict, now: datetime):
         label = config.get("data_label")
         at = now.astimezone(UTC).isoformat()
+        live_mode = self._signal_mode == "live"
         if label == "synthetic":
+            self._quote_source = "synthetic_paper_rules"
             quotes = []
             rules = config.get("rules") or {}
             candidate_prices = {
@@ -511,8 +765,23 @@ class StrategyPaperSessionController:
                     "ask_size": 100,
                 })
             return quotes, None
+        if live_mode:
+            provider = self._live_provider or self.live_market_data
+            if provider is None:
+                self._quote_source = "unset"
+                return [], "Live read-only quote provider is not configured."
+            self._quote_source = LIVE_QUOTE_SOURCE
+            try:
+                raw = provider.quotes(tuple(symbols), self._instruments)
+            except Exception as exc:
+                return [], f"{type(exc).__name__}: {exc}"[:300]
+            if not isinstance(raw, list):
+                return [], "Live read-only quote provider returned malformed quotes."
+            return raw, None
         if self.broker_quotes is None:
+            self._quote_source = "unset"
             return [], "Kotak quote provider is not configured."
+        self._quote_source = "kotak_signed_in_paper_quotes"
         try:
             raw = self.broker_quotes(tuple(symbols))
         except Exception as exc:
@@ -530,7 +799,8 @@ class StrategyPaperSessionController:
         entries_until = parse_time(session_times["entries_until"])
         exit_after = parse_time(session_times["exit_after"])
         strategy_cfg = validate_strategy_config(config.get("strategy"))
-        signal_date = resolve_signal_date(today)
+        live_mode = strategy_cfg["signal_mode"] == "live"
+        signal_date = today if live_mode else resolve_signal_date(today)
         cache = None
         session: Optional[PaperStrategySession] = None
         final_state, final_error = "stopped", None
@@ -538,10 +808,17 @@ class StrategyPaperSessionController:
         reached_close = False
         quote_needed_ever = False
         last_quote_ok_at = None
+        last_live_scan_at = None
+        last_scan_health = None
         last_health = self._last_health
         try:
             cache = self.cache_factory()
-            instruments, scan_error = self._load_instruments(signal_date)
+            provider = None
+            if live_mode:
+                provider = self.live_market_data or KotakReadOnlyMarketData()
+                self._live_provider = provider
+            instruments, scan_error = self._load_instruments(signal_date, live=live_mode)
+            self._instruments = dict(instruments)
             # A later instrument universe must never be applied to a historical
             # signal date. If no point-in-time master exists, run with an empty
             # universe and record the explicit rejection instead of trading.
@@ -565,14 +842,32 @@ class StrategyPaperSessionController:
                 entry_end=min(entries_until, ENTRY_WINDOW_END),
                 exit_after=min(exit_after, MIS_BROKER_CUTOFF),
                 close_time=close_time,
+                signal_mode=strategy_cfg["signal_mode"],
+                live_candles=provider.minute_candles if provider is not None else None,
+                live_symbols=strategy_cfg.get("live_symbols") or [],
             )
             self._session = session
-            self._event(
-                now_first, "STRATEGY", "",
-                f"Strategy session started. Signals evaluate complete cached minute session "
-                f"{signal_date.isoformat()} using {', '.join(strategy_cfg['strategies'])}. "
-                f"Execution date {today.isoformat()}.",
-            )
+            if live_mode:
+                watchlist = strategy_cfg.get("live_symbols") or []
+                selection = (
+                    f"live watchlist {', '.join(watchlist)}" if watchlist
+                    else "live current-master ranking"
+                )
+                self._event(
+                    now_first, "STRATEGY", "",
+                    f"Prospective live PAPER validation started for {today.isoformat()}. "
+                    f"Signals evaluate today's read-only live 1-minute bars via {selection} "
+                    f"using {', '.join(strategy_cfg['strategies'])}. "
+                    "No historical replay/holdout data is used or written; "
+                    "PAPER only; LIVE_AUTO disabled.",
+                )
+            else:
+                self._event(
+                    now_first, "STRATEGY", "",
+                    f"Strategy session started. Signals evaluate complete cached minute session "
+                    f"{signal_date.isoformat()} using {', '.join(strategy_cfg['strategies'])}. "
+                    f"Execution date {today.isoformat()}.",
+                )
             if scan_error:
                 self._event(now_first, "BLOCK", "", scan_error, once=("scan_error", scan_error))
                 self._add_rejection(scan_error)
@@ -586,11 +881,21 @@ class StrategyPaperSessionController:
             else:
                 scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
                 self._record_scan(scan, now_first)
-                last_health = (
-                    f"Scan complete for {signal_date.isoformat()}: "
-                    f"{scan['screened_count']} screened, {scan['shortlist_size']} shortlisted, "
-                    f"{scan['evaluated_count']} evaluated, {scan['rejected_count']} rejected."
-                )
+                if live_mode:
+                    last_live_scan_at = now_first
+                    last_scan_health = (
+                        f"Live scan for {today.isoformat()}: {scan.get('sampled_count', 0)} sampled, "
+                        f"{scan['evaluated_count']} evaluated, {scan['rejected_count']} rejected, "
+                        f"{sum(int(c.get('candle_count') or 0) for c in scan.get('candidates', []))} "
+                        "live 1-min bars observed."
+                    )
+                    last_health = last_scan_health
+                else:
+                    last_health = (
+                        f"Scan complete for {signal_date.isoformat()}: "
+                        f"{scan['screened_count']} screened, {scan['shortlist_size']} shortlisted, "
+                        f"{scan['evaluated_count']} evaluated, {scan['rejected_count']} rejected."
+                    )
                 self._last_health = last_health
                 self._append_curve(session, now_first)
                 self._write_report(
@@ -614,6 +919,37 @@ class StrategyPaperSessionController:
                     continue
 
                 open_symbols = list(session.decision_engine.open_positions)
+                if (live_mode and not scan_error and
+                        (last_live_scan_at is None or
+                         (now - last_live_scan_at).total_seconds() >= self.live_scan_seconds)):
+                    try:
+                        scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
+                    except Exception as exc:
+                        detail = f"Live scan failed: {type(exc).__name__}: {exc}"[:300]
+                        self._scan_error = detail
+                        self._event(now, "BLOCK", "", detail, once=("live_scan_error", detail))
+                        self._add_rejection(detail)
+                        last_health = detail
+                        self._last_health = last_health
+                        self._write_report(
+                            session, config, today, ("running", last_health),
+                            self._last_at, last_health,
+                        )
+                        self.stop_event.wait(self.poll_seconds)
+                        continue
+                    else:
+                        self._scan_error = None
+                        last_live_scan_at = now
+                        self._record_scan(scan, now)
+                        last_scan_health = (
+                            f"Live scan for {today.isoformat()}: {scan.get('sampled_count', 0)} sampled, "
+                            f"{scan['evaluated_count']} evaluated, {scan['rejected_count']} rejected, "
+                            f"{sum(int(c.get('candle_count') or 0) for c in scan.get('candidates', []))} "
+                            "live 1-min bars observed."
+                        )
+                        last_health = last_scan_health
+                        self._last_health = last_health
+                        open_symbols = list(session.decision_engine.open_positions)
                 needed: list[str] = []
                 for symbol in [*open_symbols, *self._actionable_symbols(session)]:
                     if symbol not in needed:
@@ -650,6 +986,7 @@ class StrategyPaperSessionController:
                         if valid:
                             last_quote_ok_at = now
                             self._last_at = now.astimezone(UTC).isoformat()
+                            self._last_quote_ok_at = self._last_at
                             self._last_quotes = {
                                 symbol: {
                                     key: value
@@ -680,6 +1017,11 @@ class StrategyPaperSessionController:
                 else:
                     if self._scan_error:
                         last_health = self._scan_error
+                    elif not paused and live_mode:
+                        last_health = (
+                            f"{last_scan_health or 'Live scan has not produced candidates.'} "
+                            "No actionable signals or open positions."
+                        )
                     elif not paused:
                         last_health = (
                             f"No actionable strategy signals or open positions for "
@@ -715,6 +1057,14 @@ class StrategyPaperSessionController:
                     final_state = "incomplete"
                     outcome_status = "incomplete"
                     outcome_detail = f"Strategy scan unavailable: {self._scan_error}"
+                    final_error = outcome_detail
+                elif live_mode and self._live_bars_observed <= 0:
+                    final_state = "incomplete"
+                    outcome_status = "incomplete"
+                    outcome_detail = (
+                        "No live minute bars were observed for the configured symbols; "
+                        "live strategy validation is unavailable."
+                    )
                     final_error = outcome_detail
                 elif quote_needed_ever and last_quote_ok_at is None:
                     final_state = "incomplete"

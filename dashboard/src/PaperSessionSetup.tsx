@@ -43,6 +43,8 @@ type SavedStrategy = {
   enabled?: boolean;
   strategies?: string[];
   max_concurrent_positions?: number;
+  signal_mode?: 'historical' | 'live';
+  live_symbols?: string[];
 };
 type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
   rules: Record<string, Rule>;
@@ -137,10 +139,20 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
         setError('Max concurrent positions must be an integer between 1 and 100.');
         return;
       }
+      const signalMode = field('signal_mode') === 'live' ? 'live' : 'historical';
+      const liveSymbols = signalMode === 'live'
+        ? field('live_symbols').split(/[\s,]+/).map(symbol => symbol.trim().toUpperCase()).filter(Boolean)
+        : [];
+      if (liveSymbols.length > 20) {
+        setError('Live watchlist supports at most 20 NSE EQ symbols.');
+        return;
+      }
       strategy = {
         enabled: true,
         strategies: picked,
         max_concurrent_positions: maxConcurrent,
+        ...(signalMode === 'live' ? { signal_mode: signalMode } : {}),
+        ...(liveSymbols.length ? { live_symbols: liveSymbols } : {}),
       };
     }
 
@@ -195,7 +207,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
   return (
     <>
     <Card title="Paper Session Setup">
-      <p>Save your paper budget and watchlist, then start below. External quotes require a Kotak sign-in.</p>
+      <p>Save your paper budget and watchlist, then start below. Signed-in Kotak quotes are used for historical/manual external mode; live strategy validation uses the read-only consumer-key market-data client.</p>
       <form key={savedSession?.[0] ?? 'new'} onSubmit={submit} onChange={e=>{
         const data = new FormData(e.currentTarget);
         setBudget(Math.min(Number(data.get('starting_cash_inr')),Number(data.get('max_position_inr'))));
@@ -235,7 +247,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
           <option value="strategy">Strategy automation</option>
         </Select></label>
         {strategyMode && <FieldGroup title="Automated strategy session">
-          <p>Ranks NSE stocks from point-in-time cached history and evaluates strategies on complete minute sessions. Stale, missing, or incomplete data is rejected with reasons recorded in the session report. No real orders are submitted.</p>
+          <p>Historical mode (default) ranks NSE stocks from point-in-time cached history and evaluates strategies on complete cached minute sessions. Live mode is explicit prospective PAPER validation on today's read-only 1-minute bars and quotes without writing historical cache rows or using the research holdout. Stale, missing, or incomplete data is rejected with reasons recorded in the session report. No real orders are submitted.</p>
           <div className="setup-grid">
             {strategies.map(([name, label]) => (
               <label key={name}>
@@ -247,8 +259,15 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
             <InputField label="Max concurrent positions" name="max_concurrent_positions" type="number"
               required min={1} max={100} step={1}
               defaultValue={savedStrategy?.max_concurrent_positions ?? 1} />
+            <label>Signal mode<Select name="signal_mode" defaultValue={savedStrategy?.signal_mode ?? 'historical'}>
+              <option value="historical">Historical cached sessions</option>
+              <option value="live">Prospective live read-only data</option>
+            </Select></label>
+            <InputField label="Live watchlist symbols (optional, max 20, NSE EQ)" name="live_symbols"
+              maxLength={500}
+              defaultValue={(savedStrategy?.live_symbols ?? []).join(', ')} />
           </div>
-          <p>Signals use complete cached minute sessions from the latest completed NSE date before today (and before the research holdout). Live PAPER entries and exits use fresh validated quotes, budget and risk limits, stop/target, and the mandatory 15:05 IST MIS cutoff.</p>
+          <p>Default historical mode uses complete cached minute sessions from the latest completed NSE date before today (and before the research holdout). Live mode evaluates only today's consumer-key read-only Kotak minute bars and quotes for the optional watchlist (or current-master ranking when empty), recurring within the session. Live PAPER entries and exits use fresh validated quotes, budget and risk limits, stop/target, and the mandatory 15:05 IST MIS cutoff. Entry/exit are marked live-verified only after actually observed simulated fills.</p>
         </FieldGroup>}
         {automatic ? <Discovery budget={budget} cap={cap} setCap={setCap} scan={scan} update={setScan}/> : strategyMode ? null : <FieldGroup title="Watchlist prices in INR">
           {rows.map((row, index) => (

@@ -11,7 +11,7 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from dashboard_backend import DashboardPaper
 from live_execution import IST, Journal
+from live_market_data import LIVE_QUOTE_SOURCE
 from night_trader import ROOT
 from paper_session import PaperSession, SessionConflict
 from paper_strategy_bridge import validate_strategy_config
@@ -38,9 +39,20 @@ def strategy_config(
     strategies: tuple[str, ...] = ("opening_range",),
     rules: dict | None = None,
     sessions: dict | None = None,
+    signal_mode: str | None = None,
+    live_symbols: list[str] | None = None,
     **overrides,
 ) -> dict:
     config = json.loads((ROOT / "config.example.json").read_bytes())
+    strategy = {
+        "enabled": True,
+        "strategies": list(strategies),
+        "max_concurrent_positions": 1,
+    }
+    if signal_mode is not None:
+        strategy["signal_mode"] = signal_mode
+    if live_symbols is not None:
+        strategy["live_symbols"] = live_symbols
     config.update({
         "mode": "paper",
         "currency": "INR",
@@ -62,14 +74,62 @@ def strategy_config(
             },
         },
         "rules": rules or {},
-        "strategy": {
-            "enabled": True,
-            "strategies": list(strategies),
-            "max_concurrent_positions": 1,
-        },
+        "strategy": strategy,
     })
     config.update(overrides)
     return config
+
+
+class FakeLiveProvider:
+    """Read-only live provider test double; no network or broker writes."""
+
+    def __init__(self, clock, *, bars=None, quote_bid="10.49", quote_ask="10.50"):
+        self.clock = clock
+        self.bars = bars
+        self.quote_bid = quote_bid
+        self.quote_ask = quote_ask
+        self.candle_calls: list[tuple[str, str, date]] = []
+        self.quote_calls: list[tuple[tuple[str, ...], dict]] = []
+
+    def minute_candles(self, symbol, token, trade_date):
+        self.candle_calls.append((symbol, token, trade_date))
+        if callable(self.bars):
+            result = self.bars(symbol, token, trade_date)
+        else:
+            result = self.bars
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
+            candles = minute_candles(symbol, token, trade_date)
+        else:
+            candles = list(result)
+        return candles, {
+            "source": "test_live_read_only",
+            "observed_at": self.clock().astimezone(timezone.utc).isoformat(),
+            "trade_date": trade_date.isoformat(),
+            "bar_count": len(candles),
+            "skipped_rows": 0,
+            "first_bar_at": candles[0].trade_timestamp.isoformat() if candles else None,
+            "last_bar_at": candles[-1].trade_timestamp.isoformat() if candles else None,
+            "first_close_inr": round(candles[0].close / 100, 2) if candles else None,
+            "last_close_inr": round(candles[-1].close / 100, 2) if candles else None,
+            "high_inr": round(max(c.high for c in candles) / 100, 2) if candles else None,
+            "low_inr": round(min(c.low for c in candles) / 100, 2) if candles else None,
+            "volume": sum(c.volume for c in candles),
+            "cache_written": False,
+            "holdout_touched": False,
+        }
+
+    def quotes(self, symbols, instruments):
+        self.quote_calls.append((tuple(symbols), dict(instruments)))
+        return [{
+            "symbol": symbol,
+            "timestamp": self.clock().astimezone(timezone.utc).isoformat(),
+            "bid": self.quote_bid,
+            "ask": self.quote_ask,
+            "bid_size": 100,
+            "ask_size": 100,
+        } for symbol in symbols]
 
 
 class MutableClock:
@@ -155,7 +215,8 @@ def assert_paper_report_schema(test: unittest.TestCase, report: dict) -> None:
 
 class StrategyControllerTests(unittest.TestCase):
     def make_controller(self, root: Path, config: dict, *, clock: MutableClock,
-                        cache=None, broker_quotes=None) -> StrategyPaperSessionController:
+                        cache=None, broker_quotes=None,
+                        live_market_data=None) -> StrategyPaperSessionController:
         root.mkdir(parents=True, exist_ok=True)
         config_path = root / "config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -167,6 +228,7 @@ class StrategyControllerTests(unittest.TestCase):
             cache_factory=lambda: fixture,
             instruments=instruments_fixture(),
             broker_quotes=broker_quotes,
+            live_market_data=live_market_data,
             now_fn=clock,
             poll_seconds=0.05,
         )
@@ -459,6 +521,191 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.close()
 
 
+    def test_live_mode_uses_read_only_provider_and_records_verification(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+            broker = Mock()
+            config = strategy_config(
+                data_label="external", signal_mode="live",
+                live_symbols=[SYMBOL], strategies=("opening_range",),
+            )
+            controller = self.make_controller(
+                root, config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=broker, live_market_data=provider,
+            )
+            try:
+                controller.start()
+                report = wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and any(fill["side"] == "BUY" for fill in r["fills"]) and r
+                ), message="Live PAPER entry fill was not simulated")
+                assert_paper_report_schema(self, report)
+                broker.assert_not_called()
+                self.assertIn((SYMBOL, "12345", date(2026, 12, 15)),
+                              provider.candle_calls)
+                self.assertTrue(provider.quote_calls)
+                self.assertEqual(provider.quote_calls[0][0], (SYMBOL,))
+                strategy = report["strategy"]
+                self.assertEqual(strategy["signal_date"], "2026-12-15")
+                self.assertEqual(strategy["session_date"], "2026-12-15")
+                self.assertEqual(strategy["signal_mode"], "live")
+                self.assertEqual(strategy["data_source"], "live_read_only")
+                self.assertEqual(strategy["quote_source"], LIVE_QUOTE_SOURCE)
+                self.assertEqual(strategy["scan"]["signal_mode"], "live")
+                self.assertEqual(strategy["scan"]["selection_source"], "live_watchlist")
+                self.assertEqual(strategy["scan"]["master_size"], 1)
+                self.assertEqual(strategy["scan"]["sampled_count"], 1)
+
+                verification = strategy["verification"]
+                self.assertEqual(verification["scope"], "prospective_live_paper")
+                self.assertTrue(verification["paper_only"])
+                self.assertFalse(verification["live_auto_enabled"])
+                self.assertEqual(verification["real_orders_submitted"], 0)
+                self.assertFalse(verification["historical_cache_written"])
+                self.assertFalse(verification["holdout_touched"])
+                market = verification["market_data"]
+                self.assertEqual(market["minute_sources"], ["test_live_read_only"])
+                self.assertEqual(market["quote_source"], LIVE_QUOTE_SOURCE)
+                self.assertIsNotNone(market["last_quote_accepted_at"])
+                symbol_evidence = market["symbols"][SYMBOL]
+                self.assertEqual(symbol_evidence["source"], "test_live_read_only")
+                self.assertEqual(symbol_evidence["bar_count"], 375)
+                self.assertFalse(symbol_evidence["cache_written"])
+                self.assertFalse(symbol_evidence["holdout_touched"])
+                entry_state = verification["strategies"]["opening_range"]
+                self.assertEqual(entry_state["signal"], "verified")
+                self.assertEqual(entry_state["actionable_signal"], "verified")
+                self.assertEqual(entry_state["entry"], "verified")
+                self.assertEqual(entry_state["exit"], "unverified")
+                self.assertEqual(entry_state["entry_fills"], 1)
+                self.assertEqual(entry_state["exit_fills"], 0)
+                self.assertIn("no simulated exit fill observed yet",
+                              entry_state["detail"])
+                self.assertIn("Prospective live PAPER validation started",
+                              " ".join(event["detail"] for event in report["events"]))
+
+                status = controller.status()
+                self.assertEqual(status["strategy"]["signal_mode"], "live")
+                self.assertEqual(status["strategy"]["data_source"], "live_read_only")
+                self.assertEqual(status["strategy"]["quote_source"], LIVE_QUOTE_SOURCE)
+                self.assertEqual(
+                    status["strategy"]["verification"]["strategies"]["opening_range"]["entry"],
+                    "verified",
+                )
+
+                provider.quote_bid, provider.quote_ask = "20.00", "20.01"
+                report = wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and any(fill["side"] == "SELL" for fill in r["fills"]) and r
+                ), message="Live target exit was not simulated")
+                exit_state = report["strategy"]["verification"]["strategies"]["opening_range"]
+                self.assertEqual(exit_state["entry"], "verified")
+                self.assertEqual(exit_state["exit"], "verified")
+                self.assertGreaterEqual(exit_state["exit_fills"], 1)
+                self.assertIn("simulated exit fills observed", exit_state["detail"])
+                broker.assert_not_called()
+            finally:
+                controller.stop()
+                controller.close()
+            self.assertEqual(controller.status()["state"], "stopped")
+
+    def test_live_hold_only_reports_entry_and_exit_unverified(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            short = minute_candles(trade_date=date(2026, 12, 15))[:5]
+            provider = FakeLiveProvider(clock, bars=short)
+            broker = Mock()
+            config = strategy_config(
+                data_label="external", signal_mode="live",
+                live_symbols=[SYMBOL],
+                strategies=("opening_range", "momentum", "vwap"),
+            )
+            controller = self.make_controller(
+                root, config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=broker, live_market_data=provider,
+            )
+            try:
+                controller.start()
+                report = wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and r["strategy"].get("scan")
+                    and r["strategy"]["scan"]["evaluated_count"] == 1 and r
+                ), message="Live HOLD scan was not recorded")
+                assert_paper_report_schema(self, report)
+                broker.assert_not_called()
+                self.assertEqual(provider.quote_calls, [])
+                candidate = report["strategy"]["scan"]["candidates"][0]
+                self.assertEqual(candidate["signals"] and
+                                 {item["side"] for item in candidate["signals"]}, {"HOLD"})
+                verification = report["strategy"]["verification"]
+                self.assertEqual(verification["strategies"]["opening_range"]["signal"],
+                                 "verified")
+                for name in ("opening_range", "momentum", "vwap"):
+                    state = verification["strategies"][name]
+                    self.assertEqual(state["actionable_signal"], "unverified")
+                    self.assertEqual(state["entry"], "unverified")
+                    self.assertEqual(state["exit"], "unverified")
+                    self.assertIn("No BUY/SELL signal occurred", state["detail"])
+                self.assertEqual(verification["summary"]["entry_verified"], [])
+                self.assertEqual(verification["summary"]["exit_verified"], [])
+                self.assertFalse(
+                    verification["summary"]["all_strategies_entry_exit_verified"]
+                )
+                self.assertEqual(report["fills"], [])
+                self.assertEqual(report["state"]["positions"], {})
+            finally:
+                controller.stop()
+                controller.close()
+
+    def test_live_provider_failure_and_no_bars_leave_validation_incomplete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock, bars=RuntimeError("rate limited"))
+            broker = Mock()
+            config = strategy_config(
+                data_label="external", signal_mode="live",
+                live_symbols=[SYMBOL], strategies=("opening_range",),
+            )
+            controller = self.make_controller(
+                root, config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=broker, live_market_data=provider,
+            )
+            try:
+                controller.start()
+                report = wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and r["strategy"].get("scan")
+                    and r["strategy"]["scan"]["evaluated_count"] == 1 and r
+                ), message="Live provider failure scan was not recorded")
+                assert_paper_report_schema(self, report)
+                candidate = report["strategy"]["scan"]["candidates"][0]
+                self.assertEqual(candidate["signals"], [])
+                self.assertIn("Live market data unavailable",
+                              candidate["rejection_reason"])
+                state = report["strategy"]["verification"]["strategies"]["opening_range"]
+                self.assertEqual(state["signal"], "unverified")
+                self.assertEqual(state["entry"], "unverified")
+                self.assertEqual(state["exit"], "unverified")
+                self.assertIn("rate limited",
+                              report["strategy"]["verification"]["market_data"]["symbols"][SYMBOL]["error"])
+                broker.assert_not_called()
+                self.assertEqual(provider.quote_calls, [])
+
+                clock.set(datetime(2026, 12, 15, 15, 16, tzinfo=IST))
+                wait_for(lambda: controller.status()["state"] == "incomplete",
+                         message="No-bars live session did not finish incomplete")
+                final = read_report(controller.report)
+                self.assertIn("No live minute bars were observed",
+                              final["state"]["session_outcome"]["detail"])
+            finally:
+                controller.stop()
+                controller.close()
+
+
 class DashboardPaperStrategyTests(unittest.TestCase):
     def test_save_validates_strategy_and_keeps_legacy_manual_controller(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -536,6 +783,48 @@ class DashboardPaperStrategyTests(unittest.TestCase):
                 wait_for(lambda: paper.controller.status()["state"] == "stopped")
             finally:
                 paper.controller.close()
+
+    def test_save_accepts_live_mode_and_validates_watchlist_bounds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            settings = Journal(root / "settings.sqlite3")
+            paper = DashboardPaper(
+                root / "paper", settings, Mock(),
+                cache_factory=lambda: FakeCache(minute=[]),
+                instruments=instruments_fixture(),
+                now_fn=clock, poll_seconds=0.05,
+            )
+            live_config = strategy_config(
+                data_label="external", signal_mode="live",
+                live_symbols=[SYMBOL, "OTHER-EQ"],
+                strategies=("opening_range", "momentum", "vwap"),
+            )
+            saved = paper.save(live_config)
+            self.assertEqual(saved, live_config)
+            self.assertIsInstance(paper.controller, StrategyPaperSessionController)
+            stored = json.loads(paper.controller.config.read_bytes())
+            self.assertEqual(stored["strategy"]["signal_mode"], "live")
+            self.assertEqual(stored["strategy"]["live_symbols"], [SYMBOL, "OTHER-EQ"])
+            paper.controller.close()
+
+            bad_too_many = strategy_config(
+                signal_mode="live",
+                live_symbols=[f"SYM{i}-EQ" for i in range(21)],
+            )
+            with self.assertRaisesRegex(ValueError, "at most 20"):
+                paper.save(bad_too_many)
+            bad_historical = strategy_config(
+                signal_mode="historical", live_symbols=[SYMBOL],
+            )
+            with self.assertRaisesRegex(ValueError, "requires strategy.signal_mode"):
+                paper.save(bad_historical)
+            bad_duplicate = strategy_config(
+                signal_mode="live", live_symbols=[SYMBOL, SYMBOL],
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate live symbol"):
+                paper.save(bad_duplicate)
+            self.assertEqual(paper.config, live_config)
 
     def test_validate_strategy_config_rejects_disabled_empty_lists(self):
         with self.assertRaises(ValueError):

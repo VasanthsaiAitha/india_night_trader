@@ -120,6 +120,10 @@ function App() {
   const strategyEvents = (report?.events ?? []).slice(-50).reverse();
   const strategyRejections = strategy?.rejections ?? [];
   const scanRejected = Object.entries(strategy?.scan?.rejected_by_reason ?? {});
+  const liveStrategy = strategy?.signal_mode === 'live';
+  const verification = strategy?.verification;
+  const verifiedStrategies = Object.entries(verification?.strategies ?? {});
+  const verifiedSymbols = Object.entries(verification?.market_data?.symbols ?? {});
 
   return (
     <main>
@@ -162,12 +166,20 @@ function App() {
             Signal date: {strategy.signal_date ?? strategy.as_of ?? '—'} · Execution date: {strategy.session_date ?? '—'}
             {strategy.strategies?.length ? ` · Strategies: ${strategy.strategies.join(', ')}` : ''}
           </p>
+          <p>
+            Signal mode: {strategy.signal_mode ?? 'historical'} · Data source: {strategy.data_source ?? 'historical_cache'}
+            {strategy.quote_source ? ` · Quote source: ${strategy.quote_source}` : ''}
+          </p>
           {strategy.scan_error && <p className="pnl-loss">Strategy scan unavailable: {strategy.scan_error}</p>}
-          {strategy.scan && <p>
+          {strategy.scan && (liveStrategy ? <p>
+            Live watchlist scan as of {strategy.scan.as_of ?? '—'} ·
+            {' '}{strategy.scan.sampled_count ?? 0} sampled · {strategy.scan.master_size ?? strategy.scan.universe_size ?? 0} master instruments ·
+            {' '}{strategy.scan.evaluated_count ?? 0} evaluated · {strategy.scan.rejected_count ?? 0} rejected
+          </p> : <p>
             Point-in-time scan as of {strategy.scan.as_of ?? '—'} · {strategy.scan.universe_size ?? 0} universe ·
             {' '}{strategy.scan.screened_count ?? 0} screened · {strategy.scan.shortlist_size ?? 0} shortlisted ·
             {' '}{strategy.scan.evaluated_count ?? 0} evaluated · {strategy.scan.rejected_count ?? 0} rejected
-          </p>}
+          </p>)}
           {strategy.performance && <>
             <dl>
               <Metric label="Strategy trades">{strategy.performance.total_trades ?? 0}</Metric>
@@ -197,13 +209,65 @@ function App() {
               Exit reasons: {Object.entries(strategy.performance.exit_reasons ?? {}).map(([reason, count]) => `${reason} ${count}`).join(' · ')}
             </p>}
           </>}
+          {verification && <div className="strategy-verification-report">
+            <h3>Prospective live PAPER verification</h3>
+            <p>
+              Scope: {verification.scope ?? 'prospective_live_paper'} ·
+              {' '}{verification.paper_only ? 'PAPER only' : 'Review status'} ·
+              {' '}real orders submitted {verification.real_orders_submitted ?? 0} ·
+              {' '}LIVE_AUTO {verification.live_auto_enabled ? 'enabled' : 'disabled'} ·
+              {' '}historical cache written {verification.historical_cache_written ? 'yes' : 'no'} ·
+              {' '}holdout touched {verification.holdout_touched ? 'yes' : 'no'}
+            </p>
+            {verification.summary && <p>
+              Verified entry strategies: {(verification.summary.entry_verified ?? []).join(', ') || 'none'} ·
+              {' '}verified exit strategies: {(verification.summary.exit_verified ?? []).join(', ') || 'none'} ·
+              {' '}all strategies entry/exit verified: {verification.summary.all_strategies_entry_exit_verified ? 'yes' : 'no'}
+            </p>}
+            {verifiedStrategies.length > 0 && <DataTable columns={['Strategy', 'Signal', 'Actionable signal', 'Entry', 'Exit', 'Fills (entries / exits)', 'Detail']}>
+              {verifiedStrategies.map(([name, item]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{item.signal ?? 'unverified'}</td>
+                  <td>{item.actionable_signal ?? 'unverified'}</td>
+                  <td>{item.entry ?? 'unverified'}</td>
+                  <td>{item.exit ?? 'unverified'}</td>
+                  <td>{item.entry_fills ?? 0} / {item.exit_fills ?? 0}</td>
+                  <td>{item.detail ?? '—'}</td>
+                </tr>
+              ))}
+            </DataTable>}
+            {verification.market_data && <p>
+              Live minute source: {(verification.market_data.minute_sources ?? []).join(', ') || 'none'} ·
+              {' '}quote source: {verification.market_data.quote_source ?? 'unset'} ·
+              {' '}last accepted quote: {verification.market_data.last_quote_accepted_at ?? 'none'}
+            </p>}
+            {verifiedSymbols.length > 0 && <DataTable columns={['Symbol', 'Source', 'Observed bars', 'First bar', 'Last bar', 'Last close (INR)', 'Volume', 'Skipped / rejected rows', 'Error or rejection']}>
+              {verifiedSymbols.map(([symbol, item]) => (
+                <tr key={symbol}>
+                  <td>{symbol}</td>
+                  <td>{item.source ?? '—'}</td>
+                  <td>{item.bar_count ?? 0}</td>
+                  <td>{item.first_bar_at ?? '—'}</td>
+                  <td>{item.last_bar_at ?? '—'}</td>
+                  <td>{item.last_close_inr != null ? rupeeAmount(item.last_close_inr) : '—'}</td>
+                  <td>{item.volume ?? '—'}</td>
+                  <td>{item.skipped_rows ?? 0} / {item.rejected_provider_bars ?? 0}</td>
+                  <td>{item.error ?? item.rejection_reason ?? 'accepted'} (cache written {item.cache_written ? 'yes' : 'no'}, holdout touched {item.holdout_touched ? 'yes' : 'no'})</td>
+                </tr>
+              ))}
+            </DataTable>}
+            {(verification.disclosures ?? []).length > 0 && <ul>
+              {(verification.disclosures ?? []).map((line, index) => <li key={index}>{line}</li>)}
+            </ul>}
+          </div>}
           {strategy.scan && <div>
             <h3>Selection and rejection reasons</h3>
             {scanRejected.length > 0 && <p>
               Rejected by reason: {scanRejected.map(([reason, count]) => `${reason} (${count})`).join(' · ')}
               {strategy.scan.rejected_truncated ? ` · plus ${strategy.scan.rejected_truncated} more in the full report` : ''}
             </p>}
-            {(strategy.scan.candidates ?? []).length > 0 ? <DataTable columns={['Rank', 'Symbol', 'Score', 'Selection reason', 'Signals / rejection']}>
+            {(strategy.scan.candidates ?? []).length > 0 ? <DataTable columns={['Rank', 'Symbol', 'Score', 'Selection reason', 'Signals / rejection', 'Data source']}>
               {(strategy.scan.candidates ?? []).map(candidate => (
                 <tr key={candidate.symbol}>
                   <td>{candidate.rank ?? '—'}</td>
@@ -221,6 +285,7 @@ function App() {
                       ))}
                     {(candidate.failures ?? []).length > 0 && <div>Failures: {candidate.failures?.join('; ')}</div>}
                   </td>
+                  <td>{candidate.data_source ?? '—'}</td>
                 </tr>
               ))}
             </DataTable> : <p>No shortlisted candidates were evaluated.</p>}

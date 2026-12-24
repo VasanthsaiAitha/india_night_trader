@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './components/Button';
 import { Card } from './components/Card';
+import type { StrategyVerification } from './report';
 
 type StrategyStatus = {
   signal_as_of?: string | null;
   session_date?: string;
+  signal_mode?: string;
+  data_source?: string;
+  quote_source?: string;
   strategies?: string[];
   scan?: {
     as_of?: string | null;
     universe_size?: number;
+    master_size?: number;
     screened_count?: number;
     shortlist_size?: number;
+    sampled_count?: number;
     evaluated_count?: number;
     rejected_count?: number;
   } | null;
@@ -20,6 +26,7 @@ type StrategyStatus = {
     net_pnl_inr?: number;
     open_positions?: number;
   } | null;
+  verification?: StrategyVerification | null;
   open_positions?: number;
   rejections_count?: number;
   outcome?: { status: string; detail: string } | null;
@@ -115,19 +122,53 @@ export function PaperSessionControls() {
 
   const running = session.state === 'running';
   const stopping = session.state === 'stopping';
+  const strategy = session.strategy;
+  const liveValidation = strategy?.signal_mode === 'live';
+  const verification = strategy?.verification;
+  const verifiedStrategies = Object.entries(verification?.strategies ?? {});
   return (
     <Card title="Paper session controls">
       <p role="status">{stateLabels[session.state]}{session.paused && ' · New entries paused'}</p>
       {(actionError || statusError || session.error) &&
         <p role="alert">{actionError || statusError || session.error}</p>}
       {session.capital && <p>Paper capital: {rupees.format(session.capital.allocated / 100)} allocated · {rupees.format(session.capital.reserved / 100)} reserved · {rupees.format(session.capital.deployed / 100)} deployed · {rupees.format(session.capital.remaining / 100)} remaining</p>}
-      {session.strategy && <div className="strategy-session-status">
-        <p>Automated strategy PAPER session · signals as of {session.strategy.signal_as_of ?? 'pending scan'}
-          {session.strategy.strategies?.length ? ` · ${session.strategy.strategies.join(', ')}` : ''}</p>
-        {session.strategy.scan && <p>Scan: {session.strategy.scan.universe_size ?? 0} ranked · {session.strategy.scan.screened_count ?? 0} screened · {session.strategy.scan.shortlist_size ?? 0} shortlisted · {session.strategy.scan.evaluated_count ?? 0} evaluated · {session.strategy.scan.rejected_count ?? 0} rejected</p>}
-        {session.strategy.scan_error && <p>{session.strategy.scan_error}</p>}
-        {session.strategy.outcome && <p>Outcome: {session.strategy.outcome.status} · {session.strategy.outcome.detail}</p>}
-        {session.strategy.performance && <p>Simulated trades: {session.strategy.performance.total_trades ?? 0} · net P&amp;L {rupees.format(session.strategy.performance.net_pnl_inr ?? 0)} · open positions {session.strategy.open_positions ?? session.strategy.performance.open_positions ?? 0} · rejections recorded {session.strategy.rejections_count ?? 0}</p>}
+      {strategy && <div className="strategy-session-status">
+        <p>Automated strategy PAPER session · {liveValidation ? 'prospective live read-only validation' : 'historical cached signals'} · signals as of {strategy.signal_as_of ?? 'pending scan'}
+          {strategy.strategies?.length ? ` · ${strategy.strategies.join(', ')}` : ''}</p>
+        {(strategy.signal_mode || strategy.data_source || strategy.quote_source) && <p className="strategy-mode-status">
+          Signal mode: {strategy.signal_mode ?? 'historical'} · data source: {strategy.data_source ?? 'historical_cache'}
+          {strategy.quote_source ? ` · quote source: ${strategy.quote_source}` : ''}
+        </p>}
+        {strategy.scan && (liveValidation ? <p>
+          Live scan: {strategy.scan.sampled_count ?? 0} watchlist sampled · {strategy.scan.evaluated_count ?? 0} evaluated · {strategy.scan.rejected_count ?? 0} rejected
+        </p> : <p>Scan: {strategy.scan.universe_size ?? 0} ranked · {strategy.scan.screened_count ?? 0} screened · {strategy.scan.shortlist_size ?? 0} shortlisted · {strategy.scan.evaluated_count ?? 0} evaluated · {strategy.scan.rejected_count ?? 0} rejected</p>)}
+        {strategy.scan_error && <p>{strategy.scan_error}</p>}
+        {strategy.outcome && <p>Outcome: {strategy.outcome.status} · {strategy.outcome.detail}</p>}
+        {strategy.performance && <p>Simulated trades: {strategy.performance.total_trades ?? 0} · net P&amp;L {rupees.format(strategy.performance.net_pnl_inr ?? 0)} · open positions {strategy.open_positions ?? strategy.performance.open_positions ?? 0} · rejections recorded {strategy.rejections_count ?? 0}</p>}
+        {verification && <div className="strategy-verification">
+          <h3>Live PAPER verification</h3>
+          <p>
+            {verification.paper_only ? 'Simulated PAPER only' : 'Simulated report'} ·
+            {' '}real orders submitted {verification.real_orders_submitted ?? 0} ·
+            {' '}LIVE_AUTO {verification.live_auto_enabled ? 'enabled' : 'disabled'} ·
+            {' '}historical cache written {verification.historical_cache_written ? 'yes' : 'no'} ·
+            {' '}holdout touched {verification.holdout_touched ? 'yes' : 'no'}
+          </p>
+          {verifiedStrategies.length > 0 && <ul>
+            {verifiedStrategies.map(([name, item]) => (
+              <li key={name}>
+                <strong>{name}</strong>: signal {item.signal ?? 'unverified'} ·
+                {' '}actionable signal {item.actionable_signal ?? 'unverified'} ·
+                {' '}entry {item.entry ?? 'unverified'} · exit {item.exit ?? 'unverified'}
+                {item.detail ? ` — ${item.detail}` : ''}
+              </li>
+            ))}
+          </ul>}
+          {verification.summary && <p>
+            Verified entry strategies: {(verification.summary.entry_verified ?? []).join(', ') || 'none'} ·
+            {' '}verified exit strategies: {(verification.summary.exit_verified ?? []).join(', ') || 'none'}
+          </p>}
+        </div>}
       </div>}
       <div className="session-actions">
         <Button disabled={busy || running || stopping} onClick={() => void apply('start')}>Start Paper Session</Button>

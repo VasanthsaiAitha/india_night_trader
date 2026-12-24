@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
@@ -39,6 +40,7 @@ from market_data_cache import (
     SESSION_CLOSE,
     SESSION_OPEN,
     _session_bounds,
+    _valid_ohlc,
 )
 from market_ranking import MarketRanker, DEFAULT_CONFIG as RANKING_DEFAULT_CONFIG
 from strategy import Signal, load_strategy, list_strategies
@@ -58,7 +60,12 @@ DEFAULT_MAX_POSITION_SIZE_INR = Decimal("10000.00")
 DEFAULT_RISK_PER_TRADE_INR = Decimal("1000.00")
 DEFAULT_SLIPPAGE_BPS = 5
 DEFAULT_STRATEGIES = ("opening_range", "momentum", "vwap")
-STRATEGY_CONFIG_FIELDS = {"enabled", "strategies", "max_concurrent_positions"}
+DEFAULT_SIGNAL_MODE = "historical"
+SIGNAL_MODES = ("historical", "live")
+MAX_LIVE_SYMBOLS = 20
+STRATEGY_CONFIG_FIELDS = {
+    "enabled", "strategies", "max_concurrent_positions", "signal_mode", "live_symbols",
+}
 
 
 def _money_paise(value, label: str, *, allow_zero: bool = False) -> int:
@@ -92,10 +99,20 @@ def resolve_signal_date(today: date, holdout_from: Optional[date] = None) -> dat
 
 
 def validate_strategy_config(value) -> dict:
-    """Validate the optional ``strategy`` section of a paper setup config."""
+    """Validate the optional ``strategy`` section of a paper setup config.
+
+    ``signal_mode`` defaults to ``historical``: signals evaluate complete
+    cached minute sessions from the latest permitted completed date.
+    ``live`` is an explicit prospective PAPER-validation mode evaluating
+    today's live read-only minute bars without writing historical rows.
+    """
     if value is None:
-        return {"enabled": False, "strategies": list(DEFAULT_STRATEGIES),
-                "max_concurrent_positions": DEFAULT_MAX_CONCURRENT_POSITIONS}
+        return {
+            "enabled": False,
+            "strategies": list(DEFAULT_STRATEGIES),
+            "max_concurrent_positions": DEFAULT_MAX_CONCURRENT_POSITIONS,
+            "signal_mode": DEFAULT_SIGNAL_MODE,
+        }
     if not isinstance(value, dict):
         raise ValueError("strategy must be an object")
     if set(value) - STRATEGY_CONFIG_FIELDS:
@@ -117,11 +134,36 @@ def validate_strategy_config(value) -> dict:
     concurrent = value.get("max_concurrent_positions", DEFAULT_MAX_CONCURRENT_POSITIONS)
     if isinstance(concurrent, bool) or not isinstance(concurrent, int) or not 1 <= concurrent <= 100:
         raise ValueError("strategy.max_concurrent_positions must be an integer between 1 and 100")
-    return {
+    signal_mode = value.get("signal_mode", DEFAULT_SIGNAL_MODE)
+    if signal_mode not in SIGNAL_MODES:
+        raise ValueError(f"strategy.signal_mode must be one of {list(SIGNAL_MODES)}")
+    live_symbols = value.get("live_symbols", [])
+    if live_symbols is None:
+        live_symbols = []
+    if not isinstance(live_symbols, (list, tuple)):
+        raise ValueError("strategy.live_symbols must be a list of NSE trading symbols")
+    cleaned_symbols: list[str] = []
+    for symbol in live_symbols:
+        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9&.-]+-EQ", symbol):
+            raise ValueError(f"Invalid live NSE symbol: {symbol!r}")
+        if symbol in cleaned_symbols:
+            raise ValueError(f"Duplicate live symbol: {symbol}")
+        cleaned_symbols.append(symbol)
+    if len(cleaned_symbols) > MAX_LIVE_SYMBOLS:
+        raise ValueError(
+            f"strategy.live_symbols supports at most {MAX_LIVE_SYMBOLS} symbols"
+        )
+    if cleaned_symbols and signal_mode != "live":
+        raise ValueError("strategy.live_symbols requires strategy.signal_mode 'live'")
+    cleaned_config = {
         "enabled": enabled,
         "strategies": cleaned,
         "max_concurrent_positions": concurrent,
+        "signal_mode": signal_mode,
     }
+    if cleaned_symbols:
+        cleaned_config["live_symbols"] = cleaned_symbols
+    return cleaned_config
 
 
 def validate_quote_snapshot(
@@ -235,7 +277,7 @@ class StrategyResult:
 
 @dataclass
 class SymbolEvaluation:
-    """Complete-session evaluation for one ranked candidate."""
+    """Complete-session or prospective live evaluation for one candidate."""
 
     symbol: str
     token: str
@@ -247,6 +289,9 @@ class SymbolEvaluation:
     expected_bars: int = 0
     missing_bars: int = 0
     unresolved_missing_bars: int = 0
+    data_source: str = "historical_cache"
+    provenance: dict = field(default_factory=dict)
+    last_close_paise: Optional[int] = None
 
 
 @dataclass
@@ -356,15 +401,25 @@ class StrategySignalFeed:
         as_of: Optional[date] = None,
         lookback_days: int = 90,
         ranking_config: Optional[Mapping[str, object]] = None,
+        signal_mode: str = DEFAULT_SIGNAL_MODE,
+        live_candles=None,
+        live_symbols: Optional[Sequence[str]] = None,
     ):
+        if signal_mode not in SIGNAL_MODES:
+            raise ValueError(f"Unknown signal mode: {signal_mode!r}")
+        if signal_mode == "live" and live_candles is None:
+            raise ValueError("Live signal mode requires a live candle provider.")
         self.cache = cache
         self.instruments = dict(instruments)
         self.strategies = self._validate_strategies(strategies)
+        self.signal_mode = signal_mode
         self.as_of = as_of or current_trading_date()
         self.lookback_days = int(lookback_days)
         self.ranking_config = dict(RANKING_DEFAULT_CONFIG)
         if ranking_config:
             self.ranking_config.update(ranking_config)
+        self.live_candles = live_candles
+        self.live_symbols = [str(symbol) for symbol in (live_symbols or [])]
         self._ranker: Optional[MarketRanker] = None
         self._ranking_result = None
 
@@ -432,13 +487,151 @@ class StrategySignalFeed:
             parts.append(f"daily coverage {completeness:.0%}")
         return "; ".join(parts)
 
+    def _evaluate_live_symbol(self, symbol: str, token: str) -> SymbolEvaluation:
+        """Evaluate one symbol on today's live read-only minute bars.
+
+        Live PAPER validation is prospective: partial sessions are valid,
+        no historical completeness grid is applied, and nothing is written
+        to the historical cache or applied to holdout decisions.
+        """
+        if not NSE_CALENDAR.is_trading_day(self.as_of):
+            return SymbolEvaluation(
+                symbol, token, self.as_of, [],
+                rejection_reason=f"No NSE trading session expected for {self.as_of.isoformat()}.",
+                data_source="live_unavailable",
+                provenance={"source": "live_unavailable", "signal_mode": "live"},
+            )
+        try:
+            result = self.live_candles(symbol, token, self.as_of)
+            if not isinstance(result, tuple) or len(result) != 2:
+                raise ValueError("Live candle provider must return (candles, provenance).")
+            raw_candles, raw_provenance = result
+            if not isinstance(raw_provenance, Mapping):
+                raise ValueError("Live candle provenance must be a mapping.")
+            provenance = dict(raw_provenance)
+        except Exception as exc:
+            logger.warning("Live candles unavailable for %s: %s", symbol, exc)
+            detail = f"{type(exc).__name__}: {exc}"[:250]
+            return SymbolEvaluation(
+                symbol=symbol,
+                token=token,
+                as_of=self.as_of,
+                signals=[],
+                rejection_reason=(
+                    f"Live market data unavailable for {self.as_of.isoformat()}: {detail}"
+                ),
+                data_source="live_unavailable",
+                provenance={
+                    "source": "live_unavailable",
+                    "signal_mode": "live",
+                    "observed_at": None,
+                    "error": detail,
+                    "cache_written": False,
+                    "holdout_touched": False,
+                },
+            )
+
+        opening, closing = _session_bounds(self.as_of)
+        cleaned: list[Candle] = []
+        seen: set[datetime] = set()
+        invalid = 0
+        for candle in raw_candles if isinstance(raw_candles, (list, tuple)) else []:
+            if not isinstance(candle, Candle):
+                invalid += 1
+                continue
+            if (
+                candle.symbol != symbol
+                or str(candle.token) != str(token)
+                or candle.trade_date != self.as_of
+                or not (opening <= candle.trade_timestamp < closing)
+                or _valid_ohlc(candle) is not None
+                or candle.trade_timestamp in seen
+            ):
+                invalid += 1
+                continue
+            seen.add(candle.trade_timestamp)
+            cleaned.append(candle)
+        cleaned.sort(key=lambda item: item.trade_timestamp)
+        provenance["source"] = str(provenance.get("source") or "live_read_only")
+        provenance["signal_mode"] = "live"
+        provenance["trade_date"] = self.as_of.isoformat()
+        provenance["bar_count"] = len(cleaned)
+        provenance["cache_written"] = False
+        provenance["holdout_touched"] = False
+        if cleaned:
+            provenance.setdefault("first_bar_at", cleaned[0].trade_timestamp.astimezone(IST).isoformat())
+            provenance.setdefault("last_bar_at", cleaned[-1].trade_timestamp.astimezone(IST).isoformat())
+            provenance.setdefault("first_close_inr", round(cleaned[0].close / 100.0, 2))
+            provenance.setdefault("last_close_inr", round(cleaned[-1].close / 100.0, 2))
+            provenance.setdefault("high_inr", round(max(item.high for item in cleaned) / 100.0, 2))
+            provenance.setdefault("low_inr", round(min(item.low for item in cleaned) / 100.0, 2))
+            provenance.setdefault("volume", sum(item.volume for item in cleaned))
+        if invalid:
+            provenance["rejected_provider_bars"] = invalid
+        data_source = provenance["source"]
+        if not cleaned:
+            detail = (
+                f"No live minute bars observed for {self.as_of.isoformat()} "
+                f"(provider rows rejected: {invalid})."
+            )
+            return SymbolEvaluation(
+                symbol=symbol,
+                token=token,
+                as_of=self.as_of,
+                signals=[],
+                rejection_reason=detail,
+                candle_count=0,
+                expected_bars=0,
+                data_source=data_source,
+                provenance=provenance,
+            )
+
+        signals: list[StrategyResult] = []
+        failures: list[str] = []
+        for name in self.strategies:
+            try:
+                strategy = load_strategy(name)
+                signal = strategy.signal(symbol, token, cleaned, self.as_of)
+                signals.append(StrategyResult(strategy=strategy.name, signal=signal))
+            except Exception as exc:
+                logger.warning("Strategy %s failed for %s: %s", name, symbol, exc)
+                failures.append(f"{name}: {type(exc).__name__}: {exc}")
+        reason = None
+        if failures and not signals:
+            reason = "All strategies failed: " + "; ".join(failures)
+        return SymbolEvaluation(
+            symbol=symbol,
+            token=token,
+            as_of=self.as_of,
+            signals=signals,
+            rejection_reason=reason,
+            failures=failures,
+            candle_count=len(cleaned),
+            expected_bars=0,
+            missing_bars=0,
+            unresolved_missing_bars=0,
+            data_source=data_source,
+            provenance=provenance,
+            last_close_paise=cleaned[-1].close,
+        )
+
     def evaluate_symbol(self, symbol: str, token: str) -> SymbolEvaluation:
-        """Evaluate all strategies on one complete cached minute session."""
+        """Evaluate all strategies on one complete session or live candles."""
+        if self.signal_mode == "live":
+            return self._evaluate_live_symbol(symbol, token)
         if not NSE_CALENDAR.is_trading_day(self.as_of):
             return SymbolEvaluation(
                 symbol, token, self.as_of, [], rejection_reason=(
                     f"No NSE trading session expected for {self.as_of.isoformat()}."
-                )
+                ),
+                data_source="historical_cache",
+                provenance={
+                    "source": "historical_cache",
+                    "signal_mode": "historical",
+                    "trade_date": self.as_of.isoformat(),
+                    "bar_count": 0,
+                    "cache_written": False,
+                },
             )
         expected_map = expected_bars(self.as_of, self.as_of, "1min")
         expected = set(expected_map)
@@ -446,7 +639,16 @@ class StrategySignalFeed:
             return SymbolEvaluation(
                 symbol, token, self.as_of, [], rejection_reason=(
                     f"No expected minute bars for {self.as_of.isoformat()}."
-                )
+                ),
+                data_source="historical_cache",
+                provenance={
+                    "source": "historical_cache",
+                    "signal_mode": "historical",
+                    "trade_date": self.as_of.isoformat(),
+                    "bar_count": 0,
+                    "expected_bars": 0,
+                    "cache_written": False,
+                },
             )
 
         opening, closing = _session_bounds(self.as_of)
@@ -466,6 +668,17 @@ class StrategySignalFeed:
                     symbol, token, HISTORY_SOURCE, self.as_of, self.as_of
                 ))
         unresolved = missing - confirmed_absent
+        provenance = {
+            "source": "historical_cache",
+            "signal_mode": "historical",
+            "trade_date": self.as_of.isoformat(),
+            "bar_count": len(candles),
+            "expected_bars": len(expected),
+            "missing_bars": len(missing),
+            "unresolved_missing_bars": len(unresolved),
+            "confirmed_absent_bars": len(missing & confirmed_absent),
+            "cache_written": False,
+        }
         if unresolved:
             return SymbolEvaluation(
                 symbol=symbol,
@@ -482,6 +695,9 @@ class StrategySignalFeed:
                 expected_bars=len(expected),
                 missing_bars=len(missing),
                 unresolved_missing_bars=len(unresolved),
+                data_source="historical_cache",
+                provenance=provenance,
+                last_close_paise=candles[-1].close if candles else None,
             )
 
         signals: list[StrategyResult] = []
@@ -510,36 +726,132 @@ class StrategySignalFeed:
             expected_bars=len(expected),
             missing_bars=len(missing),
             unresolved_missing_bars=0,
+            data_source="historical_cache",
+            provenance=provenance,
+            last_close_paise=candles[-1].close if candles else None,
         )
 
     def compute_signals(self, symbol: str, token: str) -> list[Signal]:
         """Backward-compatible helper returning only Signal objects."""
         return [item.signal for item in self.evaluate_symbol(symbol, token).signals]
 
+    def _candidate_dict(
+        self,
+        *,
+        symbol: str,
+        token: str,
+        name: str,
+        rank,
+        score,
+        price_paise,
+        coverage,
+        selection_reason: str,
+        evaluation: SymbolEvaluation,
+    ) -> dict:
+        live_mode = self.signal_mode == "live"
+        if live_mode and evaluation.last_close_paise is not None:
+            price_paise = evaluation.last_close_paise
+        return {
+            "symbol": symbol,
+            "token": token,
+            "name": name,
+            "rank": rank,
+            "score": round(score, 2) if score is not None else None,
+            "price_paise": price_paise,
+            "price_inr": round(price_paise / 100.0, 2) if price_paise else None,
+            "coverage": coverage,
+            "data_source": evaluation.data_source,
+            "provenance": evaluation.provenance,
+            "selection_reason": selection_reason,
+            "rejection_reason": evaluation.rejection_reason,
+            "failures": evaluation.failures,
+            "candle_count": evaluation.candle_count,
+            "expected_bars": evaluation.expected_bars,
+            "missing_bars": evaluation.missing_bars,
+            "unresolved_missing_bars": evaluation.unresolved_missing_bars,
+            "signals": [item.to_dict() for item in evaluation.signals],
+        }
+
+    def _instrument_by_symbol(self) -> dict[str, dict]:
+        result = {}
+        for key, value in self.instruments.items():
+            if isinstance(value, Mapping) and value.get("symbol"):
+                result[str(value["symbol"])] = dict(value, token=str(value.get("token") or key))
+        return result
+
     def scan(self, max_candidates: int = 20, *, include_rejected: bool = True) -> dict:
-        """Rank once and evaluate configured strategies for the top candidates."""
+        """Rank once (or use live watchlist) and evaluate configured strategies."""
+        if self.signal_mode == "live" and self.live_symbols:
+            by_symbol = self._instrument_by_symbol()
+            sampled: list[str] = []
+            candidates: list[dict] = []
+            rejected_symbols: list[dict] = []
+            for symbol in self.live_symbols:
+                instrument = by_symbol.get(symbol)
+                if instrument is None:
+                    rejected_symbols.append({
+                        "symbol": symbol,
+                        "token": "",
+                        "reason": "Symbol not in current NSE master.",
+                        "score": 0,
+                    })
+                    continue
+                if len(sampled) >= max_candidates:
+                    break
+                sampled.append(symbol)
+                token = str(instrument["token"])
+                evaluation = self.evaluate_symbol(symbol, token)
+                selection_reason = (
+                    f"Configured live watchlist symbol; {evaluation.candle_count} live "
+                    f"1-min bar(s) observed for {self.as_of.isoformat()}."
+                )
+                candidates.append(self._candidate_dict(
+                    symbol=symbol,
+                    token=token,
+                    name=str(instrument.get("name") or ""),
+                    rank=None,
+                    score=None,
+                    price_paise=evaluation.last_close_paise,
+                    coverage={},
+                    selection_reason=selection_reason,
+                    evaluation=evaluation,
+                ))
+            return {
+                "as_of": self.as_of.isoformat(),
+                "signal_mode": "live",
+                "data_source": "live_read_only",
+                "selection_source": "live_watchlist",
+                "universe_size": len(self.instruments),
+                "master_size": len(self.instruments),
+                "screened_count": 0,
+                "shortlist_size": len(sampled),
+                "sampled_count": len(sampled),
+                "sampled_symbols": list(sampled),
+                "candidate_limit": max_candidates,
+                "evaluated_count": len(candidates),
+                "candidates": candidates,
+                "rejected": rejected_symbols,
+                "rejected_count": len(rejected_symbols),
+                "config": {"live_symbols": list(self.live_symbols)},
+            }
+
         result = self.rank_once()
         candidates = []
+        sampled = []
         for stock in result.shortlist[:max_candidates]:
             evaluation = self.evaluate_symbol(stock.symbol, stock.token)
-            candidates.append({
-                "symbol": stock.symbol,
-                "token": stock.token,
-                "name": stock.name,
-                "rank": stock.rank,
-                "score": round(stock.score, 2),
-                "price_paise": stock.price_paise,
-                "price_inr": round(stock.price_paise / 100.0, 2) if stock.price_paise else None,
-                "coverage": stock.coverage,
-                "selection_reason": self._selection_reason(stock),
-                "rejection_reason": evaluation.rejection_reason,
-                "failures": evaluation.failures,
-                "candle_count": evaluation.candle_count,
-                "expected_bars": evaluation.expected_bars,
-                "missing_bars": evaluation.missing_bars,
-                "unresolved_missing_bars": evaluation.unresolved_missing_bars,
-                "signals": [item.to_dict() for item in evaluation.signals],
-            })
+            sampled.append(stock.symbol)
+            candidates.append(self._candidate_dict(
+                symbol=stock.symbol,
+                token=stock.token,
+                name=stock.name,
+                rank=stock.rank,
+                score=stock.score,
+                price_paise=stock.price_paise,
+                coverage=stock.coverage,
+                selection_reason=self._selection_reason(stock),
+                evaluation=evaluation,
+            ))
         rejected = []
         if include_rejected:
             for stock in result.rejected:
@@ -549,12 +861,18 @@ class StrategySignalFeed:
                     "reason": stock.rejection_reason or "Screened out",
                     "score": round(stock.score, 2),
                 })
+        live_mode = self.signal_mode == "live"
         return {
             "as_of": self.as_of.isoformat(),
-            "data_source": "historical_cache",
+            "signal_mode": self.signal_mode,
+            "data_source": "live_read_only" if live_mode else "historical_cache",
+            "selection_source": "market_ranking",
             "universe_size": result.universe_size,
+            "master_size": len(self.instruments),
             "screened_count": result.screened_count,
             "shortlist_size": len(result.shortlist),
+            "sampled_count": len(sampled),
+            "sampled_symbols": sampled,
             "candidate_limit": max_candidates,
             "evaluated_count": len(candidates),
             "candidates": candidates,
@@ -1148,13 +1466,20 @@ class PaperStrategySession:
         max_candidates: int = 20,
         lookback_days: int = 90,
         ranking_config: Optional[Mapping[str, object]] = None,
+        signal_mode: str = DEFAULT_SIGNAL_MODE,
+        live_candles=None,
+        live_symbols: Optional[Sequence[str]] = None,
         **engine_kwargs,
     ):
         self.as_of = as_of or current_trading_date()
         self.session_date = session_date or self.as_of
+        self.signal_mode = signal_mode
+        self.live_symbols = list(live_symbols or [])
         self.signal_feed = StrategySignalFeed(
             cache, instruments, strategies, as_of=self.as_of,
             lookback_days=lookback_days, ranking_config=ranking_config,
+            signal_mode=signal_mode, live_candles=live_candles,
+            live_symbols=self.live_symbols,
         )
         engine_kwargs.pop("session_date", None)
         self.decision_engine = DecisionEngine(
@@ -1260,6 +1585,11 @@ class PaperStrategySession:
             if side == "SELL":
                 if symbol not in self.decision_engine.open_positions:
                     # A SELL signal without a long position is not a short entry.
+                    if key not in self._evaluated_signals:
+                        self._evaluated_signals.add(key)
+                        reason = "No open PAPER position (long-only session)."
+                        rejections.append(f"{symbol} {strategy_name} SELL: {reason}")
+                        event("BLOCK", symbol, f"{strategy_name} SELL rejected: {reason}")
                     continue
                 if symbol in entered_symbols:
                     continue
@@ -1387,6 +1717,7 @@ class PaperStrategySession:
         summary = {
             "as_of": self.as_of.isoformat(),
             "session_date": self.session_date.isoformat(),
+            "signal_mode": self.signal_mode,
             "strategies": list(self.signal_feed.strategies),
             "engine": self.decision_engine.status(self.session_date),
             "performance": self.decision_engine.performance_report(self.session_date),
@@ -1394,9 +1725,12 @@ class PaperStrategySession:
         if self.last_scan:
             summary["scan"] = {
                 "as_of": self.last_scan["as_of"],
+                "signal_mode": self.last_scan.get("signal_mode", self.signal_mode),
+                "data_source": self.last_scan.get("data_source"),
                 "universe_size": self.last_scan["universe_size"],
                 "screened_count": self.last_scan["screened_count"],
                 "shortlist_size": self.last_scan["shortlist_size"],
+                "sampled_count": self.last_scan.get("sampled_count"),
                 "evaluated_count": self.last_scan["evaluated_count"],
                 "rejected_count": self.last_scan["rejected_count"],
             }

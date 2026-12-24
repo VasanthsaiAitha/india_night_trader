@@ -31,13 +31,14 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | Supervised real execution and broker session | `dashboard_orders.py`, `accounting.py`, `live_test.py`, `live_execution.py`, `kotak_live.py`, `kotak_session.py` |
 | Dashboard | `dashboard/src/main.tsx`, paper setup and controls, live execution and Kotak session panels |
 | Strategy research | `opening_range.py`, `historical_opening_range.py`, `trace_historical_candles.py` |
+| Automated PAPER strategy and live validation | `paper_strategy_bridge.py`, `paper_strategy_controller.py`, `live_market_data.py` (read-only consumer-key 1-minute bars and quotes; no sign-in or order endpoints) |
 
 ## Local API
 
 | Method and route | Behavior |
 |---|---|
 | GET `/api/report` | Read generated paper report. Returns 503 when missing or temporarily inaccessible. |
-| GET `/api/session` | Paper watcher state and browser-managed paper capital. |
+| GET `/api/session` | Paper watcher state and browser-managed paper capital; includes strategy status, data/quote sources, scan counts and live PAPER verification per strategy for automated sessions. |
 | POST `/api/session/{action}` | Start, pause, resume or stop the paper watcher. Requires the local paper control header. |
 | GET, POST `/api/dashboard/paper` | Read or save the browser-managed paper configuration. |
 | GET `/api/dashboard/kotak` | Session metadata, last funds snapshot and current live allocation. |

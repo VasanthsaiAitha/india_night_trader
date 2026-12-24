@@ -63,6 +63,190 @@ test('strategy setup saves selected strategies and starts an automated paper ses
   });
 });
 
+test('live strategy setup saves watchlist and shows prospective verification status', async ({ page }) => {
+  let saved: Record<string, any> | undefined;
+  let state = 'idle';
+  await page.route('**/api/report', route => route.fulfill({
+    status: 503, json: { detail: 'No paper report available yet.' },
+  }));
+  await page.route('**/api/dashboard/paper', async route => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ json: { config: null } });
+      return;
+    }
+    saved = route.request().postDataJSON();
+    await route.fulfill({ json: saved });
+  });
+  await page.route('**/api/session**', async route => {
+    const action = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (route.request().method() === 'POST' && action === 'start') state = 'running';
+    await route.fulfill({
+      json: {
+        enabled: true, state, paused: false, error: null,
+        capital: { allocated: 500000, reserved: 0, deployed: 0, remaining: 500000 },
+        strategy: state === 'running' ? {
+          signal_as_of: '2026-12-24', session_date: '2026-12-24',
+          signal_mode: 'live', data_source: 'kotak_read_only_historical_details_1min',
+          quote_source: 'kotak_read_only_quotes',
+          strategies: ['opening_range', 'momentum'],
+          scan: {
+            as_of: '2026-12-24', master_size: 2435, sampled_count: 2,
+            evaluated_count: 2, rejected_count: 0,
+          },
+          performance: { total_trades: 0, net_pnl_inr: 0, open_positions: 0 },
+          open_positions: 0, rejections_count: 0,
+          verification: {
+            scope: 'prospective_live_paper', paper_only: true,
+            live_auto_enabled: false, real_orders_submitted: 0,
+            historical_cache_written: false, holdout_touched: false,
+            strategies: {
+              opening_range: {
+                signal: 'verified', actionable_signal: 'unverified',
+                entry: 'unverified', exit: 'unverified',
+                detail: 'Signal evaluation observed; only HOLD signals occurred.',
+              },
+            },
+            summary: { entry_verified: [], exit_verified: [] },
+          },
+          outcome: { status: 'running', detail: 'Live scan complete.' },
+        } : null,
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Paper Session Setup' }).click();
+  await page.getByLabel('Stock selection').selectOption('strategy');
+  await page.getByLabel('VWAP reversion').uncheck();
+  await page.getByLabel('Signal mode').selectOption('live');
+  await page.getByLabel('Live watchlist symbols (optional, max 20, NSE EQ)')
+    .fill('RELIANCE-EQ, HDFCBANK-EQ');
+  await page.getByRole('button', { name: 'Start automated strategy session' }).click();
+  await expect(page.getByText('Automated paper session started.')).toBeVisible();
+  const card = page.getByRole('region', { name: 'Paper session controls' });
+  await expect(card.getByText('prospective live read-only validation', { exact: false })).toBeVisible();
+  await expect(card.getByText('Signal mode: live', { exact: false })).toContainText('kotak_read_only_quotes');
+  await expect(card.getByText('Live scan: 2 watchlist sampled', { exact: false })).toBeVisible();
+  const verification = card.locator('.strategy-verification');
+  await expect(verification).toContainText('LIVE_AUTO disabled');
+  await expect(verification).toContainText('opening_range');
+  await expect(verification).toContainText('signal verified');
+  await expect(verification).toContainText('entry unverified');
+  await expect(verification).toContainText('exit unverified');
+  expect(saved?.strategy).toEqual({
+    enabled: true,
+    strategies: ['opening_range', 'momentum'],
+    max_concurrent_positions: 1,
+    signal_mode: 'live',
+    live_symbols: ['RELIANCE-EQ', 'HDFCBANK-EQ'],
+  });
+});
+
+test('live strategy report renders verification, provenance and unverified entry/exit', async ({ page }) => {
+  const report = {
+    mode: 'PAPER ONLY',
+    data_label: 'external',
+    equity: 10000000,
+    starting_cash: 10000000,
+    state: {
+      last_at: '2026-12-24T07:15:00Z',
+      last_health: 'Live strategy scan complete.',
+      session_outcome: { status: 'running', detail: 'Live strategy scan complete.' },
+      positions: {},
+    },
+    fills: [],
+    events: [],
+    strategy: {
+      as_of: '2026-12-24',
+      signal_date: '2026-12-24',
+      session_date: '2026-12-24',
+      signal_mode: 'live',
+      data_source: 'kotak_read_only_historical_details_1min',
+      quote_source: 'kotak_read_only_quotes',
+      strategies: ['opening_range'],
+      scan: {
+        as_of: '2026-12-24',
+        signal_mode: 'live',
+        data_source: 'kotak_read_only_historical_details_1min',
+        master_size: 2435,
+        sampled_count: 1,
+        evaluated_count: 1,
+        rejected_count: 0,
+        candidates: [{
+          rank: 1, symbol: 'RELIANCE-EQ', score: null, price_inr: 1223.9,
+          selection_reason: 'Live watchlist',
+          data_source: 'kotak_read_only_historical_details_1min',
+          rejection_reason: null,
+          signals: [{ strategy: 'opening_range', side: 'HOLD', reason: 'No breakout.' }],
+        }],
+      },
+      performance: { total_trades: 0, net_pnl_inr: 0, open_positions: 0 },
+      rejections: [],
+      verification: {
+        scope: 'prospective_live_paper',
+        paper_only: true,
+        live_auto_enabled: false,
+        real_orders_submitted: 0,
+        signal_mode: 'live',
+        historical_cache_written: false,
+        holdout_touched: false,
+        market_data: {
+          minute_sources: ['kotak_read_only_historical_details_1min'],
+          quote_source: 'kotak_read_only_quotes',
+          last_quote_accepted_at: '2026-12-24T07:14:00+00:00',
+          symbols: {
+            'RELIANCE-EQ': {
+              source: 'kotak_read_only_historical_details_1min',
+              bar_count: 205, first_bar_at: '2026-12-24T09:15:00+05:30',
+              last_bar_at: '2026-12-24T12:39:00+05:30', last_close_inr: 1223.9,
+              volume: 3946797, skipped_rows: 0, rejected_provider_bars: 0,
+              cache_written: false, holdout_touched: false,
+            },
+          },
+        },
+        strategies: {
+          opening_range: {
+            signal: 'verified', actionable_signal: 'unverified',
+            entry: 'unverified', exit: 'unverified',
+            evaluations: 1, side_counts: { HOLD: 1 },
+            entry_fills: 0, exit_fills: 0,
+            detail: 'Only HOLD signals occurred on live bars.',
+          },
+        },
+        summary: {
+          signal_verified: ['opening_range'],
+          actionable_signal_verified: [],
+          entry_verified: [], exit_verified: [],
+          all_strategies_entry_exit_verified: false,
+        },
+        disclosures: ['Simulated fills only; LIVE_AUTO is disabled.'],
+      },
+    },
+  };
+  await page.route('**/api/report', route => route.fulfill({ json: report }));
+  await page.route('**/api/session**', route => route.fulfill({
+    json: { enabled: false, state: 'idle', paused: false, error: null },
+  }));
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Strategy performance' });
+  await expect(card.getByText('Signal mode: live', { exact: false }))
+    .toContainText('kotak_read_only_quotes');
+  await expect(card.getByText('Live watchlist scan as of 2026-12-24', { exact: false }))
+    .toContainText('1 sampled');
+  await expect(card.getByText('Live watchlist scan as of 2026-12-24', { exact: false }))
+    .toContainText('2435 master');
+  const verification = card.locator('.strategy-verification-report');
+  await expect(verification.getByText('Prospective live PAPER verification', { exact: true })).toBeVisible();
+  await expect(verification).toContainText('real orders submitted 0');
+  await expect(verification).toContainText('LIVE_AUTO disabled');
+  await expect(verification).toContainText('historical cache written no');
+  await expect(verification.getByRole('cell', { name: 'opening_range' })).toBeVisible();
+  await expect(verification.getByRole('cell', { name: 'unverified', exact: true }).first()).toBeVisible();
+  await expect(verification.getByRole('cell', { name: 'Only HOLD signals occurred on live bars.' })).toBeVisible();
+  await expect(verification).toContainText('kotak_read_only_historical_details_1min');
+  await expect(verification.getByRole('cell', { name: 'RELIANCE-EQ' })).toBeVisible();
+  await expect(verification).toContainText('Simulated fills only; LIVE_AUTO is disabled.');
+});
+
 test('strategy report renders point-in-time scan, metrics, rejections and decisions', async ({ page }) => {
   const report = {
     mode: 'PAPER ONLY',

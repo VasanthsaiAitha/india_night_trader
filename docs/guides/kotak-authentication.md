@@ -4,6 +4,8 @@ In Kotak Neo, configure the Trade API application and register TOTP. Confirm acc
 
 Keep permanent values in a root `.env` excluded from Git. Key names are `NEO_CONSUMER_KEY`, `NEO_MOBILE_NUMBER`, `NEO_UCC`, and `NEO_MPIN`. The dashboard requires those values locally, and the terminal can prompt for missing fields. Use plain `KEY=value` lines. Enter the current authenticator code only in a masked local terminal or the local sign-in form. Keep codes, keys, MPIN, session tokens, IDs and private data out of shared logs, chat and screenshots. Reset any exposed application token through Kotak.
 
+`live_market_data.py` uses the configured `NEO_CONSUMER_KEY` for read-only market-data calls during prospective live PAPER validation. It does not create an authenticated trading session, request a TOTP or call order endpoints; broker data permissions still apply. See [strategy validation](../testing/strategy-validation.md).
+
 ## IPv4 check
 
 Kotak's order APIs require a whitelisted static IPv4 and a trading session created from the same address. Confirm with your network provider that the address is static. Check the current outbound address locally:
