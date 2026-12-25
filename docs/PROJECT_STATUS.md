@@ -239,4 +239,4 @@ The decision engine enforces:
 
 Dashboard automation and its reports are implemented and mock-tested. Live readiness remains pending a dated NSE master and complete cached candles for the pre-holdout signal date.
 
-The isolated modular monolith branch has completed its initial audit and agent navigation docs. See the [refactor audit](architecture/modular-monolith.md).
+The isolated modular monolith branch packages the existing application, preserves the Windows launcher and adds architecture regression checks. See the [migration report](architecture/modular-monolith-migration.md) and [offline verification](testing/test-results.md) for scope and evidence.

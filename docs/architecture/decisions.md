@@ -1,5 +1,7 @@
 # Architecture decisions
 
+See the [modular monolith decision and migration](modular-monolith-migration.md) for the package boundaries, compatibility imports and data path ownership.
+
 | Decision | Rationale and evolution |
 |---|---|
 | Python, FastAPI, React, TypeScript and Vite | Retain one backend language and reuse the tested paper engine. Keep the dashboard typed. |

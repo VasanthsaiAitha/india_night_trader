@@ -76,4 +76,3 @@ class Strategy(ABC):
     def signal(self, symbol: str, token: str, candles: Sequence[Candle],
                as_of: date) -> Signal:
         """Produce a signal for one instrument on ``as_of`` using ``candles``."""
-

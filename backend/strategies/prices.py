@@ -11,4 +11,3 @@ def _round_paise(value: float) -> int:
 
 def _typical_price_paise(candle: Candle) -> float:
     return (candle.high + candle.low + candle.close) / 3.0
-

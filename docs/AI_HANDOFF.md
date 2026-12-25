@@ -1,5 +1,7 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
+
 **Purpose:** Record the completed supervised one-share MIS BUY and SELL against Kotak Neo, and document the remaining work for strategy-driven PAPER monitoring. PAPER remains the default, LIVE_AUTO remains disabled. Every live write still requires explicit operator authorization via a one-time challenge.
 
 **Status as of December 21, 2026 (later update):** The first real intraday MIS round trip completed successfully on YESBANK-EQ. Buy fill ₹18.53 / sell fill ₹18.49, gross P&L −₹0.04 before charges, zero residual exposure. Journal accounting verifies reserved/deployed ₹0, gross realized P&L −₹0.04, estimated charges ₹0.01, estimated net P&L −₹0.05, actual charges/net pending contract notes, reusable/remaining capital ₹99.96 on the ₹100 allocation, cumulative daily spending ₹18.53 and MIS entries 1/1. External order-change reconciliation, reusable-capital/estimated-vs-actual accounting, historical coverage Phase A and minute-reconciliation Phase B are implemented and documented below. All **296** Python tests pass, all **16** Playwright e2e tests pass, and the dashboard production build passes. Actual charges pending contract note.
@@ -379,5 +381,3 @@ Use Strategy Intelligence → Historical Data after authenticating and confirmin
 For a throttled historical fetch, check Broker request diagnostics in Historical Data. The one-stock probe stops on a throttle, stores the cooldown locally and retains candles already written. Do not assume the old generic rate-limited classification proves an exact broker code or a specific Retry-After value. Keep broker monitoring enabled.
 
 Run the daily reconciliation and one-minute diagnostic separately using the existing signed-in PAPER dashboard. If throttled, honor the persisted cooldown. The 21 previously stored daily bars covered the full regular calendar, but the original rejected row was not retained.
-
-For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.

@@ -788,4 +788,6 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 
 ### Modular monolith refactor
 
-- Audited the committed baseline and added task-based agent navigation.
+- Relocated backend code into domain packages and grouped FastAPI and dashboard features. Preserved the original entry points, file locations and trading rules.
+- Separated read-only PAPER dependencies, supervised policy, SQLite persistence and broker adapters.
+- Added task-based agent navigation, architecture tests and a credential-free offline CI workflow. See the [migration report](architecture/modular-monolith-migration.md).

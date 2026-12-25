@@ -89,3 +89,30 @@ The former strategy module also provides `base.py`, `opening_range.py`, `momentu
 ## Agent navigation
 
 [AGENTS.md](../../AGENTS.md) is the entry point. [Task routing](../ai/TASK_ROUTING.md) identifies the first files and tests to read. The [file map](../ai/FILE_MAP.md) adds symbols. State and handoff pages link to their canonical sources. [The historical handoff](../AI_HANDOFF.md) remains available at its original path.
+
+## Final verification
+
+On December 24, 2026, 378 backend tests, 20 Playwright tests with one Edge worker, TypeScript and the Vite build passed. The four architecture tests also passed in isolation. OpenAPI matched 20 paths and 22 operations. Both ASGI import paths, default SQLite locations, bundled PAPER replay and loopback startup were verified. Both Windows launcher files matched the baseline byte-for-byte. The interactive launcher and hosted CI execution remain unverified. See the [test record](../testing/test-results.md).
+
+## Initial agent context
+
+For the Kotak authentication task, the measured initial selection is 5,988 characters and 684 whitespace-delimited words. It includes the 31-line `AGENTS.md`, documentation index introduction, project status and roadmap openings, one task-routing row and the broker-related file-map rows. Estimated reading cost is about 1,500–2,000 tokens, depending on the model tokenizer. This estimate excludes source and tests subsequently selected by task routing.
+
+## Phase commits
+
+| Commit | Phase |
+| --- | --- |
+| `fa07b14` | Baseline audit |
+| `cd590e7` | Agent navigation |
+| `d2cab32` | Paths and shared primitives |
+| `cde2f74` | Market data and history |
+| `37773fc` | Strategies and backtesting |
+| `7e61aef` | PAPER execution and reporting |
+| `9988a6b` | Accounting, risk, journal and supervised execution |
+| `4ad333e` | Kotak adapters and API composition |
+| `9a3a600` | Dashboard organization |
+| `1505da5` | Offline CI, architecture checks and diagnostics |
+
+## Next development task
+
+Reconcile the separate independent PAPER evaluation changes with the relocated strategy bridge, then run its isolated configuration, bridge and controller tests. The [roadmap](../ROADMAP.md) records remaining trading verification separately.

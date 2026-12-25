@@ -26,7 +26,7 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | Component | Entry point |
 |---|---|
 | Replay, watch and report | `night_trader.py` |
-| Browser-managed paper worker and broker session | `report_api.py`, `dashboard_backend.py`, `paper_session.py` |
+| Browser-managed paper worker and broker session | `backend.main:app` (legacy `report_api:app`), `backend/api/dashboard.py`, `backend/execution/paper/session.py` |
 | Independent external WebSocket feed | `kotak_quote_check.py`, `kotak_paper_feed.py`, `quote_adapter.py` |
 | Supervised real execution and broker session | `dashboard_orders.py`, `accounting.py`, `live_test.py`, `live_execution.py`, `kotak_live.py`, `kotak_session.py` |
 | Dashboard | `dashboard/src/main.tsx`, paper setup and controls, live execution and Kotak session panels |
@@ -52,4 +52,4 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 
 Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. Order previews and confirmations require an armed backend and an authenticated dashboard session.
 
-See [database schema](database-schema.md) and [session management](session-management.md).
+See [database schema](database-schema.md), [session management](session-management.md) and the [package migration and dependency diagram](modular-monolith-migration.md).
