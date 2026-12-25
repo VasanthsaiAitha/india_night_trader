@@ -57,3 +57,5 @@ Browser configuration and broker endpoints require the dashboard control header 
 See [database schema](database-schema.md), [session management](session-management.md) and the [package migration and dependency diagram](modular-monolith-migration.md).
 
 Research morning report export summaries return an ordered list of 15 section identifiers through the `section_id` field. See the [research API](strategy-research.md#api-apistrategy-research).
+
+The research metrics response includes holding seconds, win and loss streaks, average realized R, capital utilization and daily loss-limit usage. Persisted research trades may include `planned_risk_paise`. See [Strategy Research financial metric definitions](strategy-research.md#remaining-financial-metrics).

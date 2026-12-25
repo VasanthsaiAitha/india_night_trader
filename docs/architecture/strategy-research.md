@@ -257,3 +257,15 @@ external venv when the worktree has none.
   are untouched. LIVE_AUTO stays disabled and PAPER remains the default.
 
 Set `NIGHT_TRADER_RESEARCH_ROOT` to place `research.sqlite3` and its exports in a dedicated directory. The prospective candle adapter admits minute candles after their one-minute interval completes. The controller discards stale strategy signals after a failed rescan and continues risk exits with accepted quotes. The controller checkpoints same-day positions and daily limits before publishing reports. See [PAPER checkpoint recovery](paper-checkpoint.md) and the [independent review](../testing/phase-5-independent-review.md).
+
+### Remaining financial metrics
+
+| Metric | Evidence and formula |
+| --- | --- |
+| Average holding seconds | Mean elapsed time between timezone-aware entry and exit. All trades in the sample need valid timestamps. |
+| Longest win and loss streak | Closed trades ordered by exit timestamp, with deterministic ties by symbol, token and net P&L. Zero-net trades break both streaks. |
+| Mean realized R | Average of each closed trade's net P&L divided by the positive planned risk recorded at entry. Planned risk is quantity times the difference between the slipped entry and the configured stop, plus modeled entry and stop-side charges used by the existing risk gate. |
+| Capital utilization | Current deployed entry cost, including paid entry fees, divided by starting allocation. |
+| Daily loss limit used | Positive magnitude of same-day net realized loss divided by the configured daily loss limit. A stop beyond the intended price can put usage above 100%. This current ratio can fall after a profitable exit while the daily halt remains latched. |
+
+Percentages are returned in percentage points. Missing historical evidence stays unavailable. The existing realized return is based on closed trades. Unrealized P&L and marked equity are displayed separately. Broker-verified charges remain outside this model. The [review](../testing/phase-5-independent-review.md) records independent Decimal examples.

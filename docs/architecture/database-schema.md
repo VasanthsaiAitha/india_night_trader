@@ -61,3 +61,7 @@ An imported external MIS exit uses a reserved local tag prefix, a unique broker 
 ## Automated PAPER recovery database
 
 The strategy controller stores a single versioned checkpoint transaction in `strategy-checkpoint.sqlite3` inside the session output directory. The independent `strategy-owner.sqlite3` lease prevents more than one controller operating the directory. The existing research and supervised journal schemas remain separate. See [checkpoint recovery](paper-checkpoint.md).
+
+### Planned PAPER risk evidence
+
+The research writer migrates older `research_trades` tables by adding nullable `planned_risk_paise`. It stores the original fee-inclusive position risk recorded by the PAPER entry check. Older records remain readable with unavailable risk evidence. Trade identity and fill deduplication stay unchanged. Open and closed risk evidence is optional in the version-one PAPER checkpoint so earlier checkpoints remain readable.

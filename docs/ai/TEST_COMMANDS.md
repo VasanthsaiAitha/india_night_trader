@@ -18,3 +18,5 @@ For the interactive Windows launcher see [local setup](../guides/local-setup.md)
 - The real-backend research browser case runs from dashboard with `npm run test:e2e -- strategy-research-integration.spec.ts --workers=1`. Playwright provisions temporary dashboard, execution and research directories.
 
 - From root, run `python -B -m unittest discover -s tests -p test_paper_checkpoint.py -v` for subprocess crash, FastAPI restart, and accelerated full-day cases.
+
+- From dashboard, run `npm run test:e2e -- paper-recovery.spec.ts --workers=1` for a real Vite/FastAPI process restart and financial display check. The fixture creates its own loopback servers and isolated SQLite files.

@@ -28,3 +28,5 @@
 | Real research browser regression | `dashboard/e2e/strategy-research-integration.spec.ts` | Compare synthetic controller-derived SQLite evidence with actual API and exports | `research_replay.py` fixture |
 
 | PAPER checkpoint recovery | `backend/execution/paper/checkpoint.py`, `tests/test_paper_checkpoint.py` | Durable books, risk counters, process ownership and restart | `PaperCheckpoint`, `save_books`, `restore_books` |
+
+| Dashboard crash recovery | `dashboard/e2e/paper-recovery.spec.ts`, `dashboard/e2e/fixtures/recovery_backend.py` | Browser start, real backend process kill, restart and finance display verification | `launch`, `run` |

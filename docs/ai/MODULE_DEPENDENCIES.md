@@ -17,3 +17,5 @@ Keep HTTP imports out of domain code. Keep broker authentication, broker write a
 - The real-browser research fixture seeds the PAPER controller from synthetic candles. The React dashboard reads the real FastAPI research routes and isolated SQLite journal.
 
 The PAPER controller owns checkpoint writes. Recovery state and the owner lease live in the session output directory independently of research history and supervised execution.
+
+The finance dashboard reads Decimal analytics from the research API. The PAPER entry engine captures the planned risk, the checkpoint preserves it across restart, and the research journal projects the optional value into trade history.

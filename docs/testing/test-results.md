@@ -1,5 +1,9 @@
 # Test results
 
+## Phase 5 dashboard restart and financial audit
+
+Final verification passed 455 backend tests, all 25 Playwright tests with Edge, four standalone architecture checks, TypeScript and the production build. The recovery test used the real dashboard and restarted FastAPI over disposable state. The independent Decimal ledger, research SQLite migration and cross-format export checks ran offline. See the [Phase 5 review](phase-5-independent-review.md#dashboard-and-financial-follow-up).
+
 ## Phase 5 PAPER restart verification
 
 Final backend discovery passed 452 tests in 113.237 seconds. The four architecture checks, TypeScript/Vite and 24 Playwright cases passed. The recovery tests covered a worker kill with open independent positions, an interrupted SQLite transaction, a fresh FastAPI lifespan with shared positions and two synthetic market closes. See [Phase 5 findings and outstanding checks](phase-5-independent-review.md).

@@ -85,3 +85,5 @@ Use the same saved configuration and output directory. After restarting the dash
 A legacy open report without a checkpoint, an invalid checkpoint, changed configuration or overnight open exposure requires review of the preserved evidence. Recovery does not run past the configured close. The dated full-day launcher retains its original launch window.
 
 For isolated testing, set `NIGHT_TRADER_RESEARCH_ROOT` to a disposable directory. See [checkpoint recovery](../architecture/paper-checkpoint.md).
+
+The **Visual analytics** panel shows holding time in seconds, mean realized R, longest win/loss streaks, deployed capital utilization and daily loss limit use. Reports based on older evidence may show Unavailable. The browser recovery test exercises the existing **Start Paper Session**, **Resume New Entries** and **Stop Session** controls through a real backend restart.

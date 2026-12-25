@@ -17,3 +17,5 @@ Start with the relevant row. Look up exact paths and symbols in the [file map](F
 | Research API and browser integration | Research routes, service and real-backend fixture | `strategy-research-integration.spec.ts` |
 
 | PAPER process restart | Checkpoint persistence, controller startup and quote validation | `test_paper_checkpoint.py`, `test_live_market_data.py` |
+
+| Dashboard restart or financial metrics | PAPER checkpoint, research analytics and browser fixture | `paper-recovery.spec.ts`, `test_strategy_research_analytics.py` |

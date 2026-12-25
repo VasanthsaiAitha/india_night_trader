@@ -815,3 +815,9 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 
 - Added same-day durable SQLite checkpoints for shared and independent automated PAPER portfolios. Restart restores fills, positions, money and limits. It pauses entries and ignores replayed quotes while permitting verified exits.
 - Retained unambiguous quotes from partial read-only batches so a missing symbol does not discard valid exit data for another portfolio. Duplicated responses invalidate the affected symbol.
+
+### Phase 5 dashboard recovery and financial verification
+
+- Added a browser regression that starts a PAPER session through the dashboard, terminates the backend, and starts the original setup through the dashboard after restart.
+- Exposed verified holding time, win/loss streaks, mean realized R, current capital utilization and daily loss limit usage. New PAPER trades retain the original planned risk. Existing research SQLite records are preserved through a nullable column migration.
+- Reconciled integer paise accounting and estimated charges with independent Decimal arithmetic. Trading limits, strategy parameters and tariff assumptions were preserved.
