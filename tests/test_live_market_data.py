@@ -128,6 +128,19 @@ class MinuteCandlesTests(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["Authorization"], "test-consumer-key")
         self.assertNotIn("order", url.lower())
 
+    def test_only_completed_minutes_reach_strategy_evaluation(self):
+        rows = [minute_row(f"2026-12-24T09:{minute}:00+05:30") for minute in (15, 16, 17)]
+        provider = KotakReadOnlyMarketData(
+            consumer_key="test-consumer-key",
+            http_get=lambda *args, **kwargs: FakeHTTPResponse(
+                {"status": "SUCCESS", "data": {"candles": rows}}
+            ),
+            now=lambda: datetime(2026, 12, 24, 3, 46, 30, tzinfo=UTC),
+        )
+        bars, provenance = provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual([bar.trade_timestamp.minute for bar in bars], [45])
+        self.assertEqual(provenance["skipped_rows"], 2)
+
     def test_minute_candles_reject_malformed_rows_without_fabricating(self):
         rows = [
             minute_row("2026-12-24T09:15:00+05:30"),

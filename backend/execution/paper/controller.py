@@ -1316,12 +1316,8 @@ class StrategyPaperSessionController:
                         self._add_rejection(detail)
                         last_health = detail
                         self._last_health = last_health
-                        self._write_report(
-                            session, config, today, ("running", last_health),
-                            self._last_at, last_health,
-                        )
-                        self.stop_event.wait(self.poll_seconds)
-                        continue
+                        # Discard stale strategy decisions. Valid quotes can still close open risk.
+                        session.last_scan = None
                     else:
                         self._scan_error = None
                         last_live_scan_at = self._now()
@@ -1340,7 +1336,7 @@ class StrategyPaperSessionController:
                     reached_close = True
                     break
                 needed: list[str] = []
-                actionable = self._actionable_symbols(session)
+                actionable = self._actionable_symbols(session) if not self._scan_error else []
                 if live_mode and now >= exit_deadline:
                     actionable = strategy_cfg.get("live_symbols") or actionable
                 for symbol in [*open_symbols, *actionable]:

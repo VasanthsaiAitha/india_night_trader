@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Mapping, Optional, Sequence
 
@@ -178,6 +178,7 @@ class KotakReadOnlyMarketData:
             raise LiveMarketDataError("Kotak read-only live minute response had no candle list.")
 
         opening, closing = _session_bounds(trade_date)
+        observed_time = datetime.fromisoformat(observed_at)
         candles: list[Candle] = []
         skipped = 0
         seen: set[datetime] = set()
@@ -205,6 +206,8 @@ class KotakReadOnlyMarketData:
                     raise ValueError("invalid candle")
                 if not (opening <= normalized.trade_timestamp < closing):
                     raise ValueError("outside session")
+                if normalized.trade_timestamp + timedelta(minutes=1) > observed_time:
+                    raise ValueError("unfinished or future minute")
                 if normalized.trade_timestamp in seen:
                     raise ValueError("duplicate timestamp")
                 seen.add(normalized.trade_timestamp)
