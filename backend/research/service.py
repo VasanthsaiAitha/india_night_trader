@@ -961,7 +961,7 @@ class ResearchService:
         sections = [
             {
                 "order": section.get("order"),
-                "section_id": section.get("section_id"),
+                "section_id": section["id"],
                 "title": section.get("title"),
                 "status": section.get("status"),
                 "summary": section.get("summary"),

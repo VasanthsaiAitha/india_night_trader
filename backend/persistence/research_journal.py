@@ -307,6 +307,7 @@ class ResearchJournal:
         report_hash = _sha(report)
         stamp = recorded_at or _utc_now()
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             seen = db.execute(
                 "SELECT session_id FROM research_reports_seen WHERE report_sha256 = ?",
                 (report_hash,),

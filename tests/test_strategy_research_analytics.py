@@ -54,6 +54,24 @@ def trade(
 
 
 class ComputeMetricsTests(unittest.TestCase):
+    def test_independent_decimal_reference_for_win_loss_and_drawdown(self):
+        start, peak, trough = map(Decimal, ("100000", "105000", "94500"))
+        buy = Decimal("100") * 10
+        win_proceeds, loss_proceeds = Decimal("105") * 10, Decimal("95") * 10
+        fees = Decimal("1.10")
+        win = trade()
+        loss = trade(symbol="LOSS-EQ", exit_=9500, exit_reason="stop")
+        metrics = compute_metrics(
+            [win, loss], starting_capital_paise=int(start * 100),
+            equity_curve_paise=[int(value * 100) for value in (start, peak, trough)],
+        )
+        self.assertEqual(win_proceeds - buy, Decimal("50"))
+        self.assertEqual(loss_proceeds - buy, Decimal("-50"))
+        self.assertEqual(Decimal(str(metrics["average_win_inr"])), win_proceeds - buy - fees)
+        self.assertEqual(Decimal(str(metrics["average_loss_inr"])), loss_proceeds - buy - fees)
+        self.assertEqual(Decimal(str(metrics["net_pnl_inr"])), -2 * fees)
+        self.assertEqual(Decimal(str(metrics["max_drawdown_pct"])), (peak - trough) * 100 / peak)
+
     def test_exact_decimal_accounting_counts_fees_once_without_double_slippage(self):
         win = trade(
             quantity=10, entry=10000, exit_=10500, entry_fee=50, exit_fee=60,

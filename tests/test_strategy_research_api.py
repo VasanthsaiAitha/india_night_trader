@@ -850,6 +850,9 @@ class StrategyResearchApiTests(unittest.TestCase):
             first_body = first_export.json()
             self.assertEqual(first_body["section_count"], 15)
             self.assertEqual(len(first_body["sections"]), 15)
+            identifiers = [item["section_id"] for item in first_body["sections"]]
+            self.assertTrue(all(isinstance(item, str) and item for item in identifiers))
+            self.assertEqual(len(set(identifiers)), 15)
             self.assertEqual(
                 [item["order"] for item in first_body["sections"]],
                 list(range(1, 16)),

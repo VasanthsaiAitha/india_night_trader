@@ -10,6 +10,7 @@ import copy
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -334,6 +335,19 @@ class ClassifyReportTests(unittest.TestCase):
 
 
 class ResearchJournalPersistenceTests(unittest.TestCase):
+    def test_concurrent_writers_deduplicate_the_same_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = ResearchJournal(Path(folder) / "research.sqlite3")
+            journal.ensure_schema()
+            report = sample_report()
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                outcomes = list(workers.map(
+                    lambda _: journal.record_report(report, session_id="same-session"),
+                    range(8),
+                ))
+            self.assertEqual(sum(not item["deduplicated"] for item in outcomes), 1)
+            self.assertEqual(len(journal.list_sessions()), 1)
+
     def test_record_report_persists_all_research_records_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as folder:
             journal = ResearchJournal(Path(folder) / "research.sqlite3")

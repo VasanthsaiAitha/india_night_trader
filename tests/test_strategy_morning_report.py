@@ -395,6 +395,12 @@ class MorningReportRendererTests(unittest.TestCase):
             parsed = json.loads(row[8])
             self.assertEqual(parsed, payload["sections"][index - 1]["data"])
 
+    def test_csv_text_metadata_is_literal_in_spreadsheets(self):
+        payload = {"session_id": "=1+1", "sections": [{"id": "summary", "data": {}}]}
+        rows = list(csv.DictReader(io.StringIO(render_csv(payload))))
+        self.assertEqual(rows[0]["session_id"], "'=1+1")
+        self.assertEqual(rows[0]["section_id"], "summary")
+
     def test_html_rendering_has_fifteen_sections_charges_disclosures_and_escaping(self):
         payload = self.make_payload(session_id='sess-<script>alert("x")</script>')
         html_text = render_html(payload)

@@ -966,9 +966,15 @@ def render_json(payload: Mapping) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, allow_nan=False)
 
 
+def _csv_text(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 def render_csv(payload: Mapping) -> str:
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, lineterminator="\n")
+    writer = csv.writer(buffer, lineterminator="\n", quoting=csv.QUOTE_ALL)
     writer.writerow([
         "order",
         "section_id",
@@ -983,12 +989,12 @@ def render_csv(payload: Mapping) -> str:
     for section in payload.get("sections") or []:
         writer.writerow([
             section.get("order"),
-            section.get("id"),
-            section.get("title"),
-            section.get("status"),
-            payload.get("session_id"),
-            payload.get("classification"),
-            payload.get("completion_status"),
+            _csv_text(section.get("id")),
+            _csv_text(section.get("title")),
+            _csv_text(section.get("status")),
+            _csv_text(payload.get("session_id")),
+            _csv_text(payload.get("classification")),
+            _csv_text(payload.get("completion_status")),
             str(bool(payload.get("is_incomplete"))).lower(),
             json.dumps(
                 section.get("data"), sort_keys=True, separators=(",", ":"),
@@ -1101,13 +1107,21 @@ def write_morning_report(
     html_text = render_html(payload)
     digest = hashlib.sha256(json_text.encode("utf-8")).hexdigest()
     export = export_id or f"exp-{digest[:12]}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}"
-    folder = Path(base_dir) / safe_session / f"{safe_stamp}-{digest[:8]}"
+    root = Path(base_dir).resolve()
+    if safe_session in {".", ".."} or safe_session.endswith("."):
+        safe_session = safe_session.rstrip(".") or "session"
+    folder = root / safe_session / f"{safe_stamp}-{digest[:8]}"
+    if not folder.resolve().is_relative_to(root):
+        raise ValueError("Report directory must stay under the research export root.")
     candidate = folder
     suffix = 2
-    while candidate.exists():
-        candidate = folder.with_name(f"{folder.name}-{suffix}")
-        suffix += 1
-    candidate.mkdir(parents=True, exist_ok=False)
+    while True:
+        try:
+            candidate.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:
+            candidate = folder.with_name(f"{folder.name}-{suffix}")
+            suffix += 1
     json_path = candidate / "morning_report.json"
     csv_path = candidate / "morning_report.csv"
     html_path = candidate / "morning_report.html"
