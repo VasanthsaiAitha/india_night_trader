@@ -1,5 +1,20 @@
 # Test results
 
+## December 24, 2026 · Modular monolith
+
+| Check | Result |
+| --- | --- |
+| Backend unittest discovery | 378 passed, including all 374 baseline cases and four architecture checks. |
+| Architecture regression | 4 passed for dependency cycles, signal isolation, PAPER isolation, and path and entry-point identity. |
+| TypeScript and Vite production build | Passed. |
+| Playwright with one Edge worker | 20 passed against loopback servers. Early baseline runs encountered a sandbox launch error and parallel-worker timeouts. |
+| API compatibility | All 20 paths and 22 operations matched the baseline OpenAPI document. The canonical and legacy import targets resolved to the same app. |
+| Isolated startup and smoke replay | Canonical API started with disposable settings and idle PAPER state. The legacy replay CLI published a report using bundled synthetic data, with five simulated fills and zero open positions. |
+| Launcher and data paths | Both Windows launchers were byte-for-byte identical to baseline. Playwright ran the existing launcher API target on an isolated port. The interactive launchers were not exercised. Default historical cache and journal paths matched baseline. |
+| CI | The offline GitHub Actions workflow was added. Hosted execution remains pending. |
+
+Verification used test fixtures, mocks and temporary state. There were no broker requests, production journal reads or reserved holdout reads.
+
 ## December 24, 2026 — Prospective live PAPER strategy validation
 
 | Check | Result |

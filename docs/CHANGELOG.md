@@ -786,6 +786,11 @@ Remove duplicate Kotak IP lookups during dashboard MIS buy confirmation. Unavail
 
 Connected the automated PAPER controller and strategy reports to dashboard Start. Prevent overwriting a prior strategy report that contains unresolved positions.
 
+### Modular monolith refactor
+
+- Relocated backend code into domain packages and grouped FastAPI and dashboard features. Preserved the original entry points, file locations and trading rules.
+- Separated read-only PAPER dependencies, supervised policy, SQLite persistence and broker adapters.
+- Added task-based agent navigation, architecture tests and a credential-free offline CI workflow. See the [migration report](architecture/modular-monolith-migration.md).
 ### PAPER evaluation preparation
 
 - Added evaluation-mode configuration validation and extracted shared performance reporting. The strategy controller still operates a shared book. All 62 targeted PAPER bridge and session tests passed.

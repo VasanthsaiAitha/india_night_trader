@@ -1,24 +1,10 @@
-"""PAPER-only strategy signal bridge and simulated decision engine.
+"""Compatibility entry point for backend.execution.paper.strategy_bridge."""
 
-This module connects point-in-time market ranking (``market_ranking.py``),
-complete-session minute-candle evaluation (``strategy.py``) and PAPER-only
-order simulation. It never imports a broker SDK, never submits orders and never
-fabricates candles or quotes.
+import sys
 
-Key safeguards
---------------
-* Signals are evaluated only from complete cached minute sessions. Missing or
-  unresolved minutes reject the symbol with an explicit reason.
-* Ranking is point-in-time and computed once per scan (no repeated/look-ahead
-  ranking work).
-* Quotes supplied to entry/exit decisions must already be validated as fresh,
-  complete and on the same Indian trading date by the live controller.
-* No short selling, no leverage, no live orders. Budget, position size, risk
-  per entry, daily loss and daily entry limits are enforced before fills.
-* Charges are modeled with ``accounting.estimate_charges("MIS", ...)`` and
-  adverse slippage is applied to both entries and exits.
-"""
+from backend.execution.paper import strategy_bridge as _implementation
 
+sys.modules[__name__] = _implementation
 from __future__ import annotations
 
 import json

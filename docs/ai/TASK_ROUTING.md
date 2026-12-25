@@ -1,0 +1,15 @@
+# Task routing
+
+Start with the relevant row. Look up exact paths and symbols in the [file map](FILE_MAP.md).
+
+| Task | Read first | Targeted tests |
+| --- | --- | --- |
+| Kotak authentication and recovery | Broker session, gateway and dashboard session service | `test_broker_recovery.py`, `test_dashboard_backend.py` |
+| Funding or order limits | Live risk, accounting and dashboard order preview | `test_live_execution.py`, `test_margin_preview.py` |
+| Momentum, VWAP or opening-range signals | Strategy registry and relevant signal implementation | `test_strategy.py`, `test_backtest.py` |
+| PAPER execution | PAPER engine, bridge and controller | `test_engine.py`, `test_paper_strategy_bridge.py`, `test_paper_strategy_session.py` |
+| Historical data and discovery | Cache, historical pilot, ranking and discovery | `test_market_data_cache.py`, `test_historical_coverage.py`, `test_discovery.py` |
+| Supervised execution | Live execution, gateway and dashboard order confirmation | `test_live_execution.py`, `supervised-orders.spec.ts` |
+| Accounting | Charge and reconciliation functions, journal | `test_accounting.py`, `test_live_execution.py` |
+| Reporting | PAPER report producer, API and dashboard report consumer | `test_report_api.py`, `paper-report.spec.ts` |
+| Dashboard | Relevant feature and API route | Corresponding spec in `dashboard/e2e` |

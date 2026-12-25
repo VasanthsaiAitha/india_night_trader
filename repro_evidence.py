@@ -3,8 +3,8 @@ from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
-from kotak_live import KotakGateway
-from live_execution import IST
+from backend.brokers.kotak.client import KotakGateway
+from backend.core.market_time import IST
 
 sdk = Mock()
 sdk.search_scrip.return_value = [dict(pTrdSymbol="TEST-EQ", pExchSeg="nse_cm", pGroup="EQ",
