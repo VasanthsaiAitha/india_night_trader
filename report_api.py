@@ -6,8 +6,8 @@ from contextlib import suppress
 from datetime import datetime, timedelta
 
 import dashboard_orders
-from mis_recovery import reconcile_exit
-from accounting import reconcile_cnc, reconcile_mis, record_statement_charges
+from backend.execution.live.recovery import reconcile_exit
+from backend.accounting.charges import reconcile_cnc, reconcile_mis, record_statement_charges
 import json
 import os
 import re
@@ -26,7 +26,8 @@ from kotak_live import LiveCheckError
 from kotak_quote_check import QuoteCheckError
 from kotak_session import session_process_alive
 from backend.core.market_time import IST
-from live_execution import Journal, mis_risk
+from backend.persistence.live_journal import Journal
+from backend.risk.policy import mis_risk
 from backend.execution.paper.session import PaperSession, SessionConflict
 
 from backend.core.paths import ROOT
@@ -421,7 +422,7 @@ async def strategy_intelligence(request: Request):
     from backend.market_data.cache import HistoricalCache, _session_bounds
     from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG
     from backend.strategies.registry import load_strategy, list_strategies
-    from accounting import estimate_charges
+    from backend.accounting.charges import estimate_charges
 
     try:
         cache = HistoricalCache()
@@ -604,7 +605,7 @@ async def daily_history_diagnostic(request: Request):
 @app.post("/api/dashboard/mis-margin")
 async def mis_margin(request: Request):
     require_dashboard(request)
-    from margin_preview import preview
+    from backend.risk.margin_preview import preview
     payload = await dashboard_json(request, limit=256)
     if not isinstance(payload, dict):
         raise HTTPException(422, "Expected symbol and budget.")

@@ -15,7 +15,7 @@ from backend.core.paths import ROOT
 from urllib.parse import urlsplit
 
 import httpx
-from accounting import estimate_charges
+from backend.accounting.charges import estimate_charges
 from kotak_session import BrokerRequests
 from backend.core.market_time import IST
 from backend.core.market_time import timestamp

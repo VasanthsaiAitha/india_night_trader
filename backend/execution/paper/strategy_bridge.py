@@ -31,7 +31,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
-from accounting import estimate_charges
+from backend.accounting.charges import estimate_charges
 from backend.market_data.historical import SOURCE as HISTORY_SOURCE, expected_bars
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, NSE_CALENDAR, current_trading_date
 from backend.market_data.cache import (

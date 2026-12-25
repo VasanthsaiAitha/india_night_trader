@@ -15,7 +15,9 @@ from kotak_live import KotakGateway, LiveCheckError, amount
 from kotak_quote_check import QuoteCheckError, check_rest_depth, local_credential, secret
 from kotak_session import KotakSession
 from backend.core.market_time import IST
-from live_execution import LIVE_DB, Journal, Mode, Policy, SupervisedExecution
+from backend.persistence.live_journal import LIVE_DB, Journal
+from backend.risk.policy import Mode, Policy
+from backend.execution.live.engine import SupervisedExecution
 
 
 COMMANDS = (

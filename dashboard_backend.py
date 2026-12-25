@@ -10,7 +10,9 @@ from threading import Lock
 from kotak_live import LiveCheckError, amount
 from kotak_session import KotakSession
 from backend.core.market_time import IST, UTC, current_trading_date, NSE_CALENDAR
-from live_execution import Mode, Policy, SupervisedExecution, verified_cash, reconcile_verified_cash, SessionConfig, BrokerEligibility
+from backend.risk.funding import verified_cash, reconcile_verified_cash
+from backend.risk.policy import Mode, Policy, SessionConfig, BrokerEligibility
+from backend.execution.live.engine import SupervisedExecution
 from live_test import authenticate
 from backend.core.file_io import atomic_write
 from backend.execution.paper.engine import validate_config
@@ -86,7 +88,7 @@ class DashboardKotak:
 
     def monitor(self):
         # Only the dashboard session owner polls. The terminal manages its own sync.
-        from live_execution import mis_risk
+        from backend.risk.policy import mis_risk
 
         with self._lock:
             if self._session is not None:

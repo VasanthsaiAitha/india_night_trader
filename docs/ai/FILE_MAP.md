@@ -13,7 +13,9 @@
 | Backtesting | `backend/backtesting/engine.py`, `backend/backtesting/comparison.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
 | PAPER | `backend/execution/paper/engine.py`, `backend/execution/paper/session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
 | Automated PAPER | `backend/execution/paper/strategy_bridge.py`, `backend/execution/paper/controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
-| Live risk and execution | `live_execution.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
-| Journal and accounting | `live_execution.py`, `accounting.py` | SQLite ledger and statement reconciliation | `Journal`, `estimate_charges` |
+| Live risk and execution | `backend/execution/live/engine.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
+| Journal and accounting | `backend/execution/live/engine.py`, `backend/accounting/charges.py` | SQLite ledger and statement reconciliation | `Journal`, `estimate_charges` |
 | Dashboard | `dashboard/src/main.tsx` | UI composition | `App` |
 | Shared foundations | `backend/core/` | Paths, exchange calendar, atomic writes and money conversion | `ROOT`, `NSE_CALENDAR`, `atomic_write`, `paise` |
+| Live journal | `backend/persistence/live_journal.py` | SQLite connect, schema migration, capital and order views | `Journal`, `LIVE_DB` |
+| Funding and policy | `backend/risk/funding.py`, `backend/risk/policy.py` | Cash evidence, limits and MIS risk assessment | `verified_cash`, `Policy`, `mis_risk` |
