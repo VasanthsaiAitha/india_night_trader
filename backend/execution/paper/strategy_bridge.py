@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
+from types import MappingProxyType
 from typing import Mapping, Optional, Sequence
 
 from backend.accounting.charges import estimate_charges
@@ -44,6 +45,7 @@ from backend.market_data.cache import (
 )
 from backend.market_data.ranking import MarketRanker, DEFAULT_CONFIG as RANKING_DEFAULT_CONFIG
 from backend.strategies.registry import Signal, load_strategy, list_strategies
+from backend.execution.paper.independent import validate_portfolio_overrides
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +69,7 @@ EVALUATION_MODES = ("shared", "independent")
 MAX_LIVE_SYMBOLS = 20
 STRATEGY_CONFIG_FIELDS = {
     "enabled", "strategies", "max_concurrent_positions", "signal_mode", "live_symbols",
-    "evaluation_mode",
+    "evaluation_mode", "portfolios",
 }
 
 
@@ -170,6 +172,9 @@ def validate_strategy_config(value) -> dict:
         )
     if cleaned_symbols and signal_mode != "live":
         raise ValueError("strategy.live_symbols requires strategy.signal_mode 'live'")
+    cleaned_portfolios = validate_portfolio_overrides(
+        value.get("portfolios"), cleaned, evaluation_mode
+    )
     cleaned_config = {
         "enabled": enabled,
         "strategies": cleaned,
@@ -179,6 +184,8 @@ def validate_strategy_config(value) -> dict:
     }
     if cleaned_symbols:
         cleaned_config["live_symbols"] = cleaned_symbols
+    if cleaned_portfolios:
+        cleaned_config["portfolios"] = cleaned_portfolios
     return cleaned_config
 
 
@@ -1023,10 +1030,85 @@ class DecisionEngine:
         self.daily_halted: dict[date, bool] = {}
         self.last_reason = ""
         self.last_closed_trade: Optional[ClosedPaperTrade] = None
+        self.peak_equity_paise = self.starting_capital_paise
+        self.max_drawdown_paise = 0
 
     @property
     def current_capital_paise(self) -> int:
         return self.cash_paise
+
+    @staticmethod
+    def _quote_price(raw: object) -> Optional[int]:
+        if raw is None:
+            return None
+        if isinstance(raw, Mapping):
+            raw = raw.get("bid_paise", raw.get("bid"))
+        if isinstance(raw, bool):
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    def marked_equity_paise(self, current_prices: Optional[Mapping[str, object]] = None) -> int:
+        """Cash plus liquidation value of open positions using current bids.
+
+        Positions without a usable quote are carried at cost basis and never
+        marked with fabricated prices.
+        """
+        prices = current_prices or {}
+        value = self.cash_paise
+        for symbol, position in self.open_positions.items():
+            bid = self._quote_price(prices.get(symbol))
+            if bid is None:
+                value += position.cost_basis_paise
+                continue
+            exit_price = self._apply_slippage(bid, "SELL")
+            notional = exit_price * position.quantity
+            fee = self._estimate_fees(symbol, "S", exit_price, position.quantity)
+            value += max(0, notional - fee)
+        return value
+
+    def unpriced_symbols(self, current_prices: Optional[Mapping[str, object]] = None) -> list[str]:
+        prices = current_prices or {}
+        return sorted(
+            symbol for symbol in self.open_positions
+            if self._quote_price(prices.get(symbol)) is None
+        )
+
+    def unrealized_pnl_paise(self, current_prices: Optional[Mapping[str, object]] = None) -> int:
+        """Mark-to-bid net unrealized P&L (exit slippage and exit fee included).
+
+        Fees are the *estimated* exit fee only here (entry fees are already part
+        of cost basis); realized closed-trade metrics count entry+exit fees once.
+        """
+        prices = current_prices or {}
+        total = 0
+        for symbol, position in self.open_positions.items():
+            bid = self._quote_price(prices.get(symbol))
+            if bid is None:
+                continue
+            exit_price = self._apply_slippage(bid, "SELL")
+            notional = exit_price * position.quantity
+            fee = self._estimate_fees(symbol, "S", exit_price, position.quantity)
+            total += max(0, notional - fee) - position.cost_basis_paise
+        return total
+
+    def observe_equity(self, equity_paise: int) -> dict:
+        """Track running peak equity and maximum drawdown for this book."""
+        value = int(equity_paise)
+        if value > self.peak_equity_paise:
+            self.peak_equity_paise = value
+        drawdown = max(0, self.peak_equity_paise - value)
+        if drawdown > self.max_drawdown_paise:
+            self.max_drawdown_paise = drawdown
+        return {
+            "equity_paise": value,
+            "peak_equity_paise": self.peak_equity_paise,
+            "drawdown_paise": drawdown,
+            "max_drawdown_paise": self.max_drawdown_paise,
+        }
 
     def _apply_slippage(self, price_paise: int, side: str) -> int:
         if price_paise <= 0:
@@ -1488,6 +1570,8 @@ class DecisionEngine:
 class PaperStrategySession:
     """Stateful PAPER-only strategy trading session (no threading or I/O)."""
 
+    evaluation_mode = "shared"
+
     def __init__(
         self,
         cache: HistoricalCache,
@@ -1546,6 +1630,9 @@ class PaperStrategySession:
             for item in candidate.get("signals", []):
                 yield symbol, token, item
 
+    def _engine_equity_paise(self, engine: DecisionEngine, current_prices: Mapping[str, object]) -> int:
+        return engine.marked_equity_paise(current_prices)
+
     def process_quotes(
         self,
         quotes: Mapping[str, Mapping[str, object]],
@@ -1557,12 +1644,18 @@ class PaperStrategySession:
 
         ``quotes`` maps symbol -> normalized quote with integer paise
         ``bid_paise``/``ask_paise``. Only symbols with a fresh validated quote
-        may trade. Returns events/fills/rejections for the caller to log.
+        may trade. The validated snapshot is frozen once and shared read-only
+        across every strategy book; no book can mutate it. Returns events,
+        fills and rejections for the caller to log.
         """
         if now.tzinfo is None:
             raise ValueError("Session clock must be timezone-aware")
         current = now.astimezone(IST)
-        self.last_quotes = dict(quotes)
+        snapshot = MappingProxyType({
+            str(symbol): MappingProxyType(dict(quote))
+            for symbol, quote in quotes.items()
+        })
+        self.last_quotes = snapshot
         events: list[dict] = []
         fills: list[dict] = []
         rejections: list[str] = []
@@ -1574,7 +1667,7 @@ class PaperStrategySession:
         # 1. Stop/target/scheduled/MIS exit checks use current bids.
         bid_map = {
             symbol: quote["bid_paise"]
-            for symbol, quote in quotes.items()
+            for symbol, quote in snapshot.items()
             if "bid_paise" in quote
         }
         for trade in self.decision_engine.check_exits(bid_map, current):
@@ -1612,7 +1705,7 @@ class PaperStrategySession:
         entered_symbols: set[str] = set()
         for symbol, token, item, key in actionable:
             side = item["side"]
-            quote = quotes.get(symbol)
+            quote = snapshot.get(symbol)
             if quote is None:
                 continue
             strategy_name = str(item.get("strategy") or "unknown")
@@ -1699,6 +1792,7 @@ class PaperStrategySession:
 
         if paused:
             event("PAUSE", "", "New entries paused; exit rules still evaluated.")
+        self.observe_equity()
         return {
             "events": events,
             "fills": fills,
@@ -1706,6 +1800,46 @@ class PaperStrategySession:
             "open_positions": len(self.decision_engine.open_positions),
             "closed_trades": len(self.decision_engine.closed_trades),
         }
+
+    def open_symbols(self) -> list[str]:
+        return list(self.decision_engine.open_positions)
+
+    def open_positions_count(self) -> int:
+        return len(self.decision_engine.open_positions)
+
+    def closed_trades_count(self) -> int:
+        return len(self.decision_engine.closed_trades)
+
+    def all_fills(self) -> list[dict]:
+        return list(self.decision_engine.fills)
+
+    def books_view(self) -> dict[str, DecisionEngine]:
+        return {"shared": self.decision_engine}
+
+    def _current_bids(self) -> dict[str, int]:
+        bids: dict[str, int] = {}
+        for symbol, quote in self.last_quotes.items():
+            raw = quote.get("bid_paise", quote.get("bid"))
+            if isinstance(raw, Mapping) or isinstance(raw, bool):
+                continue
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                bids[str(symbol)] = value
+        return bids
+
+    def observe_equity(self) -> int:
+        value = self.decision_engine.marked_equity_paise(self._current_bids())
+        self.decision_engine.observe_equity(value)
+        return value
+
+    def observe_equities(self) -> dict[str, int]:
+        return {"shared": self.observe_equity()}
+
+    def portfolio_equities(self) -> dict[str, int]:
+        return {"shared": self.decision_engine.marked_equity_paise(self._current_bids())}
 
     @staticmethod
     def _signal_from_dict(symbol: str, token: str, item: dict) -> Signal:
