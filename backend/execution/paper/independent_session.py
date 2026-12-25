@@ -32,6 +32,7 @@ from backend.execution.paper.strategy_bridge import (
     PaperStrategySession,
     StrategySignalFeed,
     _money_paise,
+    _usable_quote,
 )
 from backend.market_data.cache import HistoricalCache, SESSION_CLOSE
 
@@ -40,24 +41,20 @@ def _freeze_quotes(
     quotes: Mapping[str, Mapping[str, object]],
 ) -> Mapping[str, Mapping[str, object]]:
     """Create one immutable validated snapshot shared by every portfolio book."""
+    source = quotes if isinstance(quotes, Mapping) else {}
     return MappingProxyType({
         str(symbol): MappingProxyType(dict(quote))
-        for symbol, quote in quotes.items()
+        for symbol, quote in source.items()
+        if isinstance(quote, Mapping)
     })
 
 
 def _bid_map(snapshot: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
     bids: dict[str, int] = {}
     for symbol, quote in snapshot.items():
-        raw = quote.get("bid_paise")
-        if raw is None:
-            continue
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            continue
-        if value > 0:
-            bids[str(symbol)] = value
+        pair = _usable_quote(quote)
+        if pair is not None:
+            bids[str(symbol)] = pair[0]
     return bids
 
 
@@ -178,7 +175,12 @@ class IndependentPaperSession:
         current = now.astimezone(IST)
         snapshot = _freeze_quotes(quotes)
         self.last_quotes = snapshot
-        bids = _bid_map(snapshot)
+        prices: dict[str, tuple[int, int]] = {}
+        for symbol, quote in snapshot.items():
+            pair = _usable_quote(quote)
+            if pair is not None:
+                prices[symbol] = pair
+        bids = {symbol: pair[0] for symbol, pair in prices.items()}
         events: list[dict] = []
         fills: list[dict] = []
         rejections: list[str] = []
@@ -228,8 +230,8 @@ class IndependentPaperSession:
             entered = entered_by_strategy[strategy_name]
             for symbol, token, item, key in actionable:
                 side = item["side"]
-                quote = snapshot.get(symbol)
-                if quote is None:
+                pair = prices.get(symbol)
+                if pair is None:
                     continue
                 if side == "SELL":
                     if symbol not in engine.open_positions:
@@ -250,7 +252,7 @@ class IndependentPaperSession:
                     signal = self._signal_from_dict(symbol, token, item)
                     proposal = engine.process_signal(
                         signal, current, strategy=strategy_name,
-                        bid_paise=int(quote["bid_paise"]),
+                        bid_paise=pair[0],
                     )
                     if proposal is None:
                         reason = engine.last_reason
@@ -295,7 +297,7 @@ class IndependentPaperSession:
                 signal = self._signal_from_dict(symbol, token, item)
                 proposal = engine.process_signal(
                     signal, current, strategy=strategy_name,
-                    ask_paise=int(quote["ask_paise"]),
+                    ask_paise=pair[1],
                 )
                 if proposal is None:
                     reason = engine.last_reason
@@ -412,11 +414,8 @@ class IndependentPaperSession:
         }
 
     def last_price_for(self, symbol: str) -> Optional[int]:
-        quote = self.last_quotes.get(symbol)
-        if not quote:
-            return None
-        value = quote.get("bid_paise", quote.get("bid"))
-        return int(value) if value is not None else None
+        pair = _usable_quote(self.last_quotes.get(symbol))
+        return pair[0] if pair is not None else None
 
     def equity_paise(self) -> int:
         """Display-only sum of isolated portfolio equities.

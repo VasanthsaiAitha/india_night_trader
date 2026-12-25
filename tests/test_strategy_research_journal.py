@@ -10,6 +10,7 @@ import copy
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.persistence.research_journal import (
@@ -535,6 +536,59 @@ class ResearchJournalPersistenceTests(unittest.TestCase):
             self.assertEqual(len(journal.list_trades("sess-update")), 1)
             self.assertEqual(journal.get_report("sess-update")["state"]
                              ["session_outcome"]["status"], "complete")
+
+    def test_same_day_identical_trades_use_distinct_timestamps_and_keys(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = ResearchJournal(Path(folder) / "research.sqlite3")
+            report = sample_report()
+            template = report["strategy"]["portfolios"]["opening_range"]["closed_trades"][0]
+            first = dict(
+                template,
+                entry_at="2026-12-15T04:30:00+00:00",
+                exit_at="2026-12-15T05:00:00+00:00",
+            )
+            second = dict(
+                template,
+                entry_at="2026-12-15T06:00:00+00:00",
+                exit_at="2026-12-15T06:30:00+00:00",
+            )
+            report["strategy"]["portfolios"]["opening_range"]["closed_trades"] = [
+                first, second,
+            ]
+            journal.record_report(
+                report, session_id="sess-timestamps",
+                recorded_at="2026-12-15T10:00:00+00:00",
+            )
+            trades = journal.list_trades("sess-timestamps")
+            self.assertEqual(len(trades), 2)
+            self.assertEqual(len({trade["trade_key"] for trade in trades}), 2)
+            self.assertEqual(
+                sorted((trade["entry_at"], trade["exit_at"]) for trade in trades),
+                sorted([
+                    ("2026-12-15T04:30:00+00:00", "2026-12-15T05:00:00+00:00"),
+                    ("2026-12-15T06:00:00+00:00", "2026-12-15T06:30:00+00:00"),
+                ]),
+            )
+            self.assertNotEqual(trade_key("sess-timestamps", first),
+                                trade_key("sess-timestamps", second))
+            self.assertNotEqual(trade_key("sess-timestamps", template),
+                                trade_key("sess-timestamps", first))
+            # The same instant in another offset or a datetime normalizes equally.
+            ist = timezone(timedelta(hours=5, minutes=30))
+            normalized = dict(
+                first,
+                entry_at=datetime(2026, 12, 15, 10, 0, tzinfo=ist),
+                exit_at=datetime(2026, 12, 15, 10, 30, tzinfo=ist),
+            )
+            self.assertEqual(trade_key("sess-timestamps", first),
+                             trade_key("sess-timestamps", normalized))
+            # Re-recording the report does not duplicate timestamped trades.
+            duplicate = journal.record_report(
+                report, session_id="sess-timestamps",
+                recorded_at="2026-12-15T10:05:00+00:00",
+            )
+            self.assertTrue(duplicate["deduplicated"])
+            self.assertEqual(len(journal.list_trades("sess-timestamps")), 2)
 
     def test_distinct_sessions_are_preserved_and_filterable(self):
         with tempfile.TemporaryDirectory() as folder:

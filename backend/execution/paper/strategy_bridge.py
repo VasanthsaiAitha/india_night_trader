@@ -83,6 +83,30 @@ def _money_paise(value, label: str, *, allow_zero: bool = False) -> int:
     return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def _positive_price_paise(value) -> Optional[int]:
+    """Return a positive integer paise price, or None for unusable input."""
+    if value is None or isinstance(value, (bool, Mapping)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    try:
+        price = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return price if price > 0 else None
+
+
+def _usable_quote(quote) -> Optional[tuple[int, int]]:
+    """Return (bid_paise, ask_paise) for a complete uncrossed quote, else None."""
+    if not isinstance(quote, Mapping):
+        return None
+    bid = _positive_price_paise(quote.get("bid_paise"))
+    ask = _positive_price_paise(quote.get("ask_paise"))
+    if bid is None or ask is None or bid > ask:
+        return None
+    return bid, ask
+
+
 def strategy_enabled(config: Mapping[str, object]) -> bool:
     """Return True only when the optional strategy block is explicitly enabled."""
     value = config.get("strategy")
@@ -402,6 +426,8 @@ class ClosedPaperTrade:
     gross_pnl_paise: int
     exit_reason: str
     signal_confidence: float
+    entry_at: Optional[datetime] = None
+    exit_at: Optional[datetime] = None
 
     @property
     def total_fees_paise(self) -> int:
@@ -1039,17 +1065,9 @@ class DecisionEngine:
 
     @staticmethod
     def _quote_price(raw: object) -> Optional[int]:
-        if raw is None:
-            return None
         if isinstance(raw, Mapping):
             raw = raw.get("bid_paise", raw.get("bid"))
-        if isinstance(raw, bool):
-            return None
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            return None
-        return value if value > 0 else None
+        return _positive_price_paise(raw)
 
     def marked_equity_paise(self, current_prices: Optional[Mapping[str, object]] = None) -> int:
         """Cash plus liquidation value of open positions using current bids.
@@ -1440,6 +1458,8 @@ class DecisionEngine:
             gross_pnl_paise=gross_pnl,
             exit_reason=exit_reason,
             signal_confidence=position.signal_confidence,
+            entry_at=position.entry_timestamp,
+            exit_at=current,
         )
         self.closed_trades.append(trade)
         self.last_closed_trade = trade
@@ -1651,9 +1671,11 @@ class PaperStrategySession:
         if now.tzinfo is None:
             raise ValueError("Session clock must be timezone-aware")
         current = now.astimezone(IST)
+        source = quotes if isinstance(quotes, Mapping) else {}
         snapshot = MappingProxyType({
             str(symbol): MappingProxyType(dict(quote))
-            for symbol, quote in quotes.items()
+            for symbol, quote in source.items()
+            if isinstance(quote, Mapping)
         })
         self.last_quotes = snapshot
         events: list[dict] = []
@@ -1664,12 +1686,14 @@ class PaperStrategySession:
             events.append({"at": current.isoformat(), "kind": kind,
                            "symbol": symbol, "detail": detail})
 
-        # 1. Stop/target/scheduled/MIS exit checks use current bids.
-        bid_map = {
-            symbol: quote["bid_paise"]
-            for symbol, quote in snapshot.items()
-            if "bid_paise" in quote
-        }
+        # 1. Stop/target/scheduled/MIS exit checks use current bids. Malformed
+        # or missing quote fields are skipped; no position is priced by a guess.
+        prices: dict[str, tuple[int, int]] = {}
+        for symbol, quote in snapshot.items():
+            pair = _usable_quote(quote)
+            if pair is not None:
+                prices[symbol] = pair
+        bid_map = {symbol: pair[0] for symbol, pair in prices.items()}
         for trade in self.decision_engine.check_exits(bid_map, current):
             fill = self.decision_engine.fills[-1]
             fills.append(fill)
@@ -1720,11 +1744,14 @@ class PaperStrategySession:
                     continue
                 if symbol in entered_symbols:
                     continue
+                pair = prices.get(symbol)
+                if pair is None:
+                    continue
                 self._evaluated_signals.add(key)
                 signal = self._signal_from_dict(symbol, token, item)
                 proposal = self.decision_engine.process_signal(
                     signal, current, strategy=strategy_name,
-                    bid_paise=int(quote["bid_paise"]),
+                    bid_paise=pair[0],
                 )
                 if proposal is None:
                     reason = self.decision_engine.last_reason
@@ -1758,11 +1785,14 @@ class PaperStrategySession:
                 continue
             if symbol in self.decision_engine.open_positions:
                 continue
+            pair = prices.get(symbol)
+            if pair is None:
+                continue
             self._evaluated_signals.add(key)
             signal = self._signal_from_dict(symbol, token, item)
             proposal = self.decision_engine.process_signal(
                 signal, current, strategy=strategy_name,
-                ask_paise=int(quote["ask_paise"]),
+                ask_paise=pair[1],
             )
             if proposal is None:
                 reason = self.decision_engine.last_reason
@@ -1819,15 +1849,9 @@ class PaperStrategySession:
     def _current_bids(self) -> dict[str, int]:
         bids: dict[str, int] = {}
         for symbol, quote in self.last_quotes.items():
-            raw = quote.get("bid_paise", quote.get("bid"))
-            if isinstance(raw, Mapping) or isinstance(raw, bool):
-                continue
-            try:
-                value = int(raw)
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                bids[str(symbol)] = value
+            pair = _usable_quote(quote)
+            if pair is not None:
+                bids[str(symbol)] = pair[0]
         return bids
 
     def observe_equity(self) -> int:
@@ -1861,11 +1885,8 @@ class PaperStrategySession:
         )
 
     def last_price_for(self, symbol: str) -> Optional[int]:
-        quote = self.last_quotes.get(symbol)
-        if not quote:
-            return None
-        value = quote.get("bid_paise", quote.get("bid"))
-        return int(value) if value is not None else None
+        pair = _usable_quote(self.last_quotes.get(symbol))
+        return pair[0] if pair is not None else None
 
     def equity_paise(self) -> int:
         engine = self.decision_engine

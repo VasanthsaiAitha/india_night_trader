@@ -84,6 +84,24 @@ def _money_paise(value) -> int:
     return int((amount * 100).quantize(Decimal("1")))
 
 
+def _trade_timestamp(value) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value if value.tzinfo is not None else value.replace(tzinfo=IST)
+        return parsed.astimezone(UTC).isoformat()
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC)
+    return parsed.isoformat()
+
+
 def _trade_dict(trade) -> dict:
     if isinstance(trade, ClosedPaperTrade):
         return {
@@ -102,10 +120,14 @@ def _trade_dict(trade) -> dict:
             "net_pnl_paise": trade.net_pnl_paise,
             "exit_reason": trade.exit_reason,
             "signal_confidence": trade.signal_confidence,
+            "entry_at": _trade_timestamp(trade.entry_at),
+            "exit_at": _trade_timestamp(trade.exit_at),
         }
-    if isinstance(trade, dict):
-        return dict(trade)
-    return dict(trade)
+    row = dict(trade)
+    for key in ("entry_at", "exit_at"):
+        if key in row:
+            row[key] = _trade_timestamp(row[key])
+    return row
 
 
 def _bids_from_quotes(quotes) -> dict[str, int]:

@@ -46,6 +46,25 @@ def _iso(value) -> Optional[str]:
     return str(value)
 
 
+def _utc_iso(value) -> Optional[str]:
+    """Normalize a trade timestamp to UTC ISO where parseable."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc)
+    return parsed.isoformat()
+
+
 def _int(value, default: int = 0) -> int:
     try:
         return int(Decimal(str(value)))
@@ -171,6 +190,8 @@ def trade_key(session_id: str, trade: Mapping) -> str:
         "exit_price_paise": _int(trade.get("exit_price_paise")),
         "quantity": _int(trade.get("quantity")),
         "exit_reason": trade.get("exit_reason"),
+        "entry_at": _utc_iso(trade.get("entry_at")),
+        "exit_at": _utc_iso(trade.get("exit_at")),
     }
     return _sha(key_source)[:40]
 
@@ -201,6 +222,8 @@ def _closed_trades(report: Mapping, strategy: Mapping, portfolios: list[dict]) -
                     "gross_pnl_paise": getattr(trade, "gross_pnl_paise", 0),
                     "exit_reason": getattr(trade, "exit_reason", ""),
                     "signal_confidence": getattr(trade, "signal_confidence", 0.0),
+                    "entry_at": getattr(trade, "entry_at", None),
+                    "exit_at": getattr(trade, "exit_at", None),
                 }
             entry_fee = _int(row.get("entry_fee_paise"))
             exit_fee = _int(row.get("exit_fee_paise"))
@@ -224,8 +247,8 @@ def _closed_trades(report: Mapping, strategy: Mapping, portfolios: list[dict]) -
                 "net_pnl_paise": net_paise,
                 "exit_reason": str(row.get("exit_reason") or ""),
                 "signal_confidence": float(row.get("signal_confidence") or 0.0),
-                "entry_at": _iso(row.get("entry_at")),
-                "exit_at": _iso(row.get("exit_at")),
+                "entry_at": _utc_iso(row.get("entry_at")),
+                "exit_at": _utc_iso(row.get("exit_at")),
             })
     return rows
 

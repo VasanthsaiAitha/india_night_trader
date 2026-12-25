@@ -456,6 +456,63 @@ class IndependentSessionTests(unittest.TestCase):
         self.assertEqual(session.last_quotes, {})
         self.assertIsNone(session.last_price_for(SYMBOL))
 
+    def test_malformed_quotes_are_skipped_without_error_fills_or_pricing(self):
+        bad_quotes = [
+            None,
+            {},
+            {SYMBOL: {}},
+            {SYMBOL: {"bid_paise": None, "ask_paise": 1005}},
+            {SYMBOL: {"bid_paise": 1000, "ask_paise": None}},
+            {SYMBOL: {"bid_paise": "abc", "ask_paise": "xyz"}},
+            {SYMBOL: {"bid_paise": True, "ask_paise": True}},
+            {SYMBOL: {"bid_paise": 0, "ask_paise": 0}},
+            {SYMBOL: {"bid_paise": -1, "ask_paise": -2}},
+            {SYMBOL: {"bid_paise": 1000.5, "ask_paise": 1005}},
+            {SYMBOL: {"bid_paise": 1005, "ask_paise": 1000}},
+            {SYMBOL: {"bid_paise": {"value": 1000}, "ask_paise": [1005]}},
+            {SYMBOL: "not-a-quote"},
+            {SYMBOL: None},
+        ]
+        session = make_independent()
+        session.last_scan = {"candidates": [
+            crafted_candidate(SYMBOL, TOKEN, ["opening_range", "momentum", "vwap"]),
+        ]}
+        for quotes in bad_quotes:
+            with self.subTest(quotes=quotes):
+                result = session.process_quotes(quotes, NOW)
+                self.assertEqual(result["fills"], [])
+                self.assertEqual(result["open_positions"], 0)
+                for engine in session.books.values():
+                    self.assertEqual(engine.open_positions, {})
+                    self.assertEqual(engine.cash_paise, engine.starting_capital_paise)
+                self.assertIsNone(session.last_price_for(SYMBOL))
+
+        # Malformed updates did not consume the actionable signal for any book.
+        entered = session.process_quotes({SYMBOL: quote_row(1000, 1005)}, NOW)
+        self.assertEqual(len(entered["fills"]), 3)
+        self.assertEqual(entered["open_positions"], 3)
+
+        # Open positions are held and not marked from malformed quotes.
+        for quotes in bad_quotes:
+            with self.subTest(open_position_quotes=quotes):
+                result = session.process_quotes(quotes, NOW + timedelta(minutes=1))
+                self.assertEqual(result["fills"], [])
+                self.assertEqual(result["open_positions"], 3)
+                self.assertIsNone(session.last_price_for(SYMBOL))
+                equities = session.portfolio_equities()
+                for name, engine in session.books.items():
+                    self.assertEqual(
+                        equities[name], engine.marked_equity_paise({})
+                    )
+
+        # Valid quotes still exit every book after the malformed sequence.
+        exited = session.process_quotes(
+            {SYMBOL: quote_row(900, 905)}, NOW + timedelta(minutes=2)
+        )
+        self.assertEqual(len(exited["fills"]), 3)
+        self.assertTrue(all(fill["side"] == "SELL" for fill in exited["fills"]))
+        self.assertEqual(exited["open_positions"], 0)
+
     def test_unpriced_position_is_carried_at_cost_not_fabricated_mark(self):
         engine = make_independent().books["opening_range"]
         session = make_independent()
@@ -611,6 +668,13 @@ class IndependentControllerTests(unittest.TestCase):
             self.assertEqual(len(stored_trades), expected_trades)
             self.assertTrue(all(trade["portfolio"] == trade["strategy"]
                                 for trade in stored_trades))
+            for trade in stored_trades:
+                self.assertIsNotNone(trade["entry_at"])
+                self.assertIsNotNone(trade["exit_at"])
+                self.assertLessEqual(
+                    datetime.fromisoformat(trade["entry_at"]),
+                    datetime.fromisoformat(trade["exit_at"]),
+                )
             # Re-recording the identical report deduplicates without new rows.
             duplicate = journal.record_report(
                 stored, session_id=session_row["session_id"], source="test_repeat"
