@@ -107,3 +107,4 @@ Supervised dashboard MIS confirmation uses one fresh broker IP verification afte
 ## Full-day prospective PAPER session
 
 Use the [Windows runbook](docs/guides/paper-full-day.md) for the dated launcher, read-only data and session reports.
+PAPER strategy configuration recognizes an evaluation mode. Session execution currently uses the shared book. See the [strategy integration plan](docs/architecture/strategy-integration-plan.md).

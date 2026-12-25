@@ -340,6 +340,7 @@ class TestStrategyConfig(unittest.TestCase):
             "strategies": ["opening_range", "momentum", "vwap"],
             "max_concurrent_positions": 1,
             "signal_mode": "historical",
+            "evaluation_mode": "shared",
         })
         cleaned = validate_strategy_config({
             "enabled": True,
@@ -351,12 +352,14 @@ class TestStrategyConfig(unittest.TestCase):
             "strategies": ["momentum", "vwap"],
             "max_concurrent_positions": 3,
             "signal_mode": "historical",
+            "evaluation_mode": "shared",
         })
         live = validate_strategy_config({
             "enabled": True,
             "strategies": ["opening_range", "momentum", "vwap"],
             "max_concurrent_positions": 2,
             "signal_mode": "live",
+            "evaluation_mode": "independent",
             "live_symbols": ["TEST-EQ", "RELIANCE-EQ"],
         })
         self.assertEqual(live, {
@@ -364,6 +367,7 @@ class TestStrategyConfig(unittest.TestCase):
             "strategies": ["opening_range", "momentum", "vwap"],
             "max_concurrent_positions": 2,
             "signal_mode": "live",
+            "evaluation_mode": "independent",
             "live_symbols": ["TEST-EQ", "RELIANCE-EQ"],
         })
 
@@ -379,6 +383,7 @@ class TestStrategyConfig(unittest.TestCase):
             {"enabled": True, "max_concurrent_positions": 0},
             {"enabled": True, "max_concurrent_positions": 101},
             {"enabled": True, "extra": 1},
+            {"enabled": True, "evaluation_mode": "unknown"},
             {"enabled": True, "signal_mode": "intraday"},
             {"enabled": True, "signal_mode": "historical", "live_symbols": ["TEST-EQ"]},
             {"enabled": True, "signal_mode": "live", "live_symbols": ["bad symbol"]},
