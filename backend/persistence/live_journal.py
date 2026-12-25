@@ -11,7 +11,7 @@ from backend.core.market_time import stamp, utc_now
 from backend.core.order_state import ACTIVE, TERMINAL
 from backend.core.paths import ROOT
 from backend.persistence.live_schema import ensure_schema
-from kotak_live import LiveCheckError, amount
+from backend.brokers.kotak.client import LiveCheckError, amount
 
 
 LIVE_DB = ROOT / "output" / "live-test" / "journal.sqlite3"

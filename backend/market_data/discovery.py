@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from backend.accounting.charges import estimate_charges
-from kotak_session import BrokerRequests
+from backend.brokers.kotak.session import BrokerRequests
 from backend.core.market_time import IST
 from backend.core.market_time import timestamp
 from backend.core.file_io import atomic_write
@@ -121,7 +121,7 @@ class Discovery(BrokerRequests):
         if self.client is None:
             os.environ["NEO_LOG_FILE_ENABLED"] = "false"
             from neo_api_client import NeoAPI
-            from kotak_quote_check import local_credential
+            from backend.brokers.kotak.quotes import local_credential
             self.client = NeoAPI(consumer_key=local_credential("NEO_CONSUMER_KEY", "", allow_prompt=False),
                                  environment="prod")
             self.client.api_client.rest_client.session.event_hooks["response"].append(self.observe)

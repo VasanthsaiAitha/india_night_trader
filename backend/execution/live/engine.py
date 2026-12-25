@@ -15,8 +15,8 @@ from backend.persistence.live_journal import LIVE_DB, Journal
 from backend.persistence.live_schema import ORDER_EVENT_KINDS, SCHEMA, ensure_schema
 from backend.risk.funding import reconcile_verified_cash, verified_cash
 from backend.risk.policy import BrokerEligibility, Mode, Policy, SessionConfig, mis_risk
-from kotak_live import LiveCheckError, amount, trade_summary
-from kotak_quote_check import QuoteCheckError, read_rest_depth
+from backend.brokers.kotak.client import LiveCheckError, amount, trade_summary
+from backend.brokers.kotak.quotes import QuoteCheckError, read_rest_depth
 
 
 TAG_PREFIX = "INT"

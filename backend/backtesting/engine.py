@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from backend.accounting.charges import estimate_charges
+from backend.backtesting.window import DEFAULT_HOLDOUT_FROM
 from backend.core.market_time import NSE_CALENDAR, current_trading_date, MIS_BROKER_CUTOFF
 from backend.market_data.cache import (
     Candle,
@@ -56,7 +57,6 @@ from backend.strategies.registry import Signal, Strategy, load_strategy
 SIDE_TO_CHARGE = {"BUY": "B", "SELL": "S"}
 
 DEFAULT_SLIPPAGE_BPS = 5  # 0.05% adverse slippage per fill
-DEFAULT_HOLDOUT_FROM = date(2026, 12, 4)  # NSE holdout: reserved for evaluation
 
 # MIS positions must be squared off by the broker cutoff, not at market close.
 # The broker cutoff (15:05 IST) is earlier than the regular session close (15:30 IST).

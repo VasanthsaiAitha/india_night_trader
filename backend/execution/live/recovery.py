@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 
-from kotak_live import LiveCheckError, amount, trade_summary
+from backend.brokers.kotak.client import LiveCheckError, amount, trade_summary
 from backend.core.market_time import IST, stamp
 from backend.core.order_state import TERMINAL
 from backend.execution.live.engine import EXTERNAL_EXIT_PREFIX

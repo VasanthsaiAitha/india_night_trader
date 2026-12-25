@@ -4,7 +4,7 @@ import sqlite3
 from decimal import Decimal
 
 from backend.core.market_time import IST, stamp, utc_now
-from kotak_live import LiveCheckError, amount
+from backend.brokers.kotak.client import LiveCheckError, amount
 
 
 def verified_cash(funds, *availability, withdrawable_balance=None):

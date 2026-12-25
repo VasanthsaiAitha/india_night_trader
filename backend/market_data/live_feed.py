@@ -75,7 +75,7 @@ class KotakReadOnlyMarketData:
     # ------------------------------------------------------------- transport
     def _key(self) -> str:
         if self._consumer_key is None:
-            from kotak_quote_check import local_credential
+            from backend.brokers.kotak.quotes import local_credential
 
             self._consumer_key = local_credential(
                 "NEO_CONSUMER_KEY", "", allow_prompt=False

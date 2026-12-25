@@ -1030,7 +1030,7 @@ class LiveExecutionTests(unittest.TestCase):
         self.quote_order()
         self.execution.refresh()
         headers = {"X-Live-Test-Control": "1"}
-        with patch("report_api.Journal", return_value=self.journal):
+        with patch("backend.api.configuration.Journal", return_value=self.journal):
             with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 40000)) as browser:
                 self.assertEqual(browser.get("/api/live-test").headers["cache-control"], "no-store")
                 self.assertEqual(browser.post("/api/live-test/halt").status_code, 403)
@@ -1125,7 +1125,7 @@ class LiveExecutionTests(unittest.TestCase):
                 execution.place("B", "20", authorize)
             self.assertEqual(self.order()["state"], "UNKNOWN")
             self.assertEqual(self.journal.view()["session"]["state"], "EXPIRED")
-            with patch("report_api.Journal", return_value=self.journal):
+            with patch("backend.api.configuration.Journal", return_value=self.journal):
                 with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 40000)) as browser:
                     self.assertTrue(browser.get("/api/live-test").json()["session"]["positions_require_attention"])
             execution.broker = session.connect()

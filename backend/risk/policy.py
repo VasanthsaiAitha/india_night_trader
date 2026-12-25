@@ -12,7 +12,7 @@ from backend.core.market_time import (
     IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, MIS_ESCALATE, MIS_EXIT_WARNING, NSE_CALENDAR,
 )
 from backend.core.order_state import ACTIVE, TERMINAL
-from kotak_live import LiveCheckError, amount
+from backend.brokers.kotak.client import LiveCheckError, amount
 
 
 @dataclass(frozen=True)

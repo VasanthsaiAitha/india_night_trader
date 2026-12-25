@@ -20,14 +20,14 @@ from datetime import datetime, timedelta, timezone
 import math
 from threading import Lock, Thread
 
-from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM
+from backend.backtesting.window import DEFAULT_HOLDOUT_FROM
 from backend.backtesting.comparison import compare_strategies
-from kotak_live import LiveCheckError
+from backend.brokers.kotak.client import LiveCheckError
 from backend.core.market_time import IST, NSE_CALENDAR
 from backend.market_data.cache import HistoricalCache, PRICE_UNIT_RUPEES, _session_bounds
 from backend.market_data.ranking import DEFAULT_CONFIG, MarketRanker
 
-SOURCE = "kotak_dashboard_history"
+from backend.market_data.coverage import SOURCE, expected_bars
 SAMPLE_SIZE = 40
 BATCH_SIZES = (1, 5, 10, 20, SAMPLE_SIZE)
 # Phase A allows an explicit expanded stock coverage target. Each run remains
@@ -52,22 +52,6 @@ KOTAK_MAX_RANGE_DAYS = {
     "30min": 90, "60min": 90,
     "D": 180, "W": 180,
 }
-
-
-def expected_bars(start, end, interval):
-    expected = {}
-    day = start
-    while day <= end:
-        if NSE_CALENDAR.is_trading_day(day):
-            if interval == "D":
-                expected[datetime.combine(day, datetime.min.time(), timezone.utc)] = day
-            else:
-                opening, closing = _session_bounds(day)
-                while opening < closing:
-                    expected[opening] = day
-                    opening += timedelta(minutes=1)
-        day += timedelta(days=1)
-    return expected
 
 
 def broker_rows(payload, interval, expected, *, outside_dates=None, malformed=None):

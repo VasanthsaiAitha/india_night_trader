@@ -1268,7 +1268,7 @@ class HistoricalExpansionTests(unittest.TestCase):
 
     def test_historical_api_forwards_coverage_options_and_validates_daily_only(self):
         from fastapi.testclient import TestClient
-        import report_api
+        from backend.api.routes import research
         from report_api import app
 
         calls = []
@@ -1286,7 +1286,7 @@ class HistoricalExpansionTests(unittest.TestCase):
         fake = Job()
         headers = {"X-Night-Trader-Dashboard": "1", "Origin": "http://localhost"}
         url = "/api/dashboard/historical-data"
-        with patch.object(report_api, "historical_job", fake), \
+        with patch.object(research, "historical_job", fake), \
                 TestClient(app, base_url="http://localhost", client=("127.0.0.1", 40000)) as client:
             previous = getattr(app.state, "dashboard_kotak", None)
             app.state.dashboard_kotak = sentinel

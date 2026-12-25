@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from backend.accounting.charges import estimate_charges
-from backend.market_data.historical import SOURCE as HISTORY_SOURCE, expected_bars
+from backend.market_data.coverage import SOURCE as HISTORY_SOURCE, expected_bars
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, NSE_CALENDAR, current_trading_date
 from backend.market_data.cache import (
     Candle,
@@ -91,7 +91,7 @@ def resolve_signal_date(today: date, holdout_from: Optional[date] = None) -> dat
     partial session or any date on/after the research holdout cutoff.
     """
     if holdout_from is None:
-        from backend.backtesting.engine import DEFAULT_HOLDOUT_FROM as holdout_from
+        from backend.backtesting.window import DEFAULT_HOLDOUT_FROM as holdout_from
     cutoff = min(today - timedelta(days=1), holdout_from - timedelta(days=1))
     while not NSE_CALENDAR.is_trading_day(cutoff):
         cutoff -= timedelta(days=1)

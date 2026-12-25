@@ -3,8 +3,8 @@ import re
 import sqlite3
 
 from backend.accounting.charges import estimate_charges
-from kotak_live import LiveCheckError, amount
-from kotak_quote_check import QuoteCheckError, read_rest_depth
+from backend.brokers.kotak.client import LiveCheckError, amount
+from backend.brokers.kotak.quotes import QuoteCheckError, read_rest_depth
 from backend.core.market_time import IST
 from backend.risk.funding import reconcile_verified_cash
 
