@@ -1,5 +1,6 @@
 """Offline recovery checks with separate OS processes and disposable SQLite."""
 
+from contextlib import closing
 import json
 import os
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from backend.main import app
 from backend.persistence.live_journal import Journal
 
 from backend.core.market_time import IST
+from backend.execution.paper.checkpoint import PaperCheckpoint
 from backend.execution.paper.controller import StrategyPaperSessionController
 from backend.execution.paper.session import SessionConflict
 from backend.persistence.research_journal import ResearchJournal
@@ -49,6 +51,35 @@ def fill_count(controller, count):
 
 
 class PaperCheckpointTests(unittest.TestCase):
+    def test_crash_during_sqlite_write_restores_last_committed_checkpoint(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkpoint = PaperCheckpoint(root)
+            committed = {"checkpoint": "previous", "data": "x" * 256_000}
+            checkpoint.write(committed)
+            writer = """
+import json, pathlib, sqlite3, sys, time
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA cache_size=2")
+db.execute("BEGIN IMMEDIATE")
+db.execute("UPDATE checkpoint SET payload = ? WHERE id=1",
+           (json.dumps({"checkpoint": "uncommitted", "data": "y" * 512000}),))
+pathlib.Path(sys.argv[2]).touch()
+time.sleep(60)
+"""
+            ready = root / "update-pending"
+            with subprocess.Popen([sys.executable, "-B", "-c", writer,
+                                   str(checkpoint.path), str(ready)]) as worker:
+                try:
+                    wait_for(ready.exists)
+                    journal = checkpoint.path.with_suffix(".sqlite3-journal")
+                    self.assertTrue(journal.is_file())
+                finally:
+                    worker.kill()
+                    worker.wait(timeout=10)
+            with closing(checkpoint.acquire()):
+                self.assertEqual(checkpoint.read(), committed)
+
     def test_worker_crash_recovers_books_quotes_and_daily_risk(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

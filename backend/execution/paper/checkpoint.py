@@ -34,7 +34,8 @@ class PaperCheckpoint:
 
     def read(self):
         try:
-            uri = self.path.resolve().as_uri() + "?mode=ro"
+            # The controller owns the workspace, so SQLite may roll back a hot journal.
+            uri = self.path.resolve().as_uri() + "?mode=rw"
             with closing(sqlite3.connect(uri, uri=True)) as db:
                 row = db.execute("SELECT version, payload FROM checkpoint WHERE id=1").fetchone()
         except sqlite3.OperationalError:
