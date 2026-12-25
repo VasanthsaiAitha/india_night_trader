@@ -442,6 +442,31 @@ class IndependentSessionTests(unittest.TestCase):
         self.assertNotIn(SYMBOL3, session.books["opening_range"].open_positions)
         self.assertIn(SYMBOL3, session.books["vwap"].open_positions)
 
+    def test_vwap_loss_halt_blocks_only_its_entries_and_still_allows_exits(self):
+        names = ("opening_range", "momentum", "vwap")
+        settings = {name: resolve_portfolio_settings(name) for name in names}
+        settings["vwap"] = resolve_portfolio_settings("vwap", {"daily_loss_inr": 1})
+        session = make_independent(settings=settings)
+
+        session.last_scan = {"candidates": [crafted_candidate(SYMBOL, TOKEN, names)]}
+        session.process_quotes({SYMBOL: quote_row(1000, 1005)}, NOW)
+        session.last_scan = {"candidates": [crafted_candidate(SYMBOL2, TOKEN2, ("vwap",))]}
+        session.process_quotes({SYMBOL2: quote_row(1000, 1005)}, NOW + timedelta(minutes=1))
+        self.assertEqual(set(session.books["vwap"].open_positions), {SYMBOL, SYMBOL2})
+
+        session.last_scan = None
+        session.process_quotes({SYMBOL: quote_row(940, 945)}, NOW + timedelta(minutes=2))
+        self.assertTrue(session.books["vwap"].daily_halted[SESSION_DATE])
+        self.assertEqual(set(session.books["vwap"].open_positions), {SYMBOL2})
+
+        session.last_scan = {"candidates": [crafted_candidate(SYMBOL3, TOKEN3, names)]}
+        result = session.process_quotes({SYMBOL2: quote_row(1200, 1205), SYMBOL3: quote_row(1000, 1005)},
+                                        NOW + timedelta(minutes=3))
+        self.assertEqual({(row["portfolio"], row["side"]) for row in result["fills"]},
+                         {("vwap", "SELL"), ("opening_range", "BUY"), ("momentum", "BUY")})
+        self.assertTrue(any("vwap BUY: Daily loss limit" in message for message in result["rejections"]))
+        self.assertEqual(session.books["vwap"].open_positions, {})
+
     def test_missing_quote_does_not_fabricate_a_fill(self):
         session = make_independent()
         session.last_scan = {"candidates": [

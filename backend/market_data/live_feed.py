@@ -320,13 +320,18 @@ class KotakReadOnlyMarketData:
         if not isinstance(rows, list):
             raise LiveMarketDataError("Kotak read-only live quote response was not a list.")
         parsed: dict[str, dict] = {}
+        seen: set[str] = set()
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
             token = str(row.get("exchange_token"))
             symbol = symbol_by_token.get(token)
-            if symbol is None or symbol in parsed:
+            if symbol is None:
                 continue
+            if symbol in seen:
+                parsed.pop(symbol, None)
+                continue
+            seen.add(symbol)
             try:
                 if row.get("exchange") != "nse_cm" or row.get("display_symbol") != symbol:
                     raise ValueError("identity mismatch")
@@ -346,8 +351,8 @@ class KotakReadOnlyMarketData:
                 }
             except Exception:
                 continue
-        if set(parsed) != set(requested):
+        if not parsed:
             raise LiveMarketDataError(
                 "Kotak read-only live quote snapshot was incomplete or malformed."
             )
-        return [parsed[symbol] for symbol in requested]
+        return [parsed[symbol] for symbol in requested if symbol in parsed]
