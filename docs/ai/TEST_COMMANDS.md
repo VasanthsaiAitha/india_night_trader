@@ -15,3 +15,4 @@ Use [local setup](../guides/local-setup.md) to install Python and dashboard depe
 | Diagnostic usage | From root, `python -B trace_historical_candles.py --help` or `python -B overnight_demo.py --help` |
 
 For the interactive Windows launcher see [local setup](../guides/local-setup.md). See [test results](../testing/test-results.md) and the [baseline audit](../architecture/modular-monolith.md).
+- The real-backend research browser case runs from dashboard with `npm run test:e2e -- strategy-research-integration.spec.ts --workers=1`. Playwright provisions temporary dashboard, execution and research directories.

@@ -806,3 +806,7 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 
 - Added evaluation-mode configuration validation and extracted shared performance reporting. The strategy controller still operates a shared book. All 62 targeted PAPER bridge and session tests passed.
 - Restored the legacy PAPER bridge import as an alias and moved evaluation configuration and shared performance reporting into the packaged implementation used by the controller.
+
+### Phase 5 independent verification
+
+- Added completed-minute filtering, serialized research report dedupe, corrected export metadata, isolated research test paths, and verified real research reads and downloads in Edge.

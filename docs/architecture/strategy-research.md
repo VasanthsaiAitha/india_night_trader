@@ -255,3 +255,5 @@ external venv when the worktree has none.
   browser flows against the real backend, and statement-backed actual charges;
   existing December 28 full-day PAPER configuration/run and December 4 holdout
   are untouched. LIVE_AUTO stays disabled and PAPER remains the default.
+
+Set `NIGHT_TRADER_RESEARCH_ROOT` to place `research.sqlite3` and its exports in a dedicated directory. The prospective candle adapter admits minute candles after their one-minute interval completes. The controller discards stale strategy signals after a failed rescan and continues risk exits with accepted quotes. The existing controller refuses to restart over unresolved open positions. See the [independent review](../testing/phase-5-independent-review.md) for the recovery gate.

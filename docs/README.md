@@ -53,3 +53,4 @@ The strategy integration guide covers starting an automated PAPER session and th
 The [full-day prospective PAPER runbook](guides/paper-full-day.md) covers the Windows launcher and live evidence.
 
 - [Agent entry point](../AGENTS.md), [task routing](ai/TASK_ROUTING.md), [rolling handoff](ai/LAST_SESSION.md)
+- [Phase 5 independent review](testing/phase-5-independent-review.md)

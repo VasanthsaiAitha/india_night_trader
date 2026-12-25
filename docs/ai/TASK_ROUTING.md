@@ -14,3 +14,4 @@ Start with the relevant row. Look up exact paths and symbols in the [file map](F
 | Reporting | PAPER report producer, API and dashboard report consumer | `test_report_api.py`, `paper-report.spec.ts` |
 | Strategy research platform | Independent/shared PAPER portfolios, Decimal analytics, research journal, morning reports, API and dashboard | `test_independent_portfolios.py`, `test_strategy_research_analytics.py`, `test_strategy_research_journal.py`, `test_strategy_morning_report.py`, `test_strategy_research_api.py`, `strategy-research.spec.ts` |
 | Dashboard | Relevant feature and API route | Corresponding spec in `dashboard/e2e` |
+| Research API and browser integration | Research routes, service and real-backend fixture | `strategy-research-integration.spec.ts` |

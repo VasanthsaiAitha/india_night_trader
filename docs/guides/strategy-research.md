@@ -76,4 +76,6 @@ HTML attachments.
   classified separately. The December 4 holdout is never touched and no later
   quote is applied to historical decisions.
 - Independent-mode live-market verification and browser verification against
-  the real backend remain pending.
+  the real backend have been exercised for recorded-session views and exports using a synthetic controller run. Browser-driven lifecycle and live-market coverage remain pending.
+
+For isolated testing, set `NIGHT_TRADER_RESEARCH_ROOT` to a disposable directory. A restart over unresolved simulated positions preserves the previous report and blocks startup. Review that report and retain its evidence before creating a separate setup.

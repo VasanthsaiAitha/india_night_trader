@@ -1,5 +1,9 @@
 # Test results
 
+## Phase 5 independent verification
+
+445 backend tests and 24 Edge/Playwright tests passed. Four architecture checks and the TypeScript/Vite build passed. See the [independent review](phase-5-independent-review.md) for baseline comparison, elapsed times, real-backend evidence and the merge gate.
+
 ## December 24, 2026 · Modular monolith
 
 | Check | Result |

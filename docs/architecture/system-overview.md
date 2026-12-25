@@ -55,3 +55,5 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. Order previews and confirmations require an armed backend and an authenticated dashboard session.
 
 See [database schema](database-schema.md), [session management](session-management.md) and the [package migration and dependency diagram](modular-monolith-migration.md).
+
+Research morning report export summaries return an ordered list of 15 section identifiers through the `section_id` field. See the [research API](strategy-research.md#api-apistrategy-research).
