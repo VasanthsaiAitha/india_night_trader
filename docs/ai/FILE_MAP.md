@@ -11,8 +11,8 @@
 | Ranking | `backend/market_data/ranking.py` | Score and screen candidates | `MarketRanker` |
 | Strategies | `backend/strategies/registry.py` | Signal contract and registry | `Signal`, `Strategy`, `load_strategy` |
 | Backtesting | `backend/backtesting/engine.py`, `backend/backtesting/comparison.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
-| PAPER | `night_trader.py`, `paper_session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
-| Automated PAPER | `paper_strategy_bridge.py`, `paper_strategy_controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
+| PAPER | `backend/execution/paper/engine.py`, `backend/execution/paper/session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
+| Automated PAPER | `backend/execution/paper/strategy_bridge.py`, `backend/execution/paper/controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
 | Live risk and execution | `live_execution.py`, `dashboard_orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution`, `Policy`, `verified_cash` |
 | Journal and accounting | `live_execution.py`, `accounting.py` | SQLite ledger and statement reconciliation | `Journal`, `estimate_charges` |
 | Dashboard | `dashboard/src/main.tsx` | UI composition | `App` |

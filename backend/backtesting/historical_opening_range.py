@@ -9,7 +9,7 @@ from pathlib import Path
 
 from backend.core.market_time import IST, timestamp
 from backend.core.paths import ROOT
-from night_trader import clock
+from backend.execution.paper.engine import clock
 from backend.backtesting.opening_range import MINUTE, OPENING_MINUTES, WATCHLIST, candle, replay_frames
 
 SESSION_COUNT = 20

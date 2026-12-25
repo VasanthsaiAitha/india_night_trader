@@ -5,7 +5,7 @@ from datetime import datetime
 
 from backend.core.market_time import UTC
 from backend.core.money import paise
-from night_trader import validate_config
+from backend.execution.paper.engine import validate_config
 from backend.market_data.quote_adapter import QuoteBatchPublisher
 
 

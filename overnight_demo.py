@@ -9,7 +9,7 @@ from pathlib import Path
 
 from backend.core.market_time import IST, timestamp
 from backend.core.paths import ROOT
-from night_trader import PaperEngine
+from backend.execution.paper.engine import PaperEngine
 
 
 def wait_until(when):

@@ -10,7 +10,7 @@ from pathlib import Path
 from backend.core.market_time import IST, timestamp
 from backend.core.money import paise
 from backend.core.paths import ROOT
-from night_trader import PaperEngine, clock, validate_config
+from backend.execution.paper.engine import PaperEngine, clock, validate_config
 
 WATCHLIST = ("TRIDENT", "YESBANK", "HCC")
 MINUTE = timedelta(minutes=1)

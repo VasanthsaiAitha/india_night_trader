@@ -13,10 +13,10 @@ from backend.core.market_time import IST, UTC, current_trading_date, NSE_CALENDA
 from live_execution import Mode, Policy, SupervisedExecution, verified_cash, reconcile_verified_cash, SessionConfig, BrokerEligibility
 from live_test import authenticate
 from backend.core.file_io import atomic_write
-from night_trader import validate_config
-from paper_session import PaperSession, SessionConflict
-from paper_strategy_bridge import strategy_enabled, validate_strategy_config
-from paper_strategy_controller import StrategyPaperSessionController
+from backend.execution.paper.engine import validate_config
+from backend.execution.paper.session import PaperSession, SessionConflict
+from backend.execution.paper.strategy_bridge import strategy_enabled, validate_strategy_config
+from backend.execution.paper.controller import StrategyPaperSessionController
 
 
 PAPER_CONFIG_FIELDS = {

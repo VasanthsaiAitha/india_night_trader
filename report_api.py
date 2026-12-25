@@ -27,7 +27,7 @@ from kotak_quote_check import QuoteCheckError
 from kotak_session import session_process_alive
 from backend.core.market_time import IST
 from live_execution import Journal, mis_risk
-from paper_session import PaperSession, SessionConflict
+from backend.execution.paper.session import PaperSession, SessionConflict
 
 from backend.core.paths import ROOT
 DEFAULT_REPORT = ROOT / "output" / "report.json"

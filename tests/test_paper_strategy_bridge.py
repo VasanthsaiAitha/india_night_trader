@@ -1321,13 +1321,13 @@ class TestLiveSignalFeed(unittest.TestCase):
 
 class TestSafeguards(unittest.TestCase):
     def test_strategy_modules_have_no_broker_or_live_order_calls(self):
-        for name in ("paper_strategy_bridge.py", "paper_strategy_controller.py"):
-            source = (ROOT / name).read_text(encoding="utf-8")
+        for name in ("strategy_bridge.py", "controller.py"):
+            source = (ROOT / "backend/execution/paper" / name).read_text(encoding="utf-8")
             self.assertNotIn("place_order", source)
             self.assertNotIn("enable_live", source)
             self.assertNotIn("from kotak", source)
             self.assertNotIn("import kotak", source)
-        controller = (ROOT / "paper_strategy_controller.py").read_text(encoding="utf-8")
+        controller = (ROOT / "backend/execution/paper/controller.py").read_text(encoding="utf-8")
         self.assertIn("PAPER only", controller)
 
     def test_decision_engine_never_exposes_broker_handles(self):
