@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { dashboardHeaders } from './KotakSessionPanel';
-import { InputField } from './components/InputField';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
+import { InputField } from '../../components/InputField';
 
 export type Scan = {
   budget: number; cap: number; rows: number; discovered: number; scanned: number; rejected: number;

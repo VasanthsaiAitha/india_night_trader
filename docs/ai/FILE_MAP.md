@@ -19,3 +19,4 @@
 | Shared foundations | `backend/core/` | Paths, exchange calendar, atomic writes and money conversion | `ROOT`, `NSE_CALENDAR`, `atomic_write`, `paise` |
 | Live journal | `backend/persistence/live_journal.py` | SQLite connect, schema migration, capital and order views | `Journal`, `LIVE_DB` |
 | Funding and policy | `backend/risk/funding.py`, `backend/risk/policy.py` | Cash evidence, limits and MIS risk assessment | `verified_cash`, `Policy`, `mis_risk` |
+| Dashboard features | `dashboard/src/features/` | PAPER, live trading, research and report contracts | `PaperSessionSetup`, `LiveExecutionTest`, `StrategyIntelligence`, `HistoricalData` |

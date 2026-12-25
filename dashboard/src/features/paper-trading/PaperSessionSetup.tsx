@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
-import { FieldGroup } from './components/FieldGroup';
-import { InputField } from './components/InputField';
-import { Select } from './components/Select';
-import { TimeField } from './components/TimeField';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { FieldGroup } from '../../components/FieldGroup';
+import { InputField } from '../../components/InputField';
+import { Select } from '../../components/Select';
+import { TimeField } from '../../components/TimeField';
 import { PaperSessionControls } from './PaperSessionControls';
-import { dashboardHeaders } from './KotakSessionPanel';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
 import { Discovery, fresh, type Scan } from './Discovery';
-import template from '../../config.example.json';
+import template from '../../../../config.example.json';
 
 const riskFields = [
   ['starting_cash_inr', 'Starting paper balance (₹)'],

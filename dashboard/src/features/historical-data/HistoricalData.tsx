@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { dashboardHeaders } from './KotakSessionPanel';
-import { Card } from './components/Card';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
+import { Card } from '../../components/Card';
 
 type Coverage = {
   symbol: string; interval: string; present: number; expected: number; reused: number;

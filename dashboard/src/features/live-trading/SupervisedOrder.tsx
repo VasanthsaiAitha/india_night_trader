@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
-import { InputField } from './components/InputField';
-import { Select } from './components/Select';
-import { dashboardHeaders } from './KotakSessionPanel';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { InputField } from '../../components/InputField';
+import { Select } from '../../components/Select';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
 
 type Preview = {
   preview_id: string;

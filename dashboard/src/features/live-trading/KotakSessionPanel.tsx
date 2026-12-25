@@ -1,9 +1,10 @@
+import { dashboardHeaders } from '../../services/dashboardHeaders';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
 import { CashEvidence, type Reconciliation } from './CashEvidence';
 import { MisMargin } from './MisMargin';
-import { InputField } from './components/InputField';
+import { InputField } from '../../components/InputField';
 
 type Status = {
   health?: Record<string, string>; stale?: boolean;
@@ -33,7 +34,7 @@ type Status = {
     successful_requests?: number } | null;
 };
 
-export const dashboardHeaders = { 'X-Night-Trader-Dashboard': '1', 'Content-Type': 'application/json' };
+
 
 function localTime(value: string) {
   return new Date(value).toLocaleString();

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { dashboardHeaders } from './KotakSessionPanel';
-import { Card } from './components/Card';
-import { DataTable } from './components/DataTable';
-import { Metric } from './components/Metric';
-import { Button } from './components/Button';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
+import { Card } from '../../components/Card';
+import { DataTable } from '../../components/DataTable';
+import { Metric } from '../../components/Metric';
+import { Button } from '../../components/Button';
 
 type StrategySignal = {
   symbol: string;

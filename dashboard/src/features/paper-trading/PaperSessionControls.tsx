@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
-import type { StrategyVerification } from './report';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import type { StrategyVerification } from '../reports/report';
 
 type StrategyStatus = {
   signal_as_of?: string | null;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
-import { DataTable } from './components/DataTable';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { DataTable } from '../../components/DataTable';
 import { KotakSessionPanel } from './KotakSessionPanel';
 import { QuoteLookup, Statements, type IntradayResult } from './TradeReview';
 import { SupervisedOrder } from './SupervisedOrder';

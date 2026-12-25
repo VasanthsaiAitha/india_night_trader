@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Button } from './components/Button';
-import { FieldGroup } from './components/FieldGroup';
-import { InputField } from './components/InputField';
+import { Button } from '../../components/Button';
+import { FieldGroup } from '../../components/FieldGroup';
+import { InputField } from '../../components/InputField';
 
 const descriptions = {
   unavailable: 'Refresh broker funds to compare the amounts.',

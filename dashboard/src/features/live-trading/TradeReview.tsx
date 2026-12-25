@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { dashboardHeaders } from './KotakSessionPanel';
-import { Button } from './components/Button';
-import { Card } from './components/Card';
-import { InputField } from './components/InputField';
-import { Select } from './components/Select';
+import { dashboardHeaders } from '../../services/dashboardHeaders';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { InputField } from '../../components/InputField';
+import { Select } from '../../components/Select';
 
 async function request(path: string, body?: object) {
   const response = await fetch('/api/dashboard/' + path, {
