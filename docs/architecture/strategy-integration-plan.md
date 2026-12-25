@@ -178,3 +178,7 @@ Documentation must reflect actual implementation and verified test results. Dist
 ## Automated PAPER strategy session
 
 A prior report with unresolved simulated positions is preserved. Start rejects reuse of that report path. A separate setup creates a separate report. Historical external-quote mode uses signed-in Kotak depth for execution while ranking and signal generation use the latest permitted completed session before the holdout. Explicit live mode uses today's read-only consumer-key 1-minute bars and quotes for signals and simulated execution, without writing cache rows or touching the holdout, and records per-strategy verification status.
+
+## Independent evaluation preparation
+
+The strategy bridge validates `evaluation_mode` as `shared` or `independent` and defaults to `shared`. The controller still uses the shared simulation book. Independent books require controller integration. The full-day launcher requires shared evaluation.

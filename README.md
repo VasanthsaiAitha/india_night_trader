@@ -109,3 +109,4 @@ Supervised dashboard MIS confirmation uses one fresh broker IP verification afte
 Use the [Windows runbook](docs/guides/paper-full-day.md) for the dated launcher, read-only data and session reports.
 
 The local backend is organized as a modular monolith. The FastAPI composition root is `backend.main:app` and the Windows launcher continues to use `report_api:app`. See [AGENTS.md](AGENTS.md) for development rules and the [migration report](docs/architecture/modular-monolith-migration.md) for implementation paths.
+PAPER strategy configuration recognizes an evaluation mode. Session execution currently uses the shared book. See the [strategy integration plan](docs/architecture/strategy-integration-plan.md).

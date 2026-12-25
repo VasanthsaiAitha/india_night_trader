@@ -132,3 +132,4 @@ Verify revised dashboard buy confirmation in a supervised live round trip.
 Supply an authentic dated NSE master and complete cached candles for the pre-holdout signal date before validating an automated PAPER session with live Kotak quotes.
 
 The [modular monolith refactor](architecture/modular-monolith-migration.md) packages the existing trading application. Upcoming trading verification continues to use the prerequisites above. The offline GitHub Actions workflow awaits its first hosted run.
+Complete independent PAPER evaluation by wiring the config option into the controller, then verify per-strategy cash, positions, limits and reporting in isolation.
