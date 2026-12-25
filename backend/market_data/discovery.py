@@ -121,7 +121,7 @@ class Discovery(BrokerRequests):
         if self.client is None:
             os.environ["NEO_LOG_FILE_ENABLED"] = "false"
             from neo_api_client import NeoAPI
-            from backend.brokers.kotak.quotes import local_credential
+            from backend.brokers.kotak.credentials import local_credential
             self.client = NeoAPI(consumer_key=local_credential("NEO_CONSUMER_KEY", "", allow_prompt=False),
                                  environment="prod")
             self.client.api_client.rest_client.session.event_hooks["response"].append(self.observe)

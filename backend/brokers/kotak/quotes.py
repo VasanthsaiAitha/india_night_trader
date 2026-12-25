@@ -4,42 +4,17 @@ import argparse
 import asyncio
 import logging
 import os
-import warnings
 from decimal import Decimal
 from datetime import datetime, timezone
-from getpass import GetPassWarning, getpass
+from getpass import GetPassWarning
 from pathlib import Path
 
+from backend.brokers.kotak.credentials import QuoteCheckError, local_credential, secret
 from backend.core.paths import ROOT
 
 
 LOG_PATH = ROOT / "output" / "kotak_quote_check.log"
 
-
-class QuoteCheckError(Exception):
-    """A fixed, credential-free diagnostic for the terminal and log."""
-
-def secret(prompt):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", GetPassWarning)
-        value = getpass(prompt).strip()
-    if not value:
-        raise QuoteCheckError("Missing credential.")
-    return value
-
-
-def local_credential(key, prompt, path=ROOT / ".env", *, allow_prompt=True):
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == key and value.strip():
-                value = value.strip()
-                if value.startswith("REPLACE_WITH_"):
-                    raise QuoteCheckError(f"Configure {key} in the local .env before connecting.")
-                return value
-    if not allow_prompt:
-        raise QuoteCheckError(f"Configure {key} in the local .env before connecting.")
-    return secret(prompt)
 
 def read_rest_depth(client, instrument):
     quotes = client.quotes(

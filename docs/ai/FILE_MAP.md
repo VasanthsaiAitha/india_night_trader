@@ -20,3 +20,5 @@
 | Live journal | `backend/persistence/live_journal.py` | SQLite connect, schema migration, capital and order views | `Journal`, `LIVE_DB` |
 | Funding and policy | `backend/risk/funding.py`, `backend/risk/policy.py` | Cash evidence, limits and MIS risk assessment | `verified_cash`, `Policy`, `mis_risk` |
 | Dashboard features | `dashboard/src/features/` | PAPER, live trading, research and report contracts | `PaperSessionSetup`, `LiveExecutionTest`, `StrategyIntelligence`, `HistoricalData` |
+| Offline utilities | `scripts/diagnostics/trace_historical_candles.py`, `scripts/utilities/overnight_demo.py` | Trace supplied candles and replay a synthetic demo | `main` |
+| Dependency regression | `tests/architecture/test_boundaries.py` | Imports and path compatibility | `ArchitectureTests` |

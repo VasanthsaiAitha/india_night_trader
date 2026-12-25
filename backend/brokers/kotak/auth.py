@@ -3,7 +3,7 @@
 import os
 
 from backend.brokers.kotak.client import KotakGateway, LiveCheckError
-from backend.brokers.kotak.quotes import local_credential, secret
+from backend.brokers.kotak.credentials import local_credential, secret
 
 
 def authenticate(totp=None):
