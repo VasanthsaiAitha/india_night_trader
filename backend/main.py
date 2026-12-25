@@ -38,7 +38,11 @@ async def lifespan(app):
         raise ValueError("Set all three NIGHT_TRADER_SESSION paths to enable paper controls.")
     app.state.paper_session = PaperSession(*(Path(value).resolve() for value in values)) if all(values) else None
     app.state.dashboard_kotak = DashboardKotak(live_journal(), LIVE_POLICY)
-    app.state.research_journal = ResearchJournal()
+    research_root = os.environ.get("NIGHT_TRADER_RESEARCH_ROOT")
+    app.state.research_journal = (
+        ResearchJournal(Path(research_root) / "research.sqlite3")
+        if research_root else ResearchJournal()
+    )
     app.state.dashboard_paper = DashboardPaper(
         CONTROL_ROOT, Journal(CONTROL_ROOT / "settings.sqlite3"),
         app.state.dashboard_kotak.paper_quotes,

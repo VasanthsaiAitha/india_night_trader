@@ -10,6 +10,7 @@ const dashboard = 'http://127.0.0.1:15173';
 export default defineConfig({
   testDir: './e2e',
   workers: 2,
+  metadata: { researchRoot: join(testState, 'research') },
   outputDir: './test-results/playwright',
   use: {
     baseURL: dashboard,
@@ -23,6 +24,7 @@ export default defineConfig({
       env: {
         NIGHT_TRADER_REPORT: reportPath,
         NIGHT_TRADER_DASHBOARD_ROOT: join(testState, 'dashboard'),
+        NIGHT_TRADER_RESEARCH_ROOT: join(testState, 'research'),
         NIGHT_TRADER_LIVE_ROOT: join(testState, 'broker'),
         NIGHT_TRADER_ENABLE_LIVE_TEST: '',
       },

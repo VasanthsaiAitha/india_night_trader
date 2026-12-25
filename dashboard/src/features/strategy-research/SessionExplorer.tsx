@@ -47,6 +47,7 @@ export function SessionExplorer({
   const [downloadMessage, setDownloadMessage] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportVersion, setExportVersion] = useState(0);
+  const selectedDetail = detail?.session_id === effectiveSessionId ? detail : undefined;
 
   useEffect(() => {
     if (!effectiveSessionId) {
@@ -195,34 +196,34 @@ export function SessionExplorer({
       {effectiveSessionId && (
         <Card title="Selected session detail and morning report">
           {detailError && <p role="alert">{detailError}</p>}
-          {!detail && !detailError && <p role="status">Loading selected session…</p>}
-          {detail && <>
+          {!selectedDetail && !detailError && <p role="status">Loading selected session…</p>}
+          {selectedDetail && <>
             <p className="research-status-line">
-              Session <code>{detail.session_id}</code> ·
-              {' '}Classification: <strong>{classificationLabels[detail.classification] ?? detail.classification}</strong> ·
-              {' '}Completion: <strong className={detail.completion_status === 'complete' ? 'pnl-profit' : 'research-warning'}>
-                {detail.completion_status}
+              Session <code>{selectedDetail.session_id}</code> ·
+              {' '}Classification: <strong>{classificationLabels[selectedDetail.classification] ?? selectedDetail.classification}</strong> ·
+              {' '}Completion: <strong className={selectedDetail.completion_status === 'complete' ? 'pnl-profit' : 'research-warning'}>
+                {selectedDetail.completion_status}
               </strong>
-              {detail.is_incomplete ? ' — incomplete session evidence' : ''}
+              {selectedDetail.is_incomplete ? ' — incomplete session evidence' : ''}
             </p>
             <p className="research-muted">
-              Evaluation mode: {detail.evaluation_mode ?? 'Unavailable'} ·
-              Signal mode: {detail.signal_mode ?? 'Unavailable'} ·
-              Data label: {detail.data_label ?? 'Unavailable'} ·
-              Outcome: {detail.outcome_status ?? 'Unavailable'} — {detail.outcome_detail ?? ''}
+              Evaluation mode: {selectedDetail.evaluation_mode ?? 'Unavailable'} ·
+              Signal mode: {selectedDetail.signal_mode ?? 'Unavailable'} ·
+              Data label: {selectedDetail.data_label ?? 'Unavailable'} ·
+              Outcome: {selectedDetail.outcome_status ?? 'Unavailable'} — {selectedDetail.outcome_detail ?? ''}
             </p>
             <p className="research-muted">
-              Provenance source: {detail.source} ·
-              Report SHA-256: <code>{detail.report_sha256}</code> ·
-              First recorded: <TimeText value={detail.first_recorded_at} /> ·
-              Last recorded: <TimeText value={detail.recorded_at} />
+              Provenance source: {selectedDetail.source} ·
+              Report SHA-256: <code>{selectedDetail.report_sha256}</code> ·
+              First recorded: <TimeText value={selectedDetail.first_recorded_at} /> ·
+              Last recorded: <TimeText value={selectedDetail.recorded_at} />
             </p>
-            {(detail.portfolios?.length ?? 0) > 0 && (
+            {(selectedDetail.portfolios?.length ?? 0) > 0 && (
               <DataTable columns={[
                 'Portfolio', 'Starting capital', 'Cash', 'Equity', 'Realized P&L',
                 'Unrealized P&L', 'Charges', 'Closed trades', 'Open positions',
               ]}>
-                {detail.portfolios?.map(portfolio => (
+                {selectedDetail.portfolios?.map(portfolio => (
                   <tr key={portfolio.strategy}>
                     <td><strong>{STRATEGY_LABELS[portfolio.strategy] ?? portfolio.strategy}</strong></td>
                     <td>{inr(portfolio.starting_capital_inr)}</td>
@@ -237,9 +238,9 @@ export function SessionExplorer({
                 ))}
               </DataTable>
             )}
-            {(detail.rejections_summary?.total ?? 0) > 0 && <p className="research-muted">
-              Recorded rejections: {detail.rejections_summary?.total} ·
-              {' '}by category: {Object.entries(detail.rejections_summary?.by_category ?? {})
+            {(selectedDetail.rejections_summary?.total ?? 0) > 0 && <p className="research-muted">
+              Recorded rejections: {selectedDetail.rejections_summary?.total} ·
+              {' '}by category: {Object.entries(selectedDetail.rejections_summary?.by_category ?? {})
                 .map(([category, count]) => `${category} (${count})`).join(', ') || 'none'}
             </p>}
 
@@ -288,9 +289,9 @@ export function SessionExplorer({
                 </DataTable>
               </div>
             ) : <p>No morning report exports have been saved for this session yet.</p>}
-            {detail.provenance && Object.keys(detail.provenance).length > 0 && (
+            {selectedDetail.provenance && Object.keys(selectedDetail.provenance).length > 0 && (
               <p className="research-muted">
-                Provenance: {Object.entries(detail.provenance)
+                Provenance: {Object.entries(selectedDetail.provenance)
                   .map(([key, value]) => `${key}: ${text(value)}`).join(' · ')}
               </p>
             )}
