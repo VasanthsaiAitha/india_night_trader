@@ -115,4 +115,4 @@ For the Kotak authentication task, the measured initial selection is 5,988 chara
 
 ## Next development task
 
-Reconcile the separate independent PAPER evaluation changes with the relocated strategy bridge, then run its isolated configuration, bridge and controller tests. The [roadmap](../ROADMAP.md) records remaining trading verification separately.
+Wire independent PAPER evaluation into the controller and verify its per-strategy books. The relocated bridge already validates evaluation modes and provides shared reporting. The [roadmap](../ROADMAP.md) records remaining trading verification separately.

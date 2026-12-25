@@ -62,9 +62,12 @@ DEFAULT_SLIPPAGE_BPS = 5
 DEFAULT_STRATEGIES = ("opening_range", "momentum", "vwap")
 DEFAULT_SIGNAL_MODE = "historical"
 SIGNAL_MODES = ("historical", "live")
+DEFAULT_EVALUATION_MODE = "shared"
+EVALUATION_MODES = ("shared", "independent")
 MAX_LIVE_SYMBOLS = 20
 STRATEGY_CONFIG_FIELDS = {
     "enabled", "strategies", "max_concurrent_positions", "signal_mode", "live_symbols",
+    "evaluation_mode",
 }
 
 
@@ -105,6 +108,12 @@ def validate_strategy_config(value) -> dict:
     cached minute sessions from the latest permitted completed date.
     ``live`` is an explicit prospective PAPER-validation mode evaluating
     today's live read-only minute bars without writing historical rows.
+
+    ``evaluation_mode`` defaults to ``shared``: all strategies share one
+    simulated cash/position book and its limits. ``independent`` gives each
+    selected strategy its own isolated PAPER sleeve with the configured
+    starting capital and risk limits, so one strategy's positions cannot
+    consume another strategy's limits.
     """
     if value is None:
         return {
@@ -112,6 +121,7 @@ def validate_strategy_config(value) -> dict:
             "strategies": list(DEFAULT_STRATEGIES),
             "max_concurrent_positions": DEFAULT_MAX_CONCURRENT_POSITIONS,
             "signal_mode": DEFAULT_SIGNAL_MODE,
+            "evaluation_mode": DEFAULT_EVALUATION_MODE,
         }
     if not isinstance(value, dict):
         raise ValueError("strategy must be an object")
@@ -137,6 +147,11 @@ def validate_strategy_config(value) -> dict:
     signal_mode = value.get("signal_mode", DEFAULT_SIGNAL_MODE)
     if signal_mode not in SIGNAL_MODES:
         raise ValueError(f"strategy.signal_mode must be one of {list(SIGNAL_MODES)}")
+    evaluation_mode = value.get("evaluation_mode", DEFAULT_EVALUATION_MODE)
+    if evaluation_mode not in EVALUATION_MODES:
+        raise ValueError(
+            f"strategy.evaluation_mode must be one of {list(EVALUATION_MODES)}"
+        )
     live_symbols = value.get("live_symbols", [])
     if live_symbols is None:
         live_symbols = []
@@ -160,6 +175,7 @@ def validate_strategy_config(value) -> dict:
         "strategies": cleaned,
         "max_concurrent_positions": concurrent,
         "signal_mode": signal_mode,
+        "evaluation_mode": evaluation_mode,
     }
     if cleaned_symbols:
         cleaned_config["live_symbols"] = cleaned_symbols
@@ -387,6 +403,77 @@ class ClosedPaperTrade:
     @property
     def net_pnl_paise(self) -> int:
         return self.gross_pnl_paise - self.total_fees_paise
+
+
+def summarize_closed_trades(
+    trades: Sequence[ClosedPaperTrade],
+    *,
+    as_of: date,
+    open_positions: int,
+    fees_paid_paise: int,
+    realized_pnl_paise: int,
+) -> dict:
+    """Build the shared performance report shape for one or several sleeves."""
+    rows = list(trades)
+
+    def summarize(items: list[ClosedPaperTrade]) -> dict:
+        total = len(items)
+        winning = sum(1 for t in items if t.net_pnl_paise > 0)
+        losing = sum(1 for t in items if t.net_pnl_paise < 0)
+        gross = sum(t.gross_pnl_paise for t in items)
+        fees = sum(t.total_fees_paise for t in items)
+        net = gross - fees
+        wins = [t.net_pnl_paise for t in items if t.net_pnl_paise > 0]
+        losses = [t.net_pnl_paise for t in items if t.net_pnl_paise < 0]
+        profit_factor = None
+        if losses:
+            profit_factor = round(
+                (sum(wins) / abs(sum(losses))) if abs(sum(losses)) else None, 4
+            ) if sum(wins) else 0.0
+        return {
+            "trades": total,
+            "winning": winning,
+            "losing": losing,
+            "win_rate": round(winning / total, 4) if total else 0,
+            "gross_pnl_inr": round(gross / 100.0, 2),
+            "fees_inr": round(fees / 100.0, 2),
+            "net_pnl_inr": round(net / 100.0, 2),
+            "average_win_inr": round(sum(wins) / len(wins) / 100.0, 2) if wins else 0,
+            "average_loss_inr": round(sum(losses) / len(losses) / 100.0, 2) if losses else 0,
+            "profit_factor": profit_factor,
+        }
+
+    overall = summarize(rows)
+    by_strategy: dict[str, list[ClosedPaperTrade]] = {}
+    for trade in rows:
+        by_strategy.setdefault(trade.strategy, []).append(trade)
+    strategy_stats = {name: summarize(items) for name, items in sorted(by_strategy.items())}
+    exit_reasons: dict[str, int] = {}
+    for trade in rows:
+        exit_reasons[trade.exit_reason] = exit_reasons.get(trade.exit_reason, 0) + 1
+    wins = [t.net_pnl_paise for t in rows if t.net_pnl_paise > 0]
+    losses = [t.net_pnl_paise for t in rows if t.net_pnl_paise < 0]
+    profit_factor = None
+    if losses:
+        profit_factor = round(sum(wins) / abs(sum(losses)), 4) if sum(wins) else 0.0
+    return {
+        "as_of": as_of.isoformat(),
+        "total_trades": overall["trades"],
+        "winning_trades": overall["winning"],
+        "losing_trades": overall["losing"],
+        "win_rate": overall["win_rate"],
+        "gross_pnl_inr": overall["gross_pnl_inr"],
+        "fees_inr": overall["fees_inr"],
+        "net_pnl_inr": overall["net_pnl_inr"],
+        "average_win_inr": overall["average_win_inr"],
+        "average_loss_inr": overall["average_loss_inr"],
+        "profit_factor": profit_factor,
+        "by_strategy": strategy_stats,
+        "exit_reasons": exit_reasons,
+        "open_positions": int(open_positions),
+        "fees_paid_inr": round(fees_paid_paise / 100.0, 2),
+        "realized_pnl_inr": round(realized_pnl_paise / 100.0, 2),
+    }
 
 
 class StrategySignalFeed:
@@ -1388,67 +1475,14 @@ class DecisionEngine:
         }
 
     def performance_report(self, as_of: Optional[date] = None) -> dict:
-        trades = list(self.closed_trades)
         report_day = as_of or self.session_date or current_trading_date()
-
-        def summarize(rows: list[ClosedPaperTrade]) -> dict:
-            total = len(rows)
-            winning = sum(1 for t in rows if t.net_pnl_paise > 0)
-            losing = sum(1 for t in rows if t.net_pnl_paise < 0)
-            gross = sum(t.gross_pnl_paise for t in rows)
-            fees = sum(t.total_fees_paise for t in rows)
-            net = gross - fees
-            wins = [t.net_pnl_paise for t in rows if t.net_pnl_paise > 0]
-            losses = [t.net_pnl_paise for t in rows if t.net_pnl_paise < 0]
-            profit_factor = None
-            if losses:
-                profit_factor = round(
-                    (sum(wins) / abs(sum(losses))) if abs(sum(losses)) else None, 4
-                ) if sum(wins) else 0.0
-            return {
-                "trades": total,
-                "winning": winning,
-                "losing": losing,
-                "win_rate": round(winning / total, 4) if total else 0,
-                "gross_pnl_inr": round(gross / 100.0, 2),
-                "fees_inr": round(fees / 100.0, 2),
-                "net_pnl_inr": round(net / 100.0, 2),
-                "average_win_inr": round(sum(wins) / len(wins) / 100.0, 2) if wins else 0,
-                "average_loss_inr": round(sum(losses) / len(losses) / 100.0, 2) if losses else 0,
-                "profit_factor": profit_factor,
-            }
-
-        overall = summarize(trades)
-        by_strategy: dict[str, list[ClosedPaperTrade]] = {}
-        for trade in trades:
-            by_strategy.setdefault(trade.strategy, []).append(trade)
-        strategy_stats = {name: summarize(rows) for name, rows in sorted(by_strategy.items())}
-        exit_reasons: dict[str, int] = {}
-        for trade in trades:
-            exit_reasons[trade.exit_reason] = exit_reasons.get(trade.exit_reason, 0) + 1
-        wins = [t.net_pnl_paise for t in trades if t.net_pnl_paise > 0]
-        losses = [t.net_pnl_paise for t in trades if t.net_pnl_paise < 0]
-        profit_factor = None
-        if losses:
-            profit_factor = round(sum(wins) / abs(sum(losses)), 4) if sum(wins) else 0.0
-        return {
-            "as_of": report_day.isoformat(),
-            "total_trades": overall["trades"],
-            "winning_trades": overall["winning"],
-            "losing_trades": overall["losing"],
-            "win_rate": overall["win_rate"],
-            "gross_pnl_inr": overall["gross_pnl_inr"],
-            "fees_inr": overall["fees_inr"],
-            "net_pnl_inr": overall["net_pnl_inr"],
-            "average_win_inr": overall["average_win_inr"],
-            "average_loss_inr": overall["average_loss_inr"],
-            "profit_factor": profit_factor,
-            "by_strategy": strategy_stats,
-            "exit_reasons": exit_reasons,
-            "open_positions": len(self.open_positions),
-            "fees_paid_inr": round(self.fees_paid_paise / 100.0, 2),
-            "realized_pnl_inr": round(self.realized_pnl_paise / 100.0, 2),
-        }
+        return summarize_closed_trades(
+            self.closed_trades,
+            as_of=report_day,
+            open_positions=len(self.open_positions),
+            fees_paid_paise=self.fees_paid_paise,
+            realized_pnl_paise=self.realized_pnl_paise,
+        )
 
 
 class PaperStrategySession:

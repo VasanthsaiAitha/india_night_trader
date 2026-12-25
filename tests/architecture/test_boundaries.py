@@ -76,8 +76,10 @@ class ArchitectureTests(unittest.TestCase):
     def test_legacy_paths_and_entry_points(self):
         import live_execution
         import night_trader
+        import paper_strategy_bridge
         import report_api
         from backend.core.paths import ROOT as checkout
+        from backend.execution.paper import strategy_bridge
         from backend.execution.paper.engine import PaperEngine
         from backend.main import app
         from backend.market_data.cache import DEFAULT_CACHE_PATH
@@ -86,6 +88,7 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(checkout, ROOT)
         self.assertIs(report_api.app, app)
         self.assertIs(night_trader.PaperEngine, PaperEngine)
+        self.assertIs(paper_strategy_bridge, strategy_bridge)
         self.assertIs(live_execution.Journal, Journal)
         self.assertEqual(Journal().path, ROOT / "output/live-test/journal.sqlite3")
         self.assertEqual(DEFAULT_CACHE_PATH, ROOT / "output/market-data/historical_cache.sqlite3")

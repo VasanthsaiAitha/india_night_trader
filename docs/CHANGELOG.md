@@ -794,3 +794,4 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 ### PAPER evaluation preparation
 
 - Added evaluation-mode configuration validation and extracted shared performance reporting. The strategy controller still operates a shared book. All 62 targeted PAPER bridge and session tests passed.
+- Restored the legacy PAPER bridge import as an alias and moved evaluation configuration and shared performance reporting into the packaged implementation used by the controller.
