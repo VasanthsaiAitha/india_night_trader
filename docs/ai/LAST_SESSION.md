@@ -4,7 +4,7 @@ Phase 5 independent verification continued from `8a1ab5e` on `feature/strategy-r
 
 Baseline was 440 backend / 23 browser tests. Final was 445 backend / 24 browser tests, including one actual FastAPI and React research path. Four architecture checks and TypeScript/Vite also passed. The [independent review](../testing/phase-5-independent-review.md) records limitations, shared-mode comparison and timings. This work used only offline fixtures.
 
-Next milestone: durable, fail-closed open-position checkpoint recovery and a controlled restart that reconciles fills and risk counters. The branch is not ready to merge.
+Continued on the feature branch with `39f6772` (durable PAPER restart) `4aa315e` (partial quote batches and VWAP loss checks), and `3440b46` (interrupted checkpoint transaction rollback). Process termination, a fresh FastAPI lifespan, and accelerated close with and without quote recovery passed offline. A full synthetic shared day also matched `main`. Final verification passed 452 backend tests, 24 Playwright tests, four architecture checks and TypeScript/Vite. The [checkpoint design](../architecture/paper-checkpoint.md) documents the restart scope. The merge gate still includes browser-driven lifecycle, remaining financial metrics and long-duration evidence.
 
 <details>
 <summary>Prior implementation handoff</summary>

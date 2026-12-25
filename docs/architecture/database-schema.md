@@ -57,3 +57,7 @@ Coverage and ranking completeness remain based on actual returned candles rather
 ## External MIS exit reconciliation
 
 An imported external MIS exit uses a reserved local tag prefix, a unique broker order ID and the existing entry_order_key association. The sell and its broker fill are recorded in one transaction. A conflicting or already matched exit is not imported again.
+
+## Automated PAPER recovery database
+
+The strategy controller stores a single versioned checkpoint transaction in `strategy-checkpoint.sqlite3` inside the session output directory. The independent `strategy-owner.sqlite3` lease prevents more than one controller operating the directory. The existing research and supervised journal schemas remain separate. See [checkpoint recovery](paper-checkpoint.md).

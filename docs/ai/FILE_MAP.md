@@ -26,3 +26,5 @@
 | Offline utilities | `scripts/diagnostics/trace_historical_candles.py`, `scripts/utilities/overnight_demo.py` | Trace supplied candles and replay a synthetic demo | `main` |
 | Dependency regression | `tests/architecture/test_boundaries.py` | Imports and path compatibility | `ArchitectureTests` |
 | Real research browser regression | `dashboard/e2e/strategy-research-integration.spec.ts` | Compare synthetic controller-derived SQLite evidence with actual API and exports | `research_replay.py` fixture |
+
+| PAPER checkpoint recovery | `backend/execution/paper/checkpoint.py`, `tests/test_paper_checkpoint.py` | Durable books, risk counters, process ownership and restart | `PaperCheckpoint`, `save_books`, `restore_books` |

@@ -78,4 +78,10 @@ HTML attachments.
 - Independent-mode live-market verification and browser verification against
   the real backend have been exercised for recorded-session views and exports using a synthetic controller run. Browser-driven lifecycle and live-market coverage remain pending.
 
-For isolated testing, set `NIGHT_TRADER_RESEARCH_ROOT` to a disposable directory. A restart over unresolved simulated positions preserves the previous report and blocks startup. Review that report and retain its evidence before creating a separate setup.
+## Recover a running PAPER setup
+
+Use the same saved configuration and output directory. After restarting the dashboard backend on the same India trading date and before scheduled close, select **Start session** in the existing PAPER controls. The controller restores the saved portfolio state and keeps entries paused. The normal stop, target and cutoff checks use newly accepted quotes. Review the restored positions and limits before selecting **Resume entries**.
+
+A legacy open report without a checkpoint, an invalid checkpoint, changed configuration or overnight open exposure requires review of the preserved evidence. Recovery does not run past the configured close. The dated full-day launcher retains its original launch window.
+
+For isolated testing, set `NIGHT_TRADER_RESEARCH_ROOT` to a disposable directory. See [checkpoint recovery](../architecture/paper-checkpoint.md).

@@ -1,5 +1,9 @@
 # Test results
 
+## Phase 5 PAPER restart verification
+
+Final backend discovery passed 452 tests in 113.237 seconds. The four architecture checks, TypeScript/Vite and 24 Playwright cases passed. The recovery tests covered a worker kill with open independent positions, an interrupted SQLite transaction, a fresh FastAPI lifespan with shared positions and two synthetic market closes. See [Phase 5 findings and outstanding checks](phase-5-independent-review.md).
+
 ## Phase 5 independent verification
 
 445 backend tests and 24 Edge/Playwright tests passed. Four architecture checks and the TypeScript/Vite build passed. See the [independent review](phase-5-independent-review.md) for baseline comparison, elapsed times, real-backend evidence and the merge gate.

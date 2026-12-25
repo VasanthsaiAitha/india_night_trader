@@ -15,3 +15,5 @@ See the [dependency diagram and migration map](../architecture/modular-monolith-
 
 Keep HTTP imports out of domain code. Keep broker authentication, broker write adapters and supervised execution out of PAPER and strategy imports. The architecture suite enforces the critical dependencies and legacy entry-point identity. Review changes touching authorization, verified cash, calendar, holdout, or storage paths.
 - The real-browser research fixture seeds the PAPER controller from synthetic candles. The React dashboard reads the real FastAPI research routes and isolated SQLite journal.
+
+The PAPER controller owns checkpoint writes. Recovery state and the owner lease live in the session output directory independently of research history and supervised execution.

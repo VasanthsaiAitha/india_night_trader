@@ -68,3 +68,5 @@ See live execution for the dashboard MIS confirmation order and broker IP check.
 The strategy integration guide records the PAPER controller, data boundary and reporting design.
 - [Modular monolith refactor](modular-monolith.md)
 - [Directory and file migration report](modular-monolith-migration.md)
+
+- [Automated PAPER checkpoint and recovery](paper-checkpoint.md)

@@ -810,3 +810,8 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 ### Phase 5 independent verification
 
 - Added completed-minute filtering, serialized research report dedupe, corrected export metadata, isolated research test paths, and verified real research reads and downloads in Edge.
+
+### Phase 5 PAPER restart recovery
+
+- Added same-day durable SQLite checkpoints for shared and independent automated PAPER portfolios. Restart restores fills, positions, money and limits. It pauses entries and ignores replayed quotes while permitting verified exits.
+- Retained unambiguous quotes from partial read-only batches so a missing symbol does not discard valid exit data for another portfolio. Duplicated responses invalidate the affected symbol.

@@ -6,4 +6,4 @@
 - Contract-note charges, some broker lifecycle cases and broader historical coverage remain pending. See [project status](../PROJECT_STATUS.md).
 - The managed broker dashboard has a pre-existing error handler that references `sqlite3.Error` without importing `sqlite3`. The refactor preserves that source behavior. This was identified by static inspection.
 - See the [baseline audit](../architecture/modular-monolith.md) for local test environment observations.
-- Independent PAPER cannot yet restore open portfolios across a worker restart. See the [Phase 5 review](../testing/phase-5-independent-review.md).
+- PAPER recovery requires a valid same-date checkpoint, the original configuration and a session still before its configured close. Legacy reports and overnight positions require manual review. See the [Phase 5 review](../testing/phase-5-independent-review.md).
