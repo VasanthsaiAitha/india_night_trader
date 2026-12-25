@@ -1059,10 +1059,13 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
   await expect(analyticsRegion).toContainText(
     'Closed round trips are the unit of realized performance; entry and exit fees are counted once.',
   );
-  const analyticsOrbRow = analyticsRegion.locator('tr', { hasText: 'Opening range (ORB)' });
+  const performanceTable = analyticsRegion.getByRole('table').filter({
+    has: page.getByRole('columnheader', { name: 'Win rate', exact: true }),
+  });
+  const analyticsOrbRow = performanceTable.locator('tr', { hasText: 'Opening range (ORB)' });
   await expect(analyticsOrbRow).toContainText('100.0%');
   await expect(analyticsOrbRow).toContainText('97.80');
-  await expect(analyticsRegion.locator('tr', { hasText: 'VWAP reversion' }))
+  await expect(performanceTable.locator('tr', { hasText: 'VWAP reversion' }))
     .toContainText('Insufficient evidence (none)');
 
   // 5. Trade explorer: filters round-trip through the API and reset.
