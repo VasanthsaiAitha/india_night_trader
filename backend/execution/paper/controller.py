@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -48,6 +49,7 @@ from backend.market_data.live_feed import (
 from backend.market_data.cache import HistoricalCache, SESSION_CLOSE
 from backend.core.file_io import atomic_write, canonical
 from backend.core.paths import ROOT
+from backend.execution.paper.checkpoint import PaperCheckpoint, restore_books, save_books
 from backend.execution.paper.configuration import clock as parse_time, validate_config
 from backend.execution.paper.independent import resolve_portfolios
 from backend.execution.paper.independent_session import IndependentPaperSession
@@ -72,6 +74,15 @@ UTC = timezone.utc
 MAX_SESSION_CANDIDATES = 20
 MAX_REPORTED_REJECTED = 100
 MAX_REJECTIONS = 200
+_RECOVERY_EVIDENCE = (
+    "_events", "_rejections", "_curve", "_portfolio_curve", "_observed_signals",
+    "_live_bars_seen", "_live_symbol_evidence", "_strategy_observations",
+    "_live_bars_observed", "_last_at", "_last_quote_ok_at", "_quote_source",
+)
+
+
+def config_hash(config) -> str:
+    return hashlib.sha256(canonical(config).encode()).hexdigest()
 
 
 def _money_paise(value) -> int:
@@ -170,12 +181,15 @@ class StrategyPaperSessionController:
         self.feed = Path(feed)
         self.output = Path(output)
         self.research_journal = research_journal
+        self.checkpoint = PaperCheckpoint(self.output)
+        self._recovery = None
         self.pause_file = self.output / "PAUSE_ENTRIES"
         self.report = self.output / "report.json"
         self.html_report = self.output / "report.html"
         managed_files = {
             self.output, self.report, self.html_report,
             self.output / "state.sqlite3", self.pause_file,
+            self.checkpoint.path, self.checkpoint.owner_path,
         }
         if self.config in managed_files or self.feed in managed_files:
             raise ValueError("Choose a separate session output directory for the configured input files.")
@@ -256,123 +270,174 @@ class StrategyPaperSessionController:
                 }
             return result
 
+    def _load_checkpoint(self, config, now):
+        try:
+            saved = self.checkpoint.read()
+            if saved is not None:
+                day = datetime.fromisoformat(saved["started_at"]).astimezone(IST).date()
+                has_positions = any(book["positions"] for book in saved["books"].values())
+                if day == now.date():
+                    if saved["config_hash"] != config_hash(config):
+                        raise SessionConflict("PAPER recovery requires the original session configuration.")
+                    return saved
+                if has_positions:
+                    raise SessionConflict("The PAPER checkpoint contains unresolved positions from a previous date.")
+                if day > now.date():
+                    raise SessionConflict("The PAPER checkpoint is dated after today's session.")
+                return None
+            if self.report.is_file():
+                previous = json.loads(self.report.read_bytes())
+                positions = previous["state"]["positions"]
+                if not isinstance(positions, dict) or positions:
+                    raise SessionConflict(
+                        "The previous PAPER report contains unresolved positions without a recovery checkpoint."
+                    )
+                if (previous.get("fills") and
+                        previous.get("strategy", {}).get("session_date") == now.date().isoformat()):
+                    raise SessionConflict("The previous PAPER session has fills but no recovery checkpoint.")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+            raise SessionConflict("The previous PAPER report or checkpoint could not be verified.") from None
+        return None
+
     def start(self):
         with self.lock:
             if self.worker is not None and self.worker.is_alive():
                 raise SessionConflict("A paper session is already running or stopping.")
-            if self.report.is_file():
-                try:
-                    previous = json.loads(self.report.read_bytes())
-                    positions = previous["state"]["positions"]
-                except (OSError, ValueError, KeyError, TypeError):
-                    raise SessionConflict("The previous PAPER report could not be verified.") from None
-                if not isinstance(positions, dict) or positions:
-                    raise SessionConflict(
-                        "The previous PAPER report contains unresolved positions. "
-                        "Save a new setup to start a separate session and preserve that report."
-                    )
-            config = validate_config(json.loads(self.config.read_bytes()))
-            if not strategy_enabled(config):
-                raise SessionConflict(
-                    "Enable strategy signals before starting an automated strategy paper session."
-                )
-            strategy = validate_strategy_config(config.get("strategy"))
-            now = self._now()
-            session = config["sessions"].get(now.date().isoformat())
-            close_cutoff = min(parse_time(session["close"]), SESSION_CLOSE) if session else None
-            if session is None or now.time() >= close_cutoff:
-                raise SessionConflict(
-                    "The config has no upcoming or open session for today's India date."
-                )
-            self.output.mkdir(parents=True, exist_ok=True)
-            self.pause_file.unlink(missing_ok=True)
-            self.stop_event = Event()
-            self.state, self.error = "running", None
-            self._config = config
-            self._scan = None
-            self._scan_error = None
-            self._events = []
-            self._rejections = []
-            self._seen_events = set()
-            self._curve = []
-            self._paused_logged = False
-            self._last_at = None
-            self._last_health = "Strategy session starting; running point-in-time ranking and signal scan."
-            self._last_quotes = {}
-            self._session = None
-            self._run_started_at = now
-            self._signal_mode = strategy["signal_mode"]
-            self._quote_source = "unset"
-            self._instruments = {}
-            self._live_provider = None
-            self._observed_signals = {}
-            self._evaluated_strategies = set()
-            self._live_bars_seen = {}
-            self._last_quote_ok_at = None
-            self._live_symbol_evidence = {}
-            self._strategy_observations = {}
-            self._live_bars_observed = 0
-            evaluation_mode = strategy["evaluation_mode"]
-            self._evaluation_mode = evaluation_mode
-            self._portfolio_settings = dict(strategy.get("portfolios") or {})
-            self._portfolio_curve = {}
-            session_seed = {
-                "config_hash": hashlib.sha256(canonical(config).encode()).hexdigest(),
-                "started_at": now.astimezone(UTC).isoformat(),
-                "output": str(self.output),
-                "evaluation_mode": evaluation_mode,
-            }
-            self._session_id = "sess-" + hashlib.sha256(
-                canonical(session_seed).encode()
-            ).hexdigest()[:24]
-            if evaluation_mode == "independent":
-                resolved_settings = resolve_portfolios(
-                    strategy["strategies"], strategy.get("portfolios")
-                )
-                allocated = sum(
-                    settings.starting_capital_paise()
-                    for settings in resolved_settings.values()
-                )
-                portfolio_config = {
-                    name: settings.to_dict()
-                    for name, settings in resolved_settings.items()
-                }
-            else:
-                allocated = _money_paise(config["starting_cash_inr"])
-                portfolio_config = {}
-            live_mode = strategy["signal_mode"] == "live"
-            self._snapshot = {
-                "capital": {
-                    "allocated": allocated, "reserved": 0,
-                    "deployed": 0, "remaining": allocated,
-                },
-                "strategy": {
-                    "signal_as_of": None,
-                    "session_date": now.date().isoformat(),
-                    "signal_mode": strategy["signal_mode"],
-                    "evaluation_mode": evaluation_mode,
-                    "data_source": "live_read_only" if live_mode else "historical_cache",
-                    "quote_source": "unset",
-                    "strategies": strategy["strategies"],
-                    "scan": None,
-                    "performance": None,
-                    "portfolios": None,
-                    "portfolio_settings": portfolio_config,
-                    "verification": None,
-                    "rejections_count": 0,
-                    "outcome": {
-                        "status": "running",
-                        "detail": "Strategy session starting.",
-                    },
-                },
-            }
-            self.worker = Thread(target=self._run, name="strategy-paper-session", daemon=True)
             try:
-                self.worker.start()
-            except RuntimeError:
-                self.state, self.error = "failed", "Could not start the strategy paper session."
+                lease = self.checkpoint.acquire()
+            except (OSError, sqlite3.Error):
+                raise SessionConflict("The PAPER workspace is in use or its recovery store is unavailable.") from None
+            try:
+                self._start(lease)
+            except BaseException:
+                lease.close()
                 raise
             return self.status()
+
+    def _start(self, lease):
+        config = validate_config(json.loads(self.config.read_bytes()))
+        if not strategy_enabled(config):
+            raise SessionConflict(
+                "Enable strategy signals before starting an automated strategy paper session."
+            )
+        strategy = validate_strategy_config(config.get("strategy"))
+        now = self._now()
+        session = config["sessions"].get(now.date().isoformat())
+        close_cutoff = min(parse_time(session["close"]), SESSION_CLOSE) if session else None
+        if session is None or now.time() >= close_cutoff:
+            raise SessionConflict(
+                "The config has no upcoming or open session for today's India date."
+            )
+        self._recovery = self._load_checkpoint(config, now)
+        if self._recovery is None:
+            self.pause_file.unlink(missing_ok=True)
+        else:
+            atomic_write(self.pause_file, "")
+        self.stop_event = Event()
+        self.state, self.error = "running", None
+        self._config = config
+        self._scan = None
+        self._scan_error = None
+        self._events = []
+        self._rejections = []
+        self._seen_events = set()
+        self._curve = []
+        self._paused_logged = False
+        self._last_at = None
+        self._last_health = "Strategy session starting; running point-in-time ranking and signal scan."
+        self._last_quotes = {}
+        self._quote_watermarks = {}
+        self._recovery_watermarks = {}
+        self._session = None
+        self._run_started_at = now
+        self._signal_mode = strategy["signal_mode"]
+        self._quote_source = "unset"
+        self._instruments = {}
+        self._live_provider = None
+        self._observed_signals = {}
+        self._evaluated_strategies = set()
+        self._live_bars_seen = {}
+        self._last_quote_ok_at = None
+        self._live_symbol_evidence = {}
+        self._strategy_observations = {}
+        self._live_bars_observed = 0
+        evaluation_mode = strategy["evaluation_mode"]
+        self._evaluation_mode = evaluation_mode
+        self._portfolio_settings = dict(strategy.get("portfolios") or {})
+        self._portfolio_curve = {}
+        session_seed = {
+            "config_hash": config_hash(config),
+            "started_at": now.astimezone(UTC).isoformat(),
+            "output": str(self.output),
+            "evaluation_mode": evaluation_mode,
+        }
+        self._session_id = "sess-" + hashlib.sha256(
+            canonical(session_seed).encode()
+        ).hexdigest()[:24]
+        if self._recovery is not None:
+            self._session_id = self._recovery["session_id"]
+            self._run_started_at = datetime.fromisoformat(self._recovery["started_at"])
+        if evaluation_mode == "independent":
+            resolved_settings = resolve_portfolios(
+                strategy["strategies"], strategy.get("portfolios")
+            )
+            allocated = sum(
+                settings.starting_capital_paise()
+                for settings in resolved_settings.values()
+            )
+            portfolio_config = {
+                name: settings.to_dict()
+                for name, settings in resolved_settings.items()
+            }
+        else:
+            allocated = _money_paise(config["starting_cash_inr"])
+            portfolio_config = {}
+        live_mode = strategy["signal_mode"] == "live"
+        self._snapshot = {
+            "capital": {
+                "allocated": allocated, "reserved": 0,
+                "deployed": 0, "remaining": allocated,
+            },
+            "strategy": {
+                "signal_as_of": None,
+                "session_date": now.date().isoformat(),
+                "signal_mode": strategy["signal_mode"],
+                "evaluation_mode": evaluation_mode,
+                "data_source": "live_read_only" if live_mode else "historical_cache",
+                "quote_source": "unset",
+                "strategies": strategy["strategies"],
+                "scan": None,
+                "performance": None,
+                "portfolios": None,
+                "portfolio_settings": portfolio_config,
+                "verification": None,
+                "rejections_count": 0,
+                "outcome": {
+                    "status": "running",
+                    "detail": "Strategy session starting.",
+                },
+            },
+        }
+        if self._recovery is not None:
+            saved_books = self._recovery["books"].values()
+            reserved = sum(sum(book["daily_reserved_paise"].values()) for book in saved_books)
+            self._snapshot["capital"].update(
+                deployed=reserved,
+                remaining=sum(book["cash_paise"] for book in saved_books),
+            )
+            self._snapshot["strategy"]["session_id"] = self._session_id
+        self.worker = Thread(target=self._run_owned, args=(lease,), name="strategy-paper-session", daemon=True)
+        try:
+            self.worker.start()
+        except RuntimeError:
+            self.state, self.error = "failed", "Could not start the strategy paper session."
+            raise
+
+    def _run_owned(self, lease):
+        try:
+            self._run()
+        finally:
+            lease.close()
 
     def set_paused(self, paused):
         with self.lock:
@@ -650,6 +715,41 @@ class StrategyPaperSessionController:
             "equity_curve": [dict(point) for point in equity_curve],
         }
 
+    def _save_checkpoint(self, session, config):
+        self.checkpoint.write({
+            "session_id": self._session_id,
+            "started_at": self._run_started_at.isoformat(),
+            "config_hash": config_hash(config),
+            "signal_date": session.as_of.isoformat(),
+            "books": save_books(session),
+            "scan": self._scan,
+            "scan_generation": session._scan_generation,
+            "evaluated": sorted(session._evaluated_signals),
+            "quote_watermarks": self._quote_watermarks,
+            "evidence": {key: getattr(self, key) for key in _RECOVERY_EVIDENCE},
+        })
+
+    def _restore_checkpoint(self, session, saved, live_mode):
+        if saved["signal_date"] != session.as_of.isoformat():
+            raise ValueError("PAPER checkpoint signal date does not match the session.")
+        restore_books(session, saved["books"])
+        for key in _RECOVERY_EVIDENCE:
+            setattr(self, key, saved["evidence"][key])
+        self._scan = saved["scan"]
+        self._quote_watermarks = dict(saved["quote_watermarks"])
+        self._recovery_watermarks = dict(self._quote_watermarks)
+        session._scan_generation = saved["scan_generation"]
+        if not live_mode:
+            session.last_scan = self._scan
+            session._evaluated_signals = {tuple(key) for key in saved["evaluated"]}
+        else:
+            for book in session.books_view().values():
+                for position in book.open_positions.values():
+                    # For quote lookup only. The signal feed retains its dated universe.
+                    self._instruments.setdefault(position.token, {
+                        "symbol": position.symbol, "token": position.token,
+                    })
+
     def _persist_report(self, data: dict):
         if self.research_journal is None:
             return
@@ -865,6 +965,7 @@ class StrategyPaperSessionController:
                 "strategy": strategy_extension,
             }
         self.output.mkdir(parents=True, exist_ok=True)
+        self._save_checkpoint(session, config)
         publish_paper_report(data, self.report, self.html_report)
         self._persist_report(data)
         with self.lock:
@@ -1225,8 +1326,19 @@ class StrategyPaperSessionController:
                     live_candles=provider.minute_candles if provider is not None else None,
                     live_symbols=strategy_cfg.get("live_symbols") or [],
                 )
+            if self._recovery is not None:
+                self._restore_checkpoint(session, self._recovery, live_mode)
+                last_live_scan_at = now_first
+                if self._last_quote_ok_at:
+                    last_quote_ok_at = datetime.fromisoformat(self._last_quote_ok_at)
+                    quote_needed_ever = True
+                last_health = "PAPER checkpoint restored. New entries are paused."
+                self._last_health = last_health
+                self._event(now_first, "STRATEGY", "", last_health)
             self._session = session
-            if live_mode:
+            if self._recovery is not None:
+                self._write_report(session, config, today, ("running", last_health), self._last_at, last_health)
+            elif live_mode:
                 watchlist = strategy_cfg.get("live_symbols") or []
                 selection = (
                     f"live watchlist {', '.join(watchlist)}" if watchlist
@@ -1252,7 +1364,8 @@ class StrategyPaperSessionController:
                     f"{signal_date.isoformat()} using {', '.join(strategy_cfg['strategies'])}. "
                     f"Execution date {today.isoformat()}.{allocation_note}",
                 )
-            if scan_error:
+            continuing_scan = self._recovery is not None and (live_mode or self._scan is not None)
+            if not continuing_scan and scan_error:
                 self._event(now_first, "BLOCK", "", scan_error, once=("scan_error", scan_error))
                 self._add_rejection(scan_error)
                 last_health = scan_error
@@ -1262,7 +1375,7 @@ class StrategyPaperSessionController:
                     session, config, today, ("running", "Strategy scan unavailable."),
                     self._last_at, last_health,
                 )
-            else:
+            elif not continuing_scan:
                 scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
                 self._record_scan(scan, now_first)
                 if live_mode:
@@ -1287,6 +1400,7 @@ class StrategyPaperSessionController:
                     self._last_at, last_health,
                 )
 
+            self._recovery = None
             while not self.stop_event.is_set():
                 now = self._now()
                 if now.date() != today or now.time() >= close_time:
@@ -1336,7 +1450,7 @@ class StrategyPaperSessionController:
                     reached_close = True
                     break
                 needed: list[str] = []
-                actionable = self._actionable_symbols(session) if not self._scan_error else []
+                actionable = self._actionable_symbols(session) if session.last_scan and not self._scan_error else []
                 if live_mode and now >= exit_deadline:
                     actionable = strategy_cfg.get("live_symbols") or actionable
                 for symbol in [*open_symbols, *actionable]:
@@ -1370,6 +1484,11 @@ class StrategyPaperSessionController:
                             detail = f"Quote snapshot error: {error}"
                             self._event(now, "FEED", "", detail, once=("snapshot", error))
                             self._add_rejection(detail)
+                        for symbol, quote in list(valid.items()):
+                            previous = self._recovery_watermarks.get(symbol)
+                            if previous and quote["quote_time"] <= datetime.fromisoformat(previous):
+                                del valid[symbol]
+                                reasons[symbol] = "Quote was already processed before PAPER recovery."
                         for symbol, reason in reasons.items():
                             detail = f"Quote rejected: {reason}"
                             self._event(now, "BLOCK", symbol, detail,
@@ -1388,6 +1507,9 @@ class StrategyPaperSessionController:
                                 for symbol, quote in valid.items()
                             }
                         result = session.process_quotes(valid, now, paused=paused)
+                        for symbol, quote in valid.items():
+                            stamp = quote["timestamp"]
+                            self._quote_watermarks[symbol] = max(stamp, self._quote_watermarks.get(symbol, stamp))
                         self._consume_result(result, config, now, paused)
                         rejected_text = ""
                         if reasons:
@@ -1498,7 +1620,7 @@ class StrategyPaperSessionController:
             final_state = "failed"
             final_error = "Strategy paper session failed. Check the API log."
             outcome_status, outcome_detail = "incomplete", final_error
-            if session is not None:
+            if session is not None and not self.checkpoint.path.exists():
                 try:
                     self._write_report(
                         session, config, today, ("incomplete", final_error),

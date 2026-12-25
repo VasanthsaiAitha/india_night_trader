@@ -8,6 +8,8 @@ __pycache__/
 /paper_session/
 state.sqlite3
 state.sqlite3-*
+strategy-checkpoint.sqlite3*
+strategy-owner.sqlite3*
 /PAUSE_ENTRIES
 
 /dashboard/node_modules/
