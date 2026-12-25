@@ -44,6 +44,10 @@ Summary: `signal_verified=[opening_range, momentum, vwap]`, `actionable_signal_v
 
 **Remaining unverified:** ORB entry and exit; completion through the configured 15:15 IST close rather than a bounded stop; and the new 6.5-second default pacing in a live run. Historical replay remains separate and unresolved: the strict `minute_day_reconciles()` guard still fails 3/9 cached sessions, no complete 375-minute cached session exists, and real-data strategy comparison remains `compared_symbols: 0`. No live data or quotes from this run were applied to historical or holdout decisions.
 
+## Strategy research platform (December 24, 2026)
+
+The PAPER-only Strategy Research platform is implemented and offline-tested with mock data and temporary SQLite journals: shared (default) or independent isolated per-strategy virtual portfolios, one immutable quote snapshot shared per update, Decimal closed-trade analytics with explicit unavailable metrics, deduped research persistence/classification, 15-section non-overwriting JSON/CSV/HTML morning reports and `/api/strategy-research/*`. The eight-panel dashboard section is verified in Playwright with mocked API responses. No live-market independent-mode PAPER session, real-backend browser run or contract-note charge reconciliation was performed in this update. Independent book results are simulated research evidence only; shared-mode live PAPER validation records above are unchanged, and the December 4 holdout and December 28 prepared configuration/runbook remain untouched. See [strategy research](../architecture/strategy-research.md).
+
 ## Strategy comparison
 
 Run all three strategies (ORB, Momentum, VWAP) on identical cached OHLCV data with identical budget constraints:

@@ -6,9 +6,11 @@ Use [local setup](../guides/local-setup.md) to install Python and dashboard depe
 | --- | --- |
 | Backend suite | From root, `python -B -m unittest discover -s tests -q` |
 | Strategy tests | From root, `python -B -m unittest discover -s tests -p test_strategy.py -q` |
+| Strategy research modules | From root, `python -B -m unittest tests.test_independent_portfolios tests.test_strategy_research_analytics tests.test_strategy_research_journal tests.test_strategy_morning_report tests.test_strategy_research_api -q` |
 | Import boundaries and path compatibility | From root, `python -B -m unittest discover -s tests/architecture -q` |
 | TypeScript and production build | From dashboard, `npm run build` |
-| Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=1`. Set `E2E_PYTHON` when using an external venv and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |
+| Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=2` (config sets `workers: 2`; use `--workers=1` for a single worker). Set `E2E_PYTHON` to an external venv Python and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |
+| Strategy research browser spec only | From dashboard, set `E2E_PYTHON` if needed then `npx playwright test e2e/strategy-research.spec.ts` |
 | Offline PAPER replay | From root, `python -B night_trader.py replay --config config.example.json --input data/demo_quotes.jsonl --output output/refactor-smoke` |
 | Diagnostic usage | From root, `python -B trace_historical_candles.py --help` or `python -B overnight_demo.py --help` |
 

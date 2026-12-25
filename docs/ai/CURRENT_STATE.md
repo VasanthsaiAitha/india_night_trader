@@ -1,3 +1,5 @@
 # Current state
 
 The [project status](../PROJECT_STATUS.md) records implemented, mock-tested, live-verified and pending work. The [roadmap](../ROADMAP.md) owns milestones. See [last session](LAST_SESSION.md) for branch verification and [known issues](KNOWN_ISSUES.md) for open evidence gaps.
+
+As of December 24, 2026: the PAPER-only Strategy Research platform (Phase 5) is implemented and offline-tested on branch `feature/strategy-research-platform` — shared (default)/independent isolated strategy portfolios, one immutable quote snapshot per update, Decimal analytics, SQLite research persistence with dedupe/classification, 15-section non-overwriting morning reports, `/api/strategy-research/*` and the eight-panel dashboard section. Live-market independent PAPER validation, real-backend browser verification and statement-backed charges remain pending. PAPER stays default and LIVE_AUTO disabled. See [strategy research architecture](../architecture/strategy-research.md).

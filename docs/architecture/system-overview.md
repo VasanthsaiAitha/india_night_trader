@@ -31,6 +31,7 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | Supervised real execution and broker session | `dashboard_orders.py`, `accounting.py`, `live_test.py`, `live_execution.py`, `kotak_live.py`, `kotak_session.py` |
 | Dashboard | `dashboard/src/main.tsx`, paper setup and controls, live execution and Kotak session panels |
 | Strategy research | `opening_range.py`, `historical_opening_range.py`, `trace_historical_candles.py` |
+| Strategy research platform | `backend/research/service.py`, `backend/analytics/strategy_research.py`, `backend/persistence/research_journal.py`, `backend/reporting/strategy_morning.py`, `backend/api/routes/strategy_research.py` | Independent/shared PAPER portfolios, Decimal analytics, SQLite research journal, 15-section morning reports and read/control API; dashboard `STRATEGY RESEARCH` section. See [strategy research](strategy-research.md). |
 | Automated PAPER strategy and live validation | `paper_strategy_bridge.py`, `paper_strategy_controller.py`, `live_market_data.py` (read-only consumer-key 1-minute bars and quotes; no sign-in or order endpoints) |
 
 ## Local API
@@ -49,6 +50,7 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | GET `/api/live-test` | Sanitized journal, holdings, positions, fills and health. |
 | POST `/api/live-test/halt` | Persist the emergency stop latch. |
 | POST `/api/live-test/orders/{order_id}/request-cancel` | Save cancellation intent for an eligible open order. Broker cancellation requires a separate confirmed action. |
+| `/api/strategy-research/*` | 17 paths / 19 operations for strategy configuration, live/persisted portfolio monitoring, Decimal metrics/comparison, equity history, trades/explain, signals, rejections, historical sessions, market-data health and 15-section JSON/CSV/HTML morning report exports/downloads. PAPER-only; reuses dashboard access controls; never a broker order path. See [strategy research](strategy-research.md). |
 
 Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. Order previews and confirmations require an armed backend and an authenticated dashboard session.
 

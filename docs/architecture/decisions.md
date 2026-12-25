@@ -32,3 +32,12 @@ See the [changelog](../CHANGELOG.md) for the order of delivery and the [risk con
 ## December 9 supervised execution
 
 Use one shared execution engine and journal for CNC and MIS, with product-specific inventory and uniqueness constraints. A single backend owns short-lived browser reviews. Human approval is mandatory even during cutoff escalation. Preserve the raw broker position and compute delivery reconciliation separately.
+
+## December 24 strategy research platform (Phase 5)
+
+- Keep existing `shared` PAPER books as the default and add opt-in `independent` per-strategy PAPER books coordinated outside the broker/order boundary. Shared defaults remain unchanged; independent defaults isolate cash, positions, counters, limits and drawdown per strategy with no account pooling.
+- Fetch market data once per update and freeze one immutable quote snapshot shared read-only across all books. Completed candles only; no look-ahead, holdout access or fabricated prices. Preserve 6.5 s live pacing and HTTP 429 cooldown.
+- Compute performance metrics in `Decimal` over integer paise from completed round trips; count entry+exit fees once, never deduct embedded slippage twice, and expose unavailable metrics as `None` with explicit reasons.
+- Persist PAPER research snapshots and exports in a separate `output/research/research.sqlite3` with deterministic dedupe keys, provenance/classification (`synthetic_paper`, `historical_cache_paper`, `live_paper`, `historical_replay`) and explicit completion status. No credentials, tokens or broker order identifiers.
+- Add `/api/strategy-research/*` read/control/export routes reusing existing dashboard access checks; no broker order path. Morning reports have exactly 15 sections in JSON/CSV/HTML, are non-overwriting per session and disclose estimated charges/no recommendations.
+- Add the eight-panel `STRATEGY RESEARCH` dashboard section reusing existing React components with no new dependencies. Offline tests mock the API; live independent PAPER and real-backend browser verification remain pending, as do contract-note charges.

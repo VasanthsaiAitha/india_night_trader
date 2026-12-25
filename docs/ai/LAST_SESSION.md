@@ -1,9 +1,23 @@
 # Last session
 
+## December 24, 2026 — Strategy research platform (Phase 5)
+
+Worked on isolated branch `feature/strategy-research-platform` in worktree `C:\Users\aitha\Documents\india_night_trader_strategy_research` (based on `main` `a9b6a01`); no push/merge. Implemented and offline-tested the PAPER-only Strategy Research platform:
+
+- `backend/execution/paper/independent.py` + `independent_session.py`: `evaluation_mode` `shared` (default) / `independent`, experimental isolated defaults (₹100000 capital, ₹25000 max position, ₹1000 risk/entry, ₹2000 daily loss, 5 entries/day, 2 concurrent), validated `strategy.portfolios` overrides, per-strategy `DecisionEngine` books, one shared scan and one immutable frozen quote snapshot per update.
+- `backend/execution/paper/controller.py` + `backend/api/dashboard.py`: independent/shared lifecycle, isolated portfolio snapshots/comparison in report and `/api/session`, research journal persistence after each report, `DashboardPaper.update_strategy()` config-only save with running-session 409 lock.
+- `backend/analytics/strategy_research.py`: Decimal-over-paise closed-round-trip metrics, explicit `unavailable_metrics`, fees counted once, no double slippage, comparison ranking withheld on insufficient evidence, no pooling/auto-promotion.
+- `backend/persistence/research_schema.py` + `research_journal.py`: `output/research/research.sqlite3` with sessions, deduped reports/trades/fills/signals/rejections/equity/market-data provenance and export records; classification and completion status.
+- `backend/reporting/strategy_morning.py`: exactly 15 ordered sections in JSON/CSV/HTML; non-overwriting per-session directories; incomplete-session banners; estimated charges/disclosures; no investment recommendations.
+- `backend/research/models.py` + `service.py`, `backend/api/routes/strategy_research.py`: 17 routes / 19 operations under `/api/strategy-research/*` with Pydantic models, dashboard auth reuse and 404/409/422/503 mapping; registered in `backend/main.py` with `ResearchJournal` in lifespan.
+- Dashboard: `dashboard/src/features/strategy-research/` eight-panel `STRATEGY RESEARCH` section reusing existing React components (no new dependencies); `PaperSessionSetup.tsx` evaluation mode/portfolio fields; nav entry in `main.tsx`.
+
+Verification (actual): full backend suite **436 tests OK** in 149.380s; architecture suite **4 passed**; `npm run build` passed (66 modules); Playwright **23 passed** with `--workers=2` (`E2E_PYTHON` main repo venv; config `workers: 2` due to local parallel load timeouts; new `strategy-research.spec.ts` 3/3 with mocked API routes). No live broker calls, orders, production journal/cache/holdout reads; statement charges, live independent-mode PAPER validation and real-backend browser flows remain pending. Docs updated: new `docs/architecture/strategy-research.md` and `docs/guides/strategy-research.md`, plus README/docs index/architecture/status/roadmap/changelog/testing/ai memory. Local commits on `feature/strategy-research-platform` only; no push/merge.
+
 On December 24, 2026, the isolated branch `refactor/modular-monolith-ai-ready` refactored committed baseline `35c6594` through implementation commit `1505da5`. Backend domains, HTTP routes, dashboard features, offline checks and diagnostic paths are mapped in the [migration report](../architecture/modular-monolith-migration.md).
 
 All 378 backend tests and 20 Playwright tests passed. TypeScript, the production build and the standalone architecture checks also passed. The canonical API booted with disposable state. The legacy PAPER CLI replayed the bundled synthetic quotes. OpenAPI matched all 20 baseline paths and 22 operations. The [test record](../testing/test-results.md) describes verification limits.
 
-The PAPER evaluation configuration and reporting preparation now live in the relocated bridge. Independent book execution still requires controller integration.
+That refactor is historical. The PAPER evaluation configuration and reporting preparation were wired into the independent controller and Strategy Research platform on December 24, 2026 (see the top entry).
 
 The post-merge PAPER bridge and architecture checks passed all 66 targeted tests.

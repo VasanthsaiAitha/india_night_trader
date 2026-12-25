@@ -166,8 +166,8 @@ This plan outlines how to connect the existing market-driven discovery, strategy
 
 ## Testing
 
-- Backend: `python -m unittest discover -s tests` (must pass before each phase). Current full suite: 374 tests OK.
-- Browser: `npx playwright test` from `dashboard/` (current: 20 Playwright tests).
+- Backend: `python -m unittest discover -s tests` (must pass before each phase). Current full suite: 436 tests OK (December 24 Strategy Research update).
+- Browser: `npx playwright test` from `dashboard/` (current: 23 Playwright tests; `workers: 2` in config).
 - All tests must pass before considering a phase complete. Live verification is tracked separately in [strategy validation](../testing/strategy-validation.md) and is never inferred from mocks.
 
 ## Definition of Done
@@ -181,4 +181,4 @@ A prior report with unresolved simulated positions is preserved. Start rejects r
 
 ## Independent evaluation preparation
 
-The strategy bridge validates `evaluation_mode` as `shared` or `independent` and defaults to `shared`. The controller still uses the shared simulation book. Independent books require controller integration. The full-day launcher requires shared evaluation.
+The strategy bridge validates `evaluation_mode` as `shared` or `independent` and defaults to `shared`. On December 24, 2026 the controller was wired to `IndependentPaperSession` for `independent` (one isolated PAPER book per strategy sharing one frozen quote snapshot) while `shared` keeps the legacy single book; the prepared December 28 full-day launcher config stays in default shared evaluation. See [strategy research](strategy-research.md). Independent portfolios are offline-tested; a live-market independent PAPER run remains pending.

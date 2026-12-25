@@ -40,6 +40,20 @@ New and updated regressions are in `tests/test_live_market_data.py`, `tests/test
 
 New regression tests are in `tests/test_paper_strategy_bridge.py`. The strategy bridge module (`paper_strategy_bridge.py`) is PAPER-only with no broker imports or order placement functions. All existing safeguards remain intact.
 
+## December 24, 2026 — Strategy research platform (Phase 5)
+
+Implemented on feature branch `feature/strategy-research-platform` (working tree separate from the main checkout). No push or merge to `main`; no production journal, live broker session, credentials or holdout reads. PAPER remains the default and `LIVE_AUTO` is disabled. Existing shared PAPER behavior is preserved; independent mode is opt-in `strategy.evaluation_mode: "independent"`.
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **436 tests OK** (`python -B -m unittest discover -s tests -q`; Ran 436 tests in 149.380s, OK). Includes 58 new tests: `test_independent_portfolios.py` 14, `test_strategy_research_analytics.py` 18, `test_strategy_research_journal.py` 12, `test_strategy_morning_report.py` 10, `test_strategy_research_api.py` 4. No baseline test was skipped or weakened. |
+| Architecture checks | **4 passed** (`tests/architecture`: acyclic backend import graph, strategy signal isolation, PAPER/live/broker-write isolation, legacy entry-point and path identity). |
+| Dashboard TypeScript and Vite production build | **Passed** (`npm run build`: `tsc --noEmit && vite build`; 66 modules transformed). |
+| Playwright browser regressions | **23 passed** (20 baseline + 3 new in `dashboard/e2e/strategy-research.spec.ts`) using `npx playwright test --workers=2` with `E2E_PYTHON` pointing at the main repo venv; run ~1.2 min. `dashboard/playwright.config.ts` sets `workers: 2` after local parallel-worker timeouts at 6 workers. New spec has a 90 s file timeout. |
+| Covered offline | Shared/independent configuration validation and defaults; isolated per-strategy cash/positions/orders/limits/counters/realized losses; same-symbol coexistence; one scan + frozen immutable quote snapshot; missing/unpriced data handled without fabrication; Decimal metric formulas/fees counted once/no double slippage/explicit unavailable metrics; comparison insufficient-evidence ranking withholding and no auto-promotion; SQLite schema/dedupe/update semantics/session filters/export records/restart; exactly 15 report sections in JSON/CSV/HTML, escaping, incomplete banners, estimated-charge disclosures, no recommendations, non-overwriting writes and path sanitization; API auth, validation, error mapping, config save, independent lifecycle, restart persistence, exports/downloads and route inventory; Playwright UI panels, validation/save, filters/explain/export/download/session switch, empty/insufficient states and explicit 503 error states with mocked API responses. |
+| Safety and boundary | New modules import no broker/order path; API reuses `require_dashboard`/`dashboard_json`; no LIVE_AUTO; no real orders; no account pooling; no strategy auto-promotion; no holdout/December 28 config changes; report files use disposable/unique paths and tests use temporary SQLite state. |
+| Not verified / pending | Live-market PAPER session in `evaluation_mode: independent` through a full scan sequence/close; browser flows against a real running backend (new spec uses mocked API routes); statement-backed actual charges. |
+
 ## December 21, 2026 (later update) — External change reconciliation, reusable capital, coverage Phase A and minute investigation
 
 | Check | Result |

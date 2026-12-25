@@ -6,6 +6,7 @@
 - [Live execution runbook](architecture/live-execution.md), [risk management](architecture/risk-management.md), [strategy integration plan](architecture/strategy-integration-plan.md)
 - [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [MIS policy verification](guides/mis-policy-verification.md), [troubleshooting](guides/troubleshooting.md)
 - [Test results](testing/test-results.md), [strategy validation and holdout](testing/strategy-validation.md)
+- [Strategy research platform architecture](architecture/strategy-research.md), [strategy research user guide](guides/strategy-research.md)
 - [Oracle Cloud deployment plan](deployment/cloud-deployment-plan.md)
 - [AI handoff for supervised MIS testing](AI_HANDOFF.md)
 
@@ -13,6 +14,10 @@
 
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
+
+### December 24, 2026 · Strategy research platform (Phase 5)
+
+The PAPER-only Strategy Research platform is implemented and offline-tested: isolated per-strategy virtual portfolios (`evaluation_mode: shared|independent`, shared default), one immutable market-data snapshot per update, Decimal analytics, SQLite research persistence with dedupe/classification, 15-section JSON/CSV/HTML morning reports and `/api/strategy-research/*`. The dashboard `STRATEGY RESEARCH` section has eight panels. Independent mode, real-backend browser flows and contract-note charges await live verification; no broker writes or strategy auto-promotion exist. See [architecture](architecture/strategy-research.md), [user guide](guides/strategy-research.md) and [test results](testing/test-results.md).
 
 
 See the [December 10 MIS readiness report](MIS_READINESS.md). Live entry remains blocked. The updated backend stops MIS placements and modifications at 15:05 IST. Resolve exposure earlier and check Kotak directly if an exit fails.

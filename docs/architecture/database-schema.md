@@ -14,6 +14,10 @@ Each paper run owns a separate `state.sqlite3` under its output directory. Dashb
 
 `output/dashboard/settings.sqlite3` uses the shared journal schema and stores the browser paper setup as a JSON settings entry with its revision number. Paper engine state and paper settings stay in separate databases.
 
+## Strategy research journal
+
+`output/research/research.sqlite3` is separate from paper state, dashboard settings and the live journal. It stores simulated PAPER strategy evidence only — no broker credentials, tokens or real order identifiers. `ResearchJournal.record_report()` is called by the strategy controller after each report snapshot; identical report payloads are deduped, distinct sessions are preserved, and prior trades/fills are never duplicated. Morning report export metadata is recorded on export and survives restart. Tables are `research_sessions`, `research_reports_seen`, `research_portfolios`, `research_trades`, `research_fills`, `research_signals`, `research_rejections`, `research_equity`, `research_market_data` and `morning_report_exports`. Report files are written to non-overwriting directories under `output/research/reports/<session_id>/`. See [strategy research](strategy-research.md) for columns, dedupe keys, classification and export layout.
+
 ## Live journal
 
 `output/live-test/journal.sqlite3` is separate from paper state. Keep the original journal and any SQLite-aware local backups. The session lock uses another SQLite file and does not contain Kotak credentials.
