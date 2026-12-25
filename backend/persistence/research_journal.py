@@ -224,6 +224,7 @@ def _closed_trades(report: Mapping, strategy: Mapping, portfolios: list[dict]) -
                     "signal_confidence": getattr(trade, "signal_confidence", 0.0),
                     "entry_at": getattr(trade, "entry_at", None),
                     "exit_at": getattr(trade, "exit_at", None),
+                    "planned_risk_paise": getattr(trade, "planned_risk_paise", None),
                 }
             entry_fee = _int(row.get("entry_fee_paise"))
             exit_fee = _int(row.get("exit_fee_paise"))
@@ -249,6 +250,7 @@ def _closed_trades(report: Mapping, strategy: Mapping, portfolios: list[dict]) -
                 "signal_confidence": float(row.get("signal_confidence") or 0.0),
                 "entry_at": _utc_iso(row.get("entry_at")),
                 "exit_at": _utc_iso(row.get("exit_at")),
+                "planned_risk_paise": row.get("planned_risk_paise"),
             })
     return rows
 
@@ -290,6 +292,12 @@ class ResearchJournal:
         for statement in SCHEMA.split(";"):
             if statement.strip():
                 connection.execute(statement)
+        if "planned_risk_paise" not in {row[1] for row in connection.execute("PRAGMA table_info(research_trades)")}:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(research_trades)")}
+                if "planned_risk_paise" not in columns:
+                    connection.execute("ALTER TABLE research_trades ADD COLUMN planned_risk_paise INTEGER")
 
     # ----------------------------------------------------------- writes
     def record_report(
@@ -469,8 +477,8 @@ class ResearchJournal:
                     (trade_key, session_id, portfolio, strategy, symbol, token, side,
                      quantity, entry_price_paise, exit_price_paise, entry_date, exit_date,
                      entry_fee_paise, exit_fee_paise, gross_pnl_paise, net_pnl_paise,
-                     exit_reason, signal_confidence, entry_at, exit_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     exit_reason, signal_confidence, entry_at, exit_at, planned_risk_paise)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         key, session_id, trade["portfolio"], trade["strategy"],
                         trade["symbol"], trade["token"], trade["side"], trade["quantity"],
@@ -479,7 +487,7 @@ class ResearchJournal:
                         trade["entry_fee_paise"], trade["exit_fee_paise"],
                         trade["gross_pnl_paise"], trade["net_pnl_paise"],
                         trade["exit_reason"], trade["signal_confidence"],
-                        trade["entry_at"], trade["exit_at"],
+                        trade["entry_at"], trade["exit_at"], trade["planned_risk_paise"],
                     ),
                 )
 

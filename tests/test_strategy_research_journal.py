@@ -14,6 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from backend.persistence.research_schema import SCHEMA
+from contextlib import closing
+
 from backend.persistence.research_journal import (
     ResearchJournal,
     classify_report,
@@ -335,6 +338,29 @@ class ClassifyReportTests(unittest.TestCase):
 
 
 class ResearchJournalPersistenceTests(unittest.TestCase):
+    def test_legacy_trade_schema_preserves_rows_and_new_planned_risk(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db_path = Path(folder) / "legacy.sqlite3"
+            legacy = SCHEMA.replace(",\n    planned_risk_paise INTEGER", "")
+            with closing(sqlite3.connect(db_path)) as connection, connection:
+                connection.executescript(legacy)
+                connection.execute(
+                    "INSERT INTO research_trades "
+                    "(trade_key, session_id, portfolio, strategy, symbol, quantity, entry_price_paise, exit_price_paise) "
+                    "VALUES ('old', 'legacy', 'opening_range', 'opening_range', 'LEGACY-EQ', 1, 100, 110)"
+                )
+            journal = ResearchJournal(db_path)
+            journal.ensure_schema()
+            journal.ensure_schema()
+            report = sample_report()
+            report["strategy"]["portfolios"]["opening_range"]["closed_trades"][0]["planned_risk_paise"] = 315
+            journal.record_report(report, session_id="current")
+            self.assertEqual(journal.list_trades("current")[0]["planned_risk_paise"], 315)
+            with journal.connect(read_only=True) as connection:
+                old = connection.execute("SELECT * FROM research_trades WHERE trade_key='old'").fetchone()
+                self.assertEqual(old["symbol"], "LEGACY-EQ")
+                self.assertIsNone(old["planned_risk_paise"])
+
     def test_concurrent_writers_deduplicate_the_same_report(self):
         with tempfile.TemporaryDirectory() as folder:
             journal = ResearchJournal(Path(folder) / "research.sqlite3")

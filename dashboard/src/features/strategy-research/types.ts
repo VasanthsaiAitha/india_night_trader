@@ -45,6 +45,12 @@ export type PerformanceMetrics = {
   average_loss_inr?: number | null;
   profit_factor?: number | null;
   expectancy_inr?: number | null;
+  average_holding_seconds?: number | null;
+  average_realized_r?: number | null;
+  max_consecutive_wins?: number | null;
+  max_consecutive_losses?: number | null;
+  capital_utilization_pct?: number | null;
+  daily_loss_limit_utilization_pct?: number | null;
   return_pct?: number | null;
   max_drawdown_inr?: number | null;
   max_drawdown_pct?: number | null;

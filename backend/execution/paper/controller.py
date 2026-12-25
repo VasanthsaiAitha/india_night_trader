@@ -133,6 +133,7 @@ def _trade_dict(trade) -> dict:
             "signal_confidence": trade.signal_confidence,
             "entry_at": _trade_timestamp(trade.entry_at),
             "exit_at": _trade_timestamp(trade.exit_at),
+            "planned_risk_paise": trade.planned_risk_paise,
         }
     row = dict(trade)
     for key in ("entry_at", "exit_at"):
@@ -684,6 +685,9 @@ class StrategyPaperSessionController:
         trades = list(engine.closed_trades)
         equity = engine.marked_equity_paise(bids)
         engine.observe_equity(equity)
+        day = self._now().date()
+        deployed = sum(position.cost_basis_paise for position in engine.open_positions.values())
+        daily_realized = engine.daily_realized_pnl.get(day, 0)
         analytics = compute_metrics(
             trades,
             starting_capital_paise=engine.starting_capital_paise,
@@ -692,9 +696,15 @@ class StrategyPaperSessionController:
             unrealized_pnl_paise=engine.unrealized_pnl_paise(bids),
             fees_paid_paise=engine.fees_paid_paise,
             realized_pnl_paise=engine.realized_pnl_paise,
+            deployed_paise=deployed,
+            daily_realized_paise=daily_realized,
+            daily_loss_limit_paise=engine.max_daily_loss_paise,
         )
         return {
             "strategy": name,
+            "deployed_paise": deployed,
+            "daily_realized_paise": daily_realized,
+            "daily_loss_limit_paise": engine.max_daily_loss_paise,
             "settings": dict(settings),
             "starting_capital_paise": engine.starting_capital_paise,
             "cash_paise": engine.cash_paise,

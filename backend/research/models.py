@@ -179,6 +179,12 @@ class PerformanceMetrics(BaseModel):
     average_loss_inr: Optional[float] = None
     profit_factor: Optional[float] = None
     expectancy_inr: Optional[float] = None
+    average_holding_seconds: Optional[float] = None
+    average_realized_r: Optional[float] = None
+    max_consecutive_wins: Optional[int] = None
+    max_consecutive_losses: Optional[int] = None
+    capital_utilization_pct: Optional[float] = None
+    daily_loss_limit_utilization_pct: Optional[float] = None
     return_pct: Optional[float] = None
     max_drawdown_inr: Optional[float] = None
     max_drawdown_pct: Optional[float] = None
@@ -309,6 +315,7 @@ class TradeRecord(BaseModel):
     signal_confidence: Optional[float] = None
     entry_at: Optional[str] = None
     exit_at: Optional[str] = None
+    planned_risk_paise: Optional[int] = None
     net_pnl_inr: Optional[float] = None
     gross_pnl_inr: Optional[float] = None
     fees_inr: Optional[float] = None

@@ -248,6 +248,26 @@ export function VisualAnalytics({
             ))}
           </DataTable>
         )}
+        {metricEntries.length > 0 && (
+          <div className="research-table-scroll">
+            <DataTable columns={[
+              'Portfolio', 'Mean hold (s)', 'Mean realized R', 'Longest win streak',
+              'Longest loss streak', 'Capital utilization', 'Daily loss limit used',
+            ]}>
+              {metricEntries.map(([name, item]) => (
+                <tr key={name}>
+                  <td>{STRATEGY_LABELS[name] ?? name}</td>
+                  <td>{item.average_holding_seconds ?? 'Unavailable'}</td>
+                  <td>{item.average_realized_r?.toFixed(4) ?? 'Unavailable'}</td>
+                  <td>{item.max_consecutive_wins ?? 'Unavailable'}</td>
+                  <td>{item.max_consecutive_losses ?? 'Unavailable'}</td>
+                  <td>{pct(item.capital_utilization_pct)}</td>
+                  <td>{pct(item.daily_loss_limit_utilization_pct)}</td>
+                </tr>
+              ))}
+            </DataTable>
+          </div>
+        )}
         {metricEntries.some(([, item]) => Object.keys(item.unavailable_metrics ?? {}).length > 0) && (
           <div className="research-muted">
             <h3>Explicit unavailable metrics</h3>

@@ -402,6 +402,7 @@ class OpenPaperPosition:
     signal_confidence: float
     signal_reason: str
     entry_timestamp: datetime
+    planned_risk_paise: Optional[int] = None
 
     @property
     def cost_basis_paise(self) -> int:
@@ -428,6 +429,7 @@ class ClosedPaperTrade:
     signal_confidence: float
     entry_at: Optional[datetime] = None
     exit_at: Optional[datetime] = None
+    planned_risk_paise: Optional[int] = None
 
     @property
     def total_fees_paise(self) -> int:
@@ -1392,6 +1394,7 @@ class DecisionEngine:
             signal_confidence=proposal.confidence,
             signal_reason=proposal.reason,
             entry_timestamp=current,
+            planned_risk_paise=planned_risk,
         )
         self.open_positions[proposal.symbol] = position
         self.fills.append({
@@ -1460,6 +1463,7 @@ class DecisionEngine:
             signal_confidence=position.signal_confidence,
             entry_at=position.entry_timestamp,
             exit_at=current,
+            planned_risk_paise=position.planned_risk_paise,
         )
         self.closed_trades.append(trade)
         self.last_closed_trade = trade

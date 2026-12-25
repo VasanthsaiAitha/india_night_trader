@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS research_trades (
     exit_reason TEXT,
     signal_confidence REAL,
     entry_at TEXT,
-    exit_at TEXT
+    exit_at TEXT,
+    planned_risk_paise INTEGER
 );
 CREATE INDEX IF NOT EXISTS research_trades_session ON research_trades(session_id, portfolio, exit_date);
 CREATE TABLE IF NOT EXISTS research_fills (

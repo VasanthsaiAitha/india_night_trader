@@ -189,6 +189,9 @@ def normalise_portfolios(report: Mapping) -> dict[str, dict]:
                 starting_capital_paise=starting,
                 equity_curve_paise=[point["value_paise"] for point in curve],
                 open_positions=len(open_positions),
+                deployed_paise=item.get("deployed_paise"),
+                daily_realized_paise=item.get("daily_realized_paise"),
+                daily_loss_limit_paise=item.get("daily_loss_limit_paise"),
                 unrealized_pnl_paise=(
                     _int(item.get("unrealized_pnl_paise"))
                     if item.get("unrealized_pnl_paise") is not None

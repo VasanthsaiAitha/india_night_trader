@@ -14,6 +14,7 @@ capital) are returned as ``None`` with an explicit reason under
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Mapping, Optional, Sequence
 
@@ -72,6 +73,9 @@ def normalize_trades(trades: Sequence[object]) -> list[dict]:
             "exit_price_paise": int(_field(trade, "exit_price_paise", 0) or 0),
             "entry_date": str(_field(trade, "entry_date", "") or ""),
             "exit_date": str(_field(trade, "exit_date", "") or ""),
+            "entry_at": _field(trade, "entry_at"),
+            "exit_at": _field(trade, "exit_at"),
+            "planned_risk_paise": _field(trade, "planned_risk_paise"),
             "entry_fee_paise": entry_fee,
             "exit_fee_paise": exit_fee,
             "total_fees_paise": entry_fee + exit_fee,
@@ -83,6 +87,57 @@ def normalize_trades(trades: Sequence[object]) -> list[dict]:
     return rows
 
 
+def _timestamp(value):
+    try:
+        stamp = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+        return stamp if stamp.utcoffset() is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _closed_trade_evidence(rows, unavailable):
+    holding_times, outcomes, multiples = [], [], []
+    for row in rows:
+        entry, exit_at = _timestamp(row["entry_at"]), _timestamp(row["exit_at"])
+        if exit_at is not None:
+            # Simultaneous closes have a stable order across report and journal reads.
+            outcomes.append((exit_at, row["symbol"], row["token"], row["net_pnl_paise"]))
+        if entry is not None and exit_at is not None and exit_at >= entry:
+            holding_times.append(Decimal(str((exit_at - entry).total_seconds())))
+        risk = row["planned_risk_paise"]
+        if type(risk) is int and risk > 0:
+            multiples.append(Decimal(row["net_pnl_paise"]) / risk)
+
+    best_wins = best_losses = None
+    if rows and len(outcomes) == len(rows):
+        wins = losses = best_wins = best_losses = 0
+        for _, _, _, net in sorted(outcomes):
+            wins = wins + 1 if net > 0 else 0
+            losses = losses + 1 if net < 0 else 0
+            best_wins = max(best_wins, wins)
+            best_losses = max(best_losses, losses)
+    else:
+        unavailable["max_consecutive_wins"] = "Chronological close timestamps are required for every trade."
+        unavailable["max_consecutive_losses"] = unavailable["max_consecutive_wins"]
+
+    def average(values, key, reason):
+        if rows and len(values) == len(rows):
+            return _ratio(sum(values, ZERO) / len(values), "0.01" if key == "average_holding_seconds" else "0.0001")
+        unavailable[key] = reason
+        return None
+
+    return {
+        "max_consecutive_wins": best_wins,
+        "max_consecutive_losses": best_losses,
+        "average_holding_seconds": average(
+            holding_times, "average_holding_seconds", "Valid entry and exit timestamps are required for every trade."
+        ),
+        "average_realized_r": average(
+            multiples, "average_realized_r", "Positive recorded planned risk is required for every trade."
+        ),
+    }
+
+
 def compute_metrics(
     trades: Sequence[object],
     *,
@@ -92,6 +147,9 @@ def compute_metrics(
     unrealized_pnl_paise: Optional[int] = None,
     fees_paid_paise: Optional[int] = None,
     realized_pnl_paise: Optional[int] = None,
+    deployed_paise: Optional[int] = None,
+    daily_realized_paise: Optional[int] = None,
+    daily_loss_limit_paise: Optional[int] = None,
 ) -> dict:
     """Compute Decimal performance metrics for one isolated portfolio.
 
@@ -200,6 +258,19 @@ def compute_metrics(
         else:
             max_drawdown_pct = _ratio(worst_pct, "0.01")
 
+    trade_evidence = _closed_trade_evidence(rows, unavailable)
+    capital_utilization = daily_loss_utilization = None
+    if deployed_paise is not None and starting > ZERO:
+        capital_utilization = _ratio(Decimal(deployed_paise) * HUNDRED / starting, "0.01")
+    else:
+        unavailable["capital_utilization_pct"] = "Allocated capital and deployed cost are required."
+    if daily_realized_paise is not None and daily_loss_limit_paise is not None and daily_loss_limit_paise > 0:
+        daily_loss_utilization = _ratio(
+            Decimal(max(0, -daily_realized_paise)) * HUNDRED / daily_loss_limit_paise, "0.01"
+        )
+    else:
+        unavailable["daily_loss_limit_utilization_pct"] = "Same-day realized P&L and a positive daily loss limit are required."
+
     insufficient = total == 0
     if insufficient:
         evidence_level = "none"
@@ -209,6 +280,9 @@ def compute_metrics(
         evidence_level = "sufficient"
 
     return {
+        **trade_evidence,
+        "capital_utilization_pct": capital_utilization,
+        "daily_loss_limit_utilization_pct": daily_loss_utilization,
         "total_trades": total,
         "winning_trades": len(wins),
         "losing_trades": len(losses),
@@ -254,6 +328,10 @@ def compute_metrics(
                              "None when no losing trades exist.",
             "expectancy_inr": "net_pnl / total_trades.",
             "return_pct": "net_pnl / starting_capital * 100.",
+            "average_holding_seconds": "Mean elapsed seconds from entry to exit.",
+            "average_realized_r": "Mean net P&L divided by recorded planned risk for each trade.",
+            "capital_utilization_pct": "Current open cost basis including entry fees / starting capital * 100.",
+            "daily_loss_limit_utilization_pct": "max(0, -daily realized P&L) / configured daily loss limit * 100.",
             "max_drawdown": "max(peak equity - current equity) across observed equity points; "
                             "percentage uses the running peak at each observation; "
                             "requires at least two observations.",

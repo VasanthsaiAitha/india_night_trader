@@ -6,14 +6,18 @@ Pure data tests: no network, no broker connection, no filesystem writes.
 from __future__ import annotations
 
 import unittest
-from decimal import Decimal
+from dataclasses import replace
+from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 from backend.analytics.strategy_research import (
     compare_portfolios,
     compute_metrics,
     normalize_trades,
 )
+from backend.core.market_time import IST
 from backend.execution.paper.strategy_bridge import ClosedPaperTrade
+from tests.test_paper_strategy_bridge import SYMBOL, make_engine, make_signal
 
 
 def trade(
@@ -72,6 +76,71 @@ class ComputeMetricsTests(unittest.TestCase):
         self.assertEqual(Decimal(str(metrics["net_pnl_inr"])), -2 * fees)
         self.assertEqual(Decimal(str(metrics["max_drawdown_pct"])), (peak - trough) * 100 / peak)
 
+    def test_ordered_streaks_holding_time_and_r_with_decimal_references(self):
+        start = datetime(2026, 12, 15, 10, tzinfo=IST)
+        trades = []
+        for index, outcome in enumerate((50, 50, 0, -25, -25), 1):
+            row = trade(symbol=f"TEST{index}-EQ", gross=outcome * 100, entry_fee=0, exit_fee=0)
+            row.update(entry_at=start.isoformat(), exit_at=(start + timedelta(minutes=index)).isoformat(),
+                       planned_risk_paise=2500)
+            trades.append(row)
+        result = compute_metrics(
+            list(reversed(trades)), starting_capital_paise=10_000_000,
+            deployed_paise=2_500_000, daily_realized_paise=-30_000, daily_loss_limit_paise=20_000,
+        )
+        self.assertEqual(result["max_consecutive_wins"], 2)
+        self.assertEqual(result["max_consecutive_losses"], 2)
+        self.assertEqual(result["average_holding_seconds"], 180)
+        self.assertEqual(result["average_realized_r"], 0.4)
+        self.assertEqual(result["capital_utilization_pct"], 25)
+        self.assertEqual(result["daily_loss_limit_utilization_pct"], 150)
+        trades[-2] = dict(trades[-2], planned_risk_paise=None, exit_at=None)
+        result = compute_metrics(trades, starting_capital_paise=10_000_000)
+        for key in ("average_realized_r", "average_holding_seconds", "max_consecutive_wins"):
+            self.assertIsNone(result[key])
+            self.assertIn(key, result["unavailable_metrics"])
+
+    def test_engine_fill_cash_fees_equity_and_recorded_risk_against_decimal_ledger(self):
+        def fees(turnover, *, sell):
+            # Independent oracle using the documented modeled MIS levy rates.
+            levy = Decimal("0.00025") if sell else Decimal("0.00003")
+            return (turnover * (Decimal("0.0000317") * Decimal("1.18") + levy)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
+        engine = make_engine()
+        now = datetime(2026, 12, 15, 10, tzinfo=IST)
+        signal = make_signal(side="BUY", entry_inr=100, stop_inr=95, target_inr=105)
+        proposal = engine.process_signal(signal, now=now)
+        position = engine.execute_proposal(replace(proposal, quantity=10))
+        buy, sell = Decimal("100.05") * 10, Decimal("104.95") * 10
+        buy_fee, sell_fee = fees(buy, sell=False), fees(sell, sell=True)
+        cash = Decimal("10000") - buy - buy_fee
+        stop_turnover = Decimal("950")
+        risk = buy - stop_turnover + buy_fee + fees(stop_turnover, sell=True)
+        self.assertEqual(position.entry_price_paise, 10005)
+        self.assertEqual(position.cost_basis_paise, int((buy + buy_fee) * 100))
+        self.assertEqual(engine.cash_paise, int(cash * 100))
+        self.assertEqual(position.planned_risk_paise, int(risk * 100))
+        marked = cash + sell - sell_fee
+        self.assertEqual(engine.marked_equity_paise({SYMBOL: 10500}), int(marked * 100))
+        self.assertEqual(engine.unrealized_pnl_paise({SYMBOL: 10500}), int((marked - 10000) * 100))
+        closed, = engine.check_exits({SYMBOL: 10500}, now + timedelta(seconds=90))
+        gross, net = sell - buy, sell - buy - buy_fee - sell_fee
+        self.assertEqual(closed.exit_price_paise, 10495)
+        self.assertEqual(closed.gross_pnl_paise, int(gross * 100))
+        self.assertEqual(closed.net_pnl_paise, int(net * 100))
+        self.assertEqual(closed.planned_risk_paise, int(risk * 100))
+        self.assertEqual(engine.cash_paise, int(marked * 100))
+        self.assertEqual(engine.fees_paid_paise, int((buy_fee + sell_fee) * 100))
+        self.assertEqual(engine.daily_reserved_paise[now.date()], 0)
+        result = compute_metrics([closed], starting_capital_paise=1_000_000)
+        self.assertEqual(result["average_holding_seconds"], 90)
+        self.assertEqual(Decimal(str(result["average_realized_r"])),
+                         (net / risk).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        self.assertEqual(engine.check_exits({SYMBOL: 10500}, now + timedelta(seconds=91)), [])
+        self.assertEqual(engine.cash_paise, int(marked * 100))
+
     def test_exact_decimal_accounting_counts_fees_once_without_double_slippage(self):
         win = trade(
             quantity=10, entry=10000, exit_=10500, entry_fee=50, exit_fee=60,
@@ -81,10 +150,17 @@ class ComputeMetricsTests(unittest.TestCase):
             symbol="LOSS-EQ", quantity=5, entry=20000, exit_=19000,
             entry_fee=40, exit_fee=45, exit_reason="stop",
         )
+        win.update(entry_at="2026-12-15T10:00:00+05:30",
+                   exit_at="2026-12-15T10:01:00+05:30", planned_risk_paise=2500)
+        loss.update(entry_at="2026-12-15T10:01:00+05:30",
+                    exit_at="2026-12-15T10:03:00+05:30", planned_risk_paise=2500)
         metrics = compute_metrics(
             [win, loss],
             starting_capital_paise=1_000_000,
             equity_curve_paise=[1_000_000, 1_020_000, 900_000, 980_000],
+            deployed_paise=0,
+            daily_realized_paise=-195,
+            daily_loss_limit_paise=50000,
             open_positions=0,
         )
         self.assertEqual(metrics["total_trades"], 2)
