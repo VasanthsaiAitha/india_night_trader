@@ -37,6 +37,15 @@ const strategies = [
   ['vwap', 'VWAP reversion'],
 ] as const;
 
+const independentPortfolioFields = [
+  ['starting_capital_inr', 'starting capital (INR)', 100000],
+  ['max_position_inr', 'max position (INR)', 25000],
+  ['risk_per_entry_inr', 'risk per entry (INR)', 1000],
+  ['daily_loss_inr', 'daily loss limit (INR)', 2000],
+  ['max_entries_per_day', 'max entries per day', 5],
+  ['max_concurrent_positions', 'max concurrent positions', 2],
+] as const;
+
 const session = Object.values(template.sessions)[0];
 type Rule = Record<(typeof priceFields)[number][0], number>;
 type SavedStrategy = {
@@ -45,6 +54,8 @@ type SavedStrategy = {
   max_concurrent_positions?: number;
   signal_mode?: 'historical' | 'live';
   live_symbols?: string[];
+  evaluation_mode?: 'shared' | 'independent';
+  portfolios?: Record<string, Record<string, number>>;
 };
 type Saved = Omit<typeof template, 'rules' | 'sessions'> & {
   rules: Record<string, Rule>;
@@ -67,6 +78,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
   const [saved, setSaved] = useState<Saved>();
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [evaluationMode, setEvaluationMode] = useState<'shared' | 'independent'>('shared');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -78,6 +90,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
         const rowCount = Object.keys(config.rules).length;
         setSaved(config);
         if (config.strategy?.enabled) setSelection('strategy');
+        if (config.strategy?.evaluation_mode === 'independent') setEvaluationMode('independent');
         setRows(Array.from({ length: rowCount }, (_, index) => index + 1));
         nextRow.current = rowCount + 1;
       })
@@ -147,12 +160,34 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
         setError('Live watchlist supports at most 20 NSE EQ symbols.');
         return;
       }
+      let portfolios: Record<string, Record<string, number>> | undefined;
+      if (evaluationMode === 'independent') {
+        portfolios = {};
+        for (const [name] of strategies) {
+          if (!picked.includes(name)) continue;
+          const row: Record<string, number> = {};
+          for (const [key, label, fallback] of independentPortfolioFields) {
+            const raw = field(`portfolio-${name}-${key}`);
+            const value = raw === '' ? fallback : Number(raw);
+            const whole = key === 'max_entries_per_day' || key === 'max_concurrent_positions';
+            if (whole ? (!Number.isInteger(value) || value < 1 || value > 100) : (!(value > 0) || !Number.isFinite(value))) {
+              setError(`${name}: ${label} is invalid for an independent PAPER portfolio.`);
+              return;
+            }
+            row[key] = value;
+          }
+          portfolios[name] = row;
+        }
+      }
       strategy = {
         enabled: true,
         strategies: picked,
         max_concurrent_positions: maxConcurrent,
         ...(signalMode === 'live' ? { signal_mode: signalMode } : {}),
         ...(liveSymbols.length ? { live_symbols: liveSymbols } : {}),
+        ...(evaluationMode === 'independent'
+          ? { evaluation_mode: 'independent' as const, portfolios: portfolios ?? {} }
+          : {}),
       };
     }
 
@@ -263,10 +298,32 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
               <option value="historical">Historical cached sessions</option>
               <option value="live">Prospective live read-only data</option>
             </Select></label>
+            <label>Evaluation mode<Select name="evaluation_mode" value={evaluationMode}
+              onChange={event => setEvaluationMode(event.target.value === 'independent' ? 'independent' : 'shared')}>
+              <option value="shared">Shared PAPER account (default)</option>
+              <option value="independent">Independent PAPER portfolio per strategy</option>
+            </Select></label>
             <InputField label="Live watchlist symbols (optional, max 20, NSE EQ)" name="live_symbols"
               maxLength={500}
               defaultValue={(savedStrategy?.live_symbols ?? []).join(', ')} />
           </div>
+          {evaluationMode === 'independent' && <FieldGroup title="Independent PAPER portfolio limits">
+            <p>Each selected strategy receives its own isolated simulated cash, positions, risk limits, entry counters and drawdown. Virtual accounts are never pooled. Default experiments use INR 100000 capital, INR 25000 max position, INR 1000 risk per entry, INR 2000 daily loss, 5 entries per day and 2 concurrent positions.</p>
+            {strategies.filter(([name]) => (savedStrategy?.strategies?.length ? savedStrategy.strategies.includes(name) : true)).map(([name, label]) => (
+              <div key={name} className="setup-grid">
+                {independentPortfolioFields.map(([key, fieldLabel, fallback]) => (
+                  <InputField key={key}
+                    label={`${label} ${fieldLabel}`}
+                    name={`portfolio-${name}-${key}`}
+                    type="number" required
+                    min={key === 'max_entries_per_day' || key === 'max_concurrent_positions' ? 1 : 0.01}
+                    max={key === 'max_entries_per_day' || key === 'max_concurrent_positions' ? 100 : 1000000000}
+                    step={key === 'max_entries_per_day' || key === 'max_concurrent_positions' ? 1 : 0.01}
+                    defaultValue={savedStrategy?.portfolios?.[name]?.[key] ?? fallback} />
+                ))}
+              </div>
+            ))}
+          </FieldGroup>}
           <p>Default historical mode uses complete cached minute sessions from the latest completed NSE date before today (and before the research holdout). Live mode evaluates only today's consumer-key read-only Kotak minute bars and quotes for the optional watchlist (or current-master ranking when empty), recurring within the session. Live PAPER entries and exits use fresh validated quotes, budget and risk limits, stop/target, and the mandatory 15:05 IST MIS cutoff. Entry/exit are marked live-verified only after actually observed simulated fills.</p>
         </FieldGroup>}
         {automatic ? <Discovery budget={budget} cap={cap} setCap={setCap} scan={scan} update={setScan}/> : strategyMode ? null : <FieldGroup title="Watchlist prices in INR">

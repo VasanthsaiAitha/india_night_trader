@@ -9,6 +9,7 @@ const dashboard = 'http://127.0.0.1:15173';
 
 export default defineConfig({
   testDir: './e2e',
+  workers: 2,
   outputDir: './test-results/playwright',
   use: {
     baseURL: dashboard,
