@@ -448,7 +448,8 @@ class ResearchJournal:
                             """INSERT INTO research_equity (session_id, portfolio, at, equity_paise)
                                VALUES (?, ?, ?, ?)
                                ON CONFLICT(session_id, portfolio, at) DO UPDATE SET
-                               equity_paise=excluded.equity_paise""",
+                               equity_paise=excluded.equity_paise
+                               WHERE research_equity.equity_paise IS NOT excluded.equity_paise""",
                             (session_id, name, at, _int(point.get("value"))),
                         )
 
@@ -465,8 +466,11 @@ class ResearchJournal:
                     if not at:
                         continue
                     db.execute(
-                        """INSERT OR REPLACE INTO research_equity
-                        (session_id, portfolio, at, equity_paise) VALUES (?, ?, ?, ?)""",
+                        """INSERT INTO research_equity
+                        (session_id, portfolio, at, equity_paise) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(session_id, portfolio, at) DO UPDATE SET
+                        equity_paise=excluded.equity_paise
+                        WHERE research_equity.equity_paise IS NOT excluded.equity_paise""",
                         (session_id, "shared", at, _int(point.get("value"))),
                     )
 
