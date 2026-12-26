@@ -357,6 +357,41 @@ class MorningReportBuilderTests(unittest.TestCase):
         )
         self.assertEqual(replay["classification"], "historical_replay")
 
+    def test_persisted_equity_history_is_preferred_over_bundle_curve(self):
+        report = sample_report()
+        bundle = report["strategy"]["portfolios"]["opening_range"]
+        bundle["equity_curve"] = [
+            {"at": "2026-12-15T04:30:00+00:00", "value": 10_000_000},
+            {"at": "2026-12-15T04:30:00+00:00", "value": 9_999_000},
+            {"at": "2026-12-15T05:30:00+00:00", "value": 10_004_890},
+        ]
+        payload = build_morning_report(
+            report,
+            session_id="sess-persisted-equity",
+            equity_history={
+                "opening_range": [
+                    {"at": "2026-12-15T04:30:00+00:00", "equity_paise": 9_999_000},
+                    {"at": "2026-12-15T05:30:00+00:00", "equity_paise": 10_004_890},
+                ],
+            },
+        )
+        by_id = {section["id"]: section for section in payload["sections"]}
+        rows = {
+            row["portfolio"]: row
+            for row in by_id["equity_and_drawdown"]["data"]["portfolios"]
+        }
+        self.assertEqual(rows["opening_range"]["observations"], 2)
+        self.assertEqual(
+            [(p["at"], p["value_paise"]) for p in rows["opening_range"]["points"]],
+            [
+                ("2026-12-15T04:30:00+00:00", 9_999_000),
+                ("2026-12-15T05:30:00+00:00", 10_004_890),
+            ],
+        )
+        # Portfolios without persisted points retain their bundle curve.
+        vwap_curve = report["strategy"]["portfolios"]["vwap"]["equity_curve"]
+        self.assertEqual(rows["vwap"]["observations"], len(vwap_curve))
+
 
 class MorningReportRendererTests(unittest.TestCase):
     def make_payload(self, session_id="sess-render-1") -> dict:

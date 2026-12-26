@@ -18,9 +18,10 @@ from backend.main import app
 from backend.persistence.live_journal import Journal
 
 from backend.core.market_time import IST
-from backend.execution.paper.checkpoint import PaperCheckpoint
+from backend.execution.paper.checkpoint import PaperCheckpoint, _decode_record
 from backend.execution.paper.controller import StrategyPaperSessionController
 from backend.execution.paper.session import SessionConflict
+from backend.execution.paper.strategy_bridge import ClosedPaperTrade
 from backend.persistence.research_journal import ResearchJournal
 from tests.test_paper_strategy_bridge import FakeCache, SYMBOL, instruments_fixture
 from tests.test_paper_strategy_session import MutableClock, read_report, strategy_config, wait_for
@@ -303,6 +304,33 @@ time.sleep(60)
             with self.assertRaisesRegex(SessionConflict, "checkpoint could not be verified"):
                 make_controller(root, clock).start()
             self.assertEqual(controller.report.read_bytes(), saved_report)
+
+    def test_legacy_trade_records_without_optional_timestamps_still_decode(self):
+        trade = _decode_record(
+            ClosedPaperTrade,
+            {
+                "symbol": SYMBOL,
+                "token": "123",
+                "strategy": "opening_range",
+                "side": "BUY",
+                "quantity": 10,
+                "entry_price_paise": 1000,
+                "exit_price_paise": 1050,
+                "entry_date": "2026-12-15",
+                "exit_date": "2026-12-15",
+                "entry_fee_paise": 2,
+                "exit_fee_paise": 2,
+                "gross_pnl_paise": 500,
+                "exit_reason": "target",
+                "signal_confidence": 0.8,
+            },
+            ("entry_date", "exit_date"),
+            ("entry_at", "exit_at"),
+        )
+        self.assertEqual(trade.net_pnl_paise, 496)
+        self.assertIsNone(trade.entry_at)
+        self.assertIsNone(trade.exit_at)
+        self.assertIsNone(trade.planned_risk_paise)
 
 
 if __name__ == "__main__":

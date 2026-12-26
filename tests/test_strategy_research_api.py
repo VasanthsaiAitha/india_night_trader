@@ -8,6 +8,7 @@ request, credentials or real order route is exercised.
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import os
@@ -941,6 +942,223 @@ class StrategyResearchApiTests(unittest.TestCase):
             self.assertIn("PAPER only", html_text)
             self.assertIn("No investment recommendations.", html_text)
             self.assertIn("Estimated charges", html_text)
+
+            # Cross-format reconciliation: JSON, CSV and HTML agree with each
+            # other and with the rows persisted in the research SQLite journal.
+            sections_by_id = {item["id"]: item for item in payload_json["sections"]}
+            persisted_session = self.journal.get_session(sid, include_report=False)
+            self.assertIsNotNone(persisted_session)
+            for field in (
+                "session_id", "classification", "completion_status", "data_label",
+                "evaluation_mode", "signal_mode", "session_date",
+            ):
+                self.assertEqual(payload_json[field], persisted_session[field], field)
+            self.assertEqual(payload_json["strategies"], persisted_session["strategies"])
+
+            csv_sections = csv_rows[1:]
+            self.assertEqual(len(csv_sections), 15)
+            for row, section in zip(csv_sections, payload_json["sections"]):
+                self.assertEqual(row[0], str(section["order"]))
+                self.assertEqual(row[1], section["id"])
+                self.assertEqual(row[3], section["status"])
+                self.assertEqual(row[4], sid)
+                self.assertEqual(json.loads(row[8]), section["data"], section["id"])
+
+            html_sections = html_text.split('<section class="report-section" ')[1:]
+            self.assertEqual(len(html_sections), 15)
+            for block, section in zip(html_sections, payload_json["sections"]):
+                self.assertIn(f'data-section="{section["id"]}"', block)
+                pre = block.split("<pre>", 1)[1].split("</pre>", 1)[0]
+                self.assertEqual(
+                    json.loads(html.unescape(pre)), section["data"], section["id"]
+                )
+
+            def paise(value):
+                return None if value is None else int(round(value * 100))
+
+            exported_trades = sections_by_id["closed_trades"]["data"]["closed_trades"]
+            stored_trades = self.journal.list_trades(sid)
+            self.assertEqual(len(exported_trades), len(stored_trades))
+            stored_trades_by_key = {}
+            for stored in stored_trades:
+                key = (
+                    stored["portfolio"], stored["strategy"], stored["symbol"],
+                    stored["side"], stored["quantity"], stored["entry_price_paise"],
+                    stored["exit_price_paise"], stored["entry_date"],
+                    stored["exit_date"], stored["exit_reason"],
+                )
+                stored_trades_by_key[key] = stored
+            self.assertEqual(len(stored_trades_by_key), len(stored_trades))
+            for row in exported_trades:
+                key = (
+                    row["portfolio"], row["strategy"], row["symbol"], row["side"],
+                    row["quantity"], paise(row["entry_price_inr"]),
+                    paise(row["exit_price_inr"]), row["entry_date"],
+                    row["exit_date"], row["exit_reason"],
+                )
+                stored = stored_trades_by_key.pop(key)
+                self.assertEqual(paise(row["gross_pnl_inr"]), stored["gross_pnl_paise"])
+                self.assertEqual(paise(row["net_pnl_inr"]), stored["net_pnl_paise"])
+                self.assertEqual(paise(row["entry_fee_inr"]), stored["entry_fee_paise"])
+                self.assertEqual(paise(row["exit_fee_inr"]), stored["exit_fee_paise"])
+                self.assertEqual(
+                    paise(row["fees_inr"]),
+                    stored["entry_fee_paise"] + stored["exit_fee_paise"],
+                )
+                self.assertEqual(row["signal_confidence"], stored["signal_confidence"])
+            self.assertEqual(stored_trades_by_key, {})
+
+            exported_fills = sections_by_id["simulated_fills"]["data"]["fills"]
+            stored_fills = self.journal.list_fills(sid)
+            self.assertEqual(len(exported_fills), len(stored_fills))
+
+            def fill_tuple(portfolio, strategy, symbol, side, qty, price, fee, pnl,
+                           at, reason, exit_reason):
+                return (
+                    portfolio, strategy, symbol, side, int(qty), price, fee, pnl,
+                    at, reason or "", exit_reason or None,
+                )
+
+            self.assertEqual(
+                sorted(
+                    fill_tuple(
+                        row["portfolio"], row["strategy"], row["symbol"], row["side"],
+                        row["quantity"], row["price_paise"], row["fee_paise"],
+                        row["pnl_paise"], row["at"], row["reason"], row["exit_reason"],
+                    )
+                    for row in stored_fills
+                ),
+                sorted(
+                    fill_tuple(
+                        row["portfolio"], row["strategy"], row["symbol"], row["side"],
+                        row["qty"], paise(row["price_inr"]), paise(row["fee_inr"]),
+                        paise(row["pnl_inr"]), row["at"], row["reason"],
+                        row["exit_reason"],
+                    )
+                    for row in exported_fills
+                ),
+            )
+
+            exported_signals = sections_by_id["observed_signals"]["data"]["signals"]
+            stored_signals = self.journal.list_signals(sid)
+            self.assertEqual(len(exported_signals), len(stored_signals))
+
+            def signal_tuple(strategy, symbol, side, confidence, entry, stop, target,
+                             reason, as_of):
+                return (
+                    strategy, symbol, side, round(float(confidence or 0.0), 6),
+                    -1 if entry is None else entry, -1 if stop is None else stop,
+                    -1 if target is None else target, reason or "", as_of or "",
+                )
+
+            self.assertEqual(
+                sorted(
+                    signal_tuple(
+                        row["strategy"], row["symbol"], row["side"], row["confidence"],
+                        row["entry_paise"], row["stop_paise"], row["target_paise"],
+                        row["reason"], row["as_of"],
+                    )
+                    for row in stored_signals
+                ),
+                sorted(
+                    signal_tuple(
+                        row["strategy"], row["symbol"], row["side"], row["confidence"],
+                        paise(row["entry_inr"]), paise(row["stop_inr"]),
+                        paise(row["target_inr"]), row["reason"], row["as_of"],
+                    )
+                    for row in exported_signals
+                ),
+            )
+
+            exported_rejections = sections_by_id["rejection_analysis"]["data"]
+            stored_rejections = [
+                row for row in self.journal.list_rejections(sid)
+                if row["category"] != "market_data"
+            ]
+            self.assertEqual(exported_rejections["total"], len(exported_rejections["rejections"]))
+            self.assertEqual(
+                sorted(
+                    (row["category"], row["strategy"] or None, row["symbol"] or None, row["reason"])
+                    for row in stored_rejections
+                ),
+                sorted(
+                    (row["category"], row["strategy"], row["symbol"], row["reason"])
+                    for row in exported_rejections["rejections"]
+                ),
+            )
+
+            exported_equity = {
+                row["portfolio"]: row
+                for row in sections_by_id["equity_and_drawdown"]["data"]["portfolios"]
+            }
+            persisted_equity = self.journal.equity_history(sid)["portfolios"]
+            self.assertEqual(set(exported_equity), set(persisted_equity))
+            persisted_portfolios = {
+                row["strategy"]: row for row in self.journal.list_portfolios(sid)
+            }
+            exported_metrics = sections_by_id["performance_metrics"]["data"]["metrics_by_portfolio"]
+            self.assertEqual(set(exported_metrics), set(persisted_portfolios))
+            for name, stored in persisted_portfolios.items():
+                self.assertEqual(exported_metrics[name], stored["analytics"], name)
+                self.assertEqual(payload_json["portfolios"][name]["metrics"], stored["analytics"], name)
+                self.assertEqual(
+                    len(payload_json["portfolios"][name]["closed_trades"]),
+                    stored["closed_trades"],
+                )
+                self.assertEqual(
+                    len(payload_json["portfolios"][name]["open_positions"]),
+                    stored["open_positions"],
+                )
+                points = exported_equity[name]["points"]
+                self.assertEqual(
+                    sorted((point["at"], point["value_paise"]) for point in points),
+                    sorted(
+                        (point["at"], point["equity_paise"])
+                        for point in persisted_equity[name]
+                    ),
+                    name,
+                )
+                self.assertEqual(exported_equity[name]["observations"], len(points))
+                self.assertEqual(
+                    exported_equity[name]["starting_capital_inr"],
+                    stored["starting_capital_inr"],
+                )
+                self.assertEqual(
+                    exported_equity[name]["ending_equity_inr"], stored["equity_inr"]
+                )
+                self.assertEqual(
+                    exported_equity[name]["peak_equity_paise"], stored["peak_equity_paise"]
+                )
+                self.assertEqual(
+                    exported_equity[name]["max_drawdown_paise"], stored["max_drawdown_paise"]
+                )
+                self.assertEqual(
+                    sections_by_id["portfolio_configuration"]["data"]["portfolios"][name]["starting_capital_inr"],
+                    stored["starting_capital_inr"],
+                )
+
+            stored_market = self.journal.market_data_health(sid)
+            exported_market = sections_by_id["market_data_health"]["data"]
+            for key in ("symbols", "with_bars", "with_errors", "cache_written", "holdout_touched"):
+                self.assertEqual(exported_market["counts"][key], stored_market["counts"][key], key)
+            self.assertEqual(
+                [
+                    (
+                        row["symbol"], row["source"], row["bar_count"],
+                        bool(row["cache_written"]), bool(row["holdout_touched"]),
+                        row["rejection_reason"], row["error"],
+                    )
+                    for row in exported_market["symbols"]
+                ],
+                [
+                    (
+                        row["symbol"], row["source"], row["bar_count"],
+                        row["cache_written"], row["holdout_touched"],
+                        row["rejection_reason"], row["error"],
+                    )
+                    for row in stored_market["symbols"]
+                ],
+            )
 
             stored_first = self.journal.get_export(export_id)
             first_paths = {

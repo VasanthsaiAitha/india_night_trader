@@ -1516,6 +1516,11 @@ class StrategyPaperSessionController:
                                 }
                                 for symbol, quote in valid.items()
                             }
+                        else:
+                            # A fully rejected batch supersedes earlier accepted
+                            # quotes; reports must not keep marking positions
+                            # with stale bids the session no longer holds.
+                            self._last_quotes = {}
                         result = session.process_quotes(valid, now, paused=paused)
                         for symbol, quote in valid.items():
                             stamp = quote["timestamp"]

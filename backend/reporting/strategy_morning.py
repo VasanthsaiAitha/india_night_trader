@@ -515,20 +515,20 @@ def build_morning_report(
     supplied_curves = equity_history if isinstance(equity_history, Mapping) else {}
     equity_by_portfolio: dict[str, list[dict]] = {}
     for name, bundle in portfolios.items():
-        points = bundle.get("equity_curve") or []
-        if not points and name in supplied_curves:
-            points = [
-                {
-                    "at": point.get("at"),
-                    "value": _int(point.get("value", point.get("equity_paise"))),
-                    "value_paise": _int(point.get("value", point.get("equity_paise"))),
-                    "equity_inr": _paise_to_inr(
-                        point.get("value", point.get("equity_paise"))
-                    ),
-                }
-                for point in _list(supplied_curves.get(name))
-                if isinstance(point, Mapping)
-            ]
+        points = [
+            {
+                "at": point.get("at"),
+                "value": _int(point.get("value", point.get("equity_paise"))),
+                "value_paise": _int(point.get("value", point.get("equity_paise"))),
+                "equity_inr": _paise_to_inr(
+                    point.get("value", point.get("equity_paise"))
+                ),
+            }
+            for point in _list(supplied_curves.get(name))
+            if isinstance(point, Mapping)
+        ]
+        if not points:
+            points = bundle.get("equity_curve") or []
         equity_by_portfolio[name] = points
 
     fills = []

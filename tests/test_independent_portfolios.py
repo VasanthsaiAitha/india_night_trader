@@ -562,7 +562,8 @@ class IndependentSessionTests(unittest.TestCase):
 
 
 class IndependentControllerTests(unittest.TestCase):
-    def make_controller(self, root: Path, config: dict, clock: MutableClock, **kwargs):
+    def make_controller(self, root: Path, config: dict, clock: MutableClock,
+                        *, broker_quotes=None, **kwargs):
         root.mkdir(parents=True, exist_ok=True)
         config_path = root / "config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -572,7 +573,7 @@ class IndependentControllerTests(unittest.TestCase):
             root / "out",
             cache_factory=lambda: FakeCache(),
             instruments=instruments_fixture(),
-            broker_quotes=Mock(),
+            broker_quotes=broker_quotes or Mock(),
             now_fn=clock,
             poll_seconds=0.05,
             **kwargs,
@@ -707,6 +708,62 @@ class IndependentControllerTests(unittest.TestCase):
             self.assertTrue(duplicate["deduplicated"])
             self.assertEqual(len(journal.list_trades(session_row["session_id"], limit=1000)),
                              expected_trades)
+
+    def test_all_rejected_quote_batch_clears_stale_marks_in_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            config = strategy_config(
+                data_label="external",
+                strategies=("opening_range", "momentum", "vwap"),
+            )
+            config["strategy"]["evaluation_mode"] = "independent"
+            fresh_calls = []
+
+            def quotes(symbols):
+                fresh = not fresh_calls
+                fresh_calls.append(tuple(symbols))
+                stamp = clock() if fresh else clock() - timedelta(seconds=120)
+                return [{
+                    "symbol": symbol,
+                    "timestamp": stamp.isoformat(),
+                    "bid": "10.49", "ask": "10.50",
+                    "bid_size": 100, "ask_size": 100,
+                } for symbol in symbols]
+
+            controller = self.make_controller(
+                root, config, clock, broker_quotes=quotes
+            )
+            try:
+                controller.start()
+                report = wait_for(
+                    lambda: (r := read_report(controller.report)) and
+                    r["state"]["positions"] and any(
+                        "Quote rejected: Quote is stale" in event["detail"]
+                        for event in r.get("events", [])
+                    ) and r,
+                    message="Stale quote batch after entry was not recorded",
+                )
+                self.assertEqual(report["state"]["quotes"], {})
+                books = report["strategy"]["portfolios"]
+                self.assertEqual(
+                    report["equity"],
+                    sum(bundle["equity_paise"] for bundle in books.values()),
+                )
+                for name, bundle in books.items():
+                    cost = sum(
+                        position["cost"]
+                        for position in bundle["open_positions"].values()
+                    )
+                    self.assertEqual(bundle["unrealized_pnl_paise"], 0, name)
+                    self.assertEqual(
+                        bundle["equity_paise"],
+                        bundle["cash_paise"] + cost,
+                        name,
+                    )
+            finally:
+                controller.stop()
+                controller.close()
 
     def test_shared_controller_report_retains_legacy_strategy_performance(self):
         with tempfile.TemporaryDirectory() as folder:

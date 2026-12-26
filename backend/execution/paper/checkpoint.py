@@ -67,7 +67,7 @@ def _decode_record(cls, record, days, timestamps):
     for key in days:
         values[key] = date.fromisoformat(values[key])
     for key in timestamps:
-        if values[key] is not None:
+        if values.get(key) is not None:
             values[key] = datetime.fromisoformat(values[key])
             if values[key].utcoffset() is None:
                 raise ValueError("PAPER checkpoint timestamp must have an offset.")
