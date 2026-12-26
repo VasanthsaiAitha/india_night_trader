@@ -244,3 +244,6 @@ PAPER evaluation configuration and shared performance reporting preparation pass
 The [Phase 5 independent review](testing/phase-5-independent-review.md) tracks offline fixes and verification. Verified recovery after a worker process kill and across a fresh FastAPI lifespan, with preserved fills and daily limits.
 
 Phase 5 financial checks reconcile slipped fills, modeled charges, deployed cost, equity, and realized and unrealized P&L against an independent Decimal ledger. Holding time, streaks, realized R and utilization are exposed in the dashboard. Older evidence may leave metrics unavailable.
+## Phase 5.5 operational checks
+
+The research branch includes local PAPER health status, operational report metrics, an offline readiness probe and paced synthetic testing. Live pacing and full-session wall-clock stability remain pending. See the [Phase 5.5 evidence](testing/phase-5-5-performance.md).

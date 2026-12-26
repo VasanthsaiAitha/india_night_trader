@@ -426,7 +426,9 @@ class StrategyPaperSessionController:
             status, message = "RECOVERING", "The feed resumed. Check that fresh quotes continue to arrive."
         else:
             status, message = "HEALTHY", "The PAPER worker has accepted recent quotes."
-        cutoff = datetime.combine(now.date(), parse_time(schedule["exit_after"]), IST) if schedule else None
+        cutoff = datetime.combine(
+            now.date(), min(parse_time(schedule["exit_after"]), MIS_BROKER_CUTOFF), IST,
+        ) if schedule else None
         return {
             "status": status, "message": message, "session_state": self.state,
             "session_id": recorded.get("session_id"), "open_positions": positions,

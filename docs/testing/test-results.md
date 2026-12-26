@@ -262,3 +262,6 @@ Five targeted execution tests passed with mocks, including no buy intent or brok
 ## Automated PAPER integration verification
 
 The full backend suite passed 353 tests and the full Playwright suite passed 18 tests. The production dashboard build passed. After adding the unresolved-report safeguard, all 11 strategy session backend tests passed, including the new safeguard regression. Automated tests use synthetic fixtures or mocked market data. Live market-hours verification remains pending.
+## Phase 5.5 research branch
+
+The complete backend suite passed 462 tests during Phase 5.5. The production TypeScript and Vite build passed, as did all four architecture checks and 26 Edge Playwright cases, including the real FastAPI dashboard, export and recovery cases. The crash fixture's follow-up test passed independently after adding an early-exit diagnostic and a 30-second readiness window. The isolated readiness report, deterministic pacing model, timing profiles, exact replay comparison and 900.508-second synthetic soak evidence are recorded in the [Phase 5.5 performance investigation](phase-5-5-performance.md).

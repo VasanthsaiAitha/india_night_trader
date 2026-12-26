@@ -74,10 +74,16 @@ def check(config_path: Path, workspace: Path) -> list[tuple[str, str, str]]:
             if not opening <= entry <= exit_at < closing:
                 raise ValueError("Invalid schedule order")
         record("PASS", "Configuration", "PAPER mode, schema, budgets, risk, strategies and schedule validated.")
-        today = datetime.now(IST).date()
-        upcoming = any(date.fromisoformat(day) >= today for day in config["sessions"])
-        record("PASS" if upcoming else "WARNING", "Session date",
-               "Scheduled date is current or upcoming." if upcoming else "Scheduled dates have passed.")
+        now = datetime.now(IST)
+        upcoming = [
+            day for day, schedule in config["sessions"].items()
+            if datetime.combine(date.fromisoformat(day), clock(schedule["open"]), IST) > now
+        ]
+        record("PASS" if upcoming else "WARNING", "Session opening",
+               "A scheduled opening is upcoming." if upcoming else "All scheduled openings have passed.")
+        if any((workspace / "output" / f"paper-full-day-{day}").exists() for day in upcoming):
+            record("WARNING", "Dated output",
+                   "A scheduled full-day output already exists. Confirm ownership before launch.")
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         record("FAIL", "Configuration", f"Validation failed ({type(exc).__name__}).")
 

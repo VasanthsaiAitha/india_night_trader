@@ -21,3 +21,8 @@ For the interactive Windows launcher see [local setup](../guides/local-setup.md)
 - From root, run `python -B -m unittest discover -s tests -p test_paper_checkpoint.py -v` for subprocess crash, FastAPI restart, and accelerated full-day cases.
 
 - From dashboard, run `npm run test:e2e -- paper-recovery.spec.ts --workers=1` for a real Vite/FastAPI process restart and financial display check. The fixture creates its own loopback servers and isolated SQLite files.
+- Run `python -B -m scripts.utilities.simulate_paper_pacing` for Phase 5.5 pacing.
+- Run `python -B -m unittest tests.test_paper_operational_readiness -q` for PAPER health and export containment.
+- Run `check-paper-readiness.cmd` for local prerequisites.
+- Run `run-paper-soak.cmd --seconds 900 --symbols 5 --mode independent` for the synthetic smoke preset. Set `--seconds 0` for accelerated fixture execution.
+- Set `E2E_API_PORT` and `E2E_DASHBOARD_PORT` to unused loopback ports if the Playwright defaults are occupied.

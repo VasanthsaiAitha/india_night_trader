@@ -58,3 +58,5 @@ The [full-day prospective PAPER runbook](guides/paper-full-day.md) covers the Wi
 
 - [Agent entry point](../AGENTS.md), [task routing](ai/TASK_ROUTING.md), [rolling handoff](ai/LAST_SESSION.md)
 - [Phase 5 independent review](testing/phase-5-independent-review.md)
+- [PAPER operational readiness and recovery](guides/paper-operational-readiness.md)
+- [Phase 5.5 performance evidence](testing/phase-5-5-performance.md)

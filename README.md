@@ -115,3 +115,6 @@ PAPER strategy configuration recognizes an evaluation mode (`shared` default or 
 For offline verification and the current merge gate, see the [Phase 5 independent review](docs/testing/phase-5-independent-review.md).
 
 Research metrics include timed holding intervals, win/loss streaks, realized R from the planned risk stored at entry, capital utilization and daily loss limit utilization. See the [Phase 5 offline verification](docs/testing/phase-5-independent-review.md).
+## PAPER operational checks
+
+The research worktree includes an [offline readiness checker and synthetic soak launcher](docs/guides/paper-operational-readiness.md). See the [pacing and persistence investigation](docs/testing/phase-5-5-performance.md) for measured limits and pending verification.

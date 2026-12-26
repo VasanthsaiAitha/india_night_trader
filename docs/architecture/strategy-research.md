@@ -282,3 +282,8 @@ Set `NIGHT_TRADER_RESEARCH_ROOT` to place `research.sqlite3` and its exports in 
 | Daily loss limit used | Positive magnitude of same-day net realized loss divided by the configured daily loss limit. A stop beyond the intended price can put usage above 100%. This current ratio can fall after a profitable exit while the daily halt remains latched. |
 
 Percentages are returned in percentage points. Missing historical evidence stays unavailable. The existing realized return is based on closed trades. Unrealized P&L and marked equity are displayed separately. Broker-verified charges remain outside this model. The [review](../testing/phase-5-independent-review.md) records independent Decimal examples.
+## PAPER operational health
+
+The strategy controller records successful local operations and quote-batch outcomes as it runs. The existing research status endpoint projects those observations, and morning report metadata includes batch availability, interruption time, scan counts and local write failures. Reading status does not enter the market-data transport. The controller remains the sole owner of its worker and checkpoint.
+
+See [request pacing and persistence](../testing/phase-5-5-performance.md) for the shared scheduler behavior and equity upsert changes.

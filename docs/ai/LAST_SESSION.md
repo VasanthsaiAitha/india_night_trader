@@ -34,3 +34,10 @@ That refactor is historical. The PAPER evaluation configuration and reporting pr
 The post-merge PAPER bridge and architecture checks passed all 66 targeted tests.
 
 </details>
+## Phase 5.5 research branch
+
+Local PAPER status and report telemetry, paced transport simulation, readiness checks and synthetic soak tooling were added on `feature/strategy-research-platform`. Preserve the December 28 configuration and launcher. Refer to the [Phase 5.5 evidence and limits](../testing/phase-5-5-performance.md) before treating any operational milestone as verified.
+
+`8e9ad8a` introduces guarded SQLite writes and request pacing simulation. `e13442c` introduces PAPER operational health, launchers, review fixes and regression coverage. The 14-symbol replay saved 97.5% of research row mutations. The one-symbol comparison matched account state, fills, equity and strategy evidence. The 26-case Edge suite and the TypeScript/Vite build passed. The crash fixture occasionally hit its eight-second startup poll under contention, so it now diagnoses early exit and allows 30 seconds for the same readiness assertion.
+
+The 900.508-second independent-book smoke completed with synthetic feed disconnection and stale-quote injection. One-hour and 6-hour-15-minute wall-clock tests, live broker pacing and dated master validation remain pending. The Windows readiness probe found no recognizable standalone PAPER watcher. The target report directory and dashboard worker ownership still require confirmation.

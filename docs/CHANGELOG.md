@@ -828,3 +828,10 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 - Added a browser regression that starts a PAPER session through the dashboard, terminates the backend, and starts the original setup through the dashboard after restart.
 - Exposed verified holding time, win/loss streaks, mean realized R, current capital utilization and daily loss limit usage. New PAPER trades retain the original planned risk. Existing research SQLite records are preserved through a nullable column migration.
 - Reconciled integer paise accounting and estimated charges with independent Decimal arithmetic. Trading limits, strategy parameters and tariff assumptions were preserved.
+## Phase 5.5 on the research branch
+
+- Skip unchanged equity-point writes while preserving corrections.
+- Add PAPER operational health to research status and report metadata.
+- Add offline readiness and soak launchers and a deterministic request-pacing simulator.
+- Restrict export downloads to the reports root and display unavailable analytics explicitly.
+- Label equity charts using the actual shared time domain.

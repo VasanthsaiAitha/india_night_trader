@@ -38,7 +38,12 @@ class PaperOperationalTests(unittest.TestCase):
                 measured = simulate(symbols)
                 self.assertLessEqual(measured["peak_requests_in_60_seconds"], 10)
                 self.assertGreaterEqual(measured["scan_max_seconds"], (symbols - 1) * 6.5)
-        self.assertGreater(simulate(14)["quote_gap_max_seconds"], 60)
+        fourteen = simulate(14)
+        self.assertEqual(fourteen["quote_gap_max_seconds"], 97.5)
+        self.assertEqual(fourteen["candle_age_at_first_quote_max_seconds"], 150.5)
+        delayed = simulate(1, duration=1800, latency=1, quote_lag=4)
+        self.assertGreaterEqual(delayed["synthetic_quote_age_mean_seconds"], 5)
+        self.assertLess(delayed["synthetic_quote_age_max_seconds"], 6)
 
     def test_feed_recovery_report(self):
         with TemporaryDirectory() as folder:
