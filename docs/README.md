@@ -15,9 +15,13 @@
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
 
+### December 26, 2026 · Phase 5 independent verification follow-up
+
+Independent review fixed stale quote marks after fully rejected batches, independent portfolio inputs for newly added strategies, report-export/SQLite equity reconciliation and optional checkpoint timestamp decoding; it also added a nine-regime synthetic full-day matrix and a four-size synthetic resource profile. Offline backend, build and browser gates pass; live-market independent PAPER validation, long-duration soak and contract-note charges remain pending. See the [independent review](testing/phase-5-independent-review.md).
+
 ### December 24, 2026 · Strategy research platform (Phase 5)
 
-The PAPER-only Strategy Research platform is implemented and offline-tested: isolated per-strategy virtual portfolios (`evaluation_mode: shared|independent`, shared default), one immutable market-data snapshot per update, Decimal analytics, SQLite research persistence with dedupe/classification, 15-section JSON/CSV/HTML morning reports and `/api/strategy-research/*`. The dashboard `STRATEGY RESEARCH` section has eight panels. Independent mode, real-backend browser flows and contract-note charges await live verification; no broker writes or strategy auto-promotion exist. See [architecture](architecture/strategy-research.md), [user guide](guides/strategy-research.md) and [test results](testing/test-results.md).
+The PAPER-only Strategy Research platform is implemented and offline-tested: isolated per-strategy virtual portfolios (`evaluation_mode: shared|independent`, shared default), one immutable market-data snapshot per update, Decimal analytics, SQLite research persistence with dedupe/classification, 15-section JSON/CSV/HTML morning reports and `/api/strategy-research/*`. The dashboard `STRATEGY RESEARCH` section has eight panels. Real-backend offline browser flows (recorded sessions, exports, independent setup inputs and process-restart recovery) passed; live-market independent-mode PAPER validation and contract-note charges remain pending. No broker writes or strategy auto-promotion exist. See [architecture](architecture/strategy-research.md), [user guide](guides/strategy-research.md) and [test results](testing/test-results.md).
 
 
 See the [December 10 MIS readiness report](MIS_READINESS.md). Live entry remains blocked. The updated backend stops MIS placements and modifications at 15:05 IST. Resolve exposure earlier and check Kotak directly if an exit fails.

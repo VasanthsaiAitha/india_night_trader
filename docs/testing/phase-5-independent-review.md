@@ -78,6 +78,66 @@ After the final checkpoint changes, the full Edge suite still passed all 24 case
 - A reversed-input fixture verified sorted close-time streaks and break-even behavior, a 180-second mean hold, mean R of 0.4, 25% deployed-capital usage and 150% daily loss limit usage. Invalid timestamps or absent planned risk remain unavailable. A legacy-schema fixture proved the nullable migration preserves existing rows. In a separate synthetic controller run, planned risk was read from SQLite and all six new metrics matched the research API/service path and JSON/CSV morning exports. HTML included the same metric fields.
 - `7e0d63f` adds the financial evidence and checks. `79b41c8` adds the dashboard process-restart regression. The full backend suite passed 455 cases in 122.107 s. Four architecture checks passed separately in 1.150 s. TypeScript and the production build passed. The first full Edge run passed the new recovery case but found that the pre-existing analytics assertion matched both tables. The assertion was scoped to its original table with the original expected values. Final Edge rerun passed all 25 tests in 1.3 minutes with zero failures or skips. The selector-only correction is `0de1a74`.
 
+## Independent verification follow-up (December 25–26, 2026)
+
+The follow-up reviewed the controller, strategy bridge, independent books/session, checkpoint, analytics, live feed, dashboard API/main, research journal/schema/routes/service/models, morning report, synthetic regime suite and all strategy-research/`PaperSessionSetup`/`main.tsx` frontend files. It ran offline only: no live broker requests, orders, production databases or holdout reads.
+
+### Additional review fixes
+
+| Severity | Location | Finding | Resolution |
+| --- | --- | --- | --- |
+| P1 | `controller.py`, quote marking | After a fully rejected quote batch (no valid quotes), `_last_quotes` retained earlier accepted quotes, so reports could keep marking open positions with superseded bids. | Clear `_last_quotes` when a batch has no valid quotes. Regression `test_all_rejected_quote_batch_clears_stale_marks_in_report`. |
+| P1 | `PaperSessionSetup.tsx`, independent limits | Independent portfolio override inputs rendered only for strategies already stored in the saved setup, hiding fields for newly selected strategies. | Render fields for every strategy row; submission still restricts overrides to checked strategies. New E2E test `independent PAPER portfolio limits are shown for strategies added to a saved setup`. |
+| P2 | `strategy_morning.py`, `build_morning_report` | Exports preferred the in-memory report bundle curve over supplied persisted journal history, so exported equity points could diverge from deduplicated `research_equity` rows. | Prefer non-empty supplied persisted equity history and fall back to the bundle curve when unavailable. Regression `test_persisted_equity_history_is_preferred_over_bundle_curve`. |
+| P3 | `checkpoint.py`, `_decode_record` | Optional timestamp keys were read directly, raising `KeyError` for records without them. | Treat absent optional timestamp keys as unavailable; malformed or timezone-naive values still fail. Regression `test_legacy_trade_records_without_optional_timestamps_still_decode`. This is defensive branch-local hardening: the checkpoint module postdates the trade timestamp fields, so no released checkpoint format is affected. |
+| Test-only | `dashboard/e2e/paper-recovery.spec.ts` | The fixed 5-second backend readiness poll was shorter than Python/FastAPI startup on the contended host. | Raise that readiness poll to 30 seconds without changing assertions or product behavior. |
+
+The independent lifecycle API test (`test_independent_session_lifecycle_reads_exports_and_restart`) now reconciles exports and SQLite exactly: session metadata, 15 sections in JSON/CSV/HTML, trades, fills, signals, rejections, equity points, market-data counts, metrics, starting capital, peak and drawdown, plus exact exported equity-point equality with `research_equity`.
+
+### Synthetic full-day regime matrix and resource profile
+
+`tests/test_paper_full_day_regimes.py` runs real PAPER controller days from 09:14:30 to 15:30 IST on synthetic minute bars and quotes with disposable SQLite for nine regimes and all three strategies in independent mode:
+
+- `uptrend` and `volatile`: complete days with ORB target exits.
+- `downtrend` and `sideways`: complete days with no ORB fills.
+- `failed_breakout`: injected feed disconnect and stale quote; ORB stop exit at 10:32 IST; complete.
+- `illiquid` and `wide_spread`: every quote rejected for zero size or wide spread; no fills; incomplete with explicit event detail.
+- `cutoff_recovery`: missing quote at 15:05 IST then recovery; ORB MIS-cutoff exit; complete.
+- `cutoff_missing`: no fresh exit quotes after 15:05 IST; open positions remain; incomplete with explicit outcome reason.
+
+Across all regimes the suite checks fill times within 09:15–15:30 IST, BUY times before 14:30 IST, no duplicate same-portfolio/symbol entry, matched exit quantity, P&L equal to gross minus entry and exit fees, open lots equal report positions, cash equal to starting cash plus realized P&L minus open cost, `synthetic_paper` classification, journal/report fill count equality and SQLite `quick_check`. These are synthetic fixtures, not prospective or live-market signals.
+
+The module CLI profiles a complete synthetic volatile day with 30-second virtual polling on one process (windows `python -B -m tests.test_paper_full_day_regimes --symbols N --poll-seconds 30`). All sizes had status `complete`, 753 checkpoint commits, 753 research write transactions, 2,160 `research_equity` rows, 10 fills, 5 trades, 719 quote batches and no injected faults:
+
+| Symbols | Elapsed s | Research row changes | Research DB bytes | Checkpoint bytes | Candle calls | Largest quote batch | Peak working set bytes | Final private commit bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 32.699 | 785,708 | 1,597,440 | 819,200 | 348 | 1 | 64,499,712 | 48,476,160 |
+| 5 | 65.224 | 789,679 | 3,973,120 | 2,809,856 | 1,740 | 5 | 73,150,464 | 50,651,136 |
+| 14 | 144.769 | 798,616 | 9,314,304 | 7,299,072 | 4,872 | 14 | 92,778,496 | 57,049,088 |
+| 20 | 178.531 | 804,574 | 12,890,112 | 10,297,344 | 6,960 | 20 | 104,624,128 | 60,239,872 |
+
+Row changes sum SQLite `total_changes` inside write transactions. Peak working set and private commit are OS process counters for the test process. This profile is an accelerated single-process synthetic run on this Windows host; it excludes network pacing and browser polling and does not replace a long-duration soak or live-market run.
+
+### Non-blocking observations
+
+- `ResearchService.download_export()` verifies the recorded export file exists but does not re-check containment under the configured reports root. Records are written only by server-side export code behind dashboard authentication; an explicit containment check would be defense-in-depth for a tampered local database.
+- `ResearchService.status()` catches broad exceptions and returns a fallback status; useful for polling resilience, though it can mask programming errors in diagnostics.
+- Monitor projection falls back to `_empty_metrics` when a journal row lacks stored analytics, showing zero/empty monitor values rather than recomputing from trades; trade/export analytics keep unavailable values explicit.
+- `_inr()` and `_paise_from_inr()` catch broad conversion errors and return fallbacks rather than failing report rendering.
+- `VisualAnalytics.tsx` labels first and last x-axis endpoints across flattened series, which is slightly ambiguous at series boundaries; `TradeResearch.tsx` paise-sign fallback preserves the sign.
+
+### Final offline verification
+
+| Check | Actual result |
+| --- | --- |
+| Backend unittest discovery | 459 passed, 0 failed, 0 skipped, 408.302 s (`python -B -m unittest discover -s tests -q`); baseline before follow-up fixes was 456 passed in 262.043 s on the same host. |
+| Architecture | 4 passed separately in 4.727 s, also included in backend discovery. |
+| TypeScript and Vite | Passed, 66 modules, Vite 6.4.6, 3.89 s (`npm run build`; baseline 1.10 s). |
+| Playwright with one Edge worker | 26 passed, 0 failed, 0 skipped, 6.7 min; baseline earlier was 25 passed in 48.8 s with two workers. |
+| Synthetic regimes and profile | Nine-regime matrix passed; four-size profile completed as tabulated above. |
+
+The host slowed markedly during the follow-up: isolated mocked browser specs took 10–30× baseline (trace network entries showed 0.5–2 s per asset or action), two-worker runs hit 30 s test timeouts in unrelated mocked specs, and a single-worker run initially failed only `paper-recovery.spec.ts` at its fixed 5-second backend readiness poll while Python import alone took ~2.4 s. Raising that readiness poll to 30 seconds (test-only) let the recovery spec pass alone in 50.1 s and the final full run pass 26/26. No product timeout, assertion or existing test was removed or weakened. The slower backend and build times above occurred on the same contended host.
+
 ## Readiness
 
-**NOT READY TO MERGE against the complete Phase 5 checklist.** Same-day restart recovery passed offline. The requested restart and financial checks passed offline. Live-market validation, long-run resource checks and the full prospective market-regime matrix remain open. Monday's prepared shared PAPER launcher and config were preserved in this branch. Live startup and data quality for that session were outside this offline check. PAPER remains the default and LIVE_AUTO stays disabled.
+**NOT READY TO MERGE against the complete Phase 5 checklist.** The offline gates pass: 459 backend tests, four architecture checks, TypeScript/Vite build, 26 Edge Playwright tests, synthetic nine-regime days, the short synthetic resource profile and the requested restart/financial/export checks. Live-market independent-mode PAPER validation, long-duration resource behavior and statement-backed actual charges remain open external evidence. Monday's prepared shared PAPER launcher and config were preserved in this branch byte-for-byte. Live startup and data quality for that session were outside this offline check. PAPER remains the default and LIVE_AUTO stays disabled.

@@ -1,12 +1,13 @@
 # Strategy research platform (Phase 5)
 
-Implemented and offline-tested on December 24, 2026. It is PAPER-only research
-infrastructure: no broker SDK or order endpoint is reachable from the research,
-analytics, reporting or independent PAPER modules, and no strategy is
-automatically promoted from research to live trading or to another portfolio.
-Live-market verification of an independent-mode PAPER session, browser
-verification against a real running backend and contract-note charges remain
-pending.
+Implemented and offline-tested on December 24, 2026, with further independent
+verification on December 25–26, 2026. It is PAPER-only research infrastructure:
+no broker SDK or order endpoint is reachable from the research, analytics,
+reporting or independent PAPER modules, and no strategy is automatically
+promoted from research to live trading or to another portfolio. Live-market
+verification of an independent-mode PAPER session and contract-note charges
+remain pending; recorded sessions, exports, setup inputs and process-restart
+recovery have real-backend offline browser coverage.
 
 ## Evaluation modes and configuration
 
@@ -64,8 +65,9 @@ Per update:
    are unchanged). There is no per-strategy market-data request.
 2. `process_quotes()` freezes the validated quote mapping into an immutable
    snapshot (`MappingProxyType`) shared read-only by every strategy book.
-   Shared mode also freezes its snapshot. Malformed/missing quotes are skipped;
-   no price is fabricated.
+   Shared mode also freezes its snapshot. Malformed/missing quotes are skipped
+   and no price is fabricated. A fully rejected quote batch clears previously
+   held marks so reports never mark positions using superseded bids.
 3. For each strategy book in isolation: exit checks (stop, target, scheduled
    exit, MIS cutoff, strategy SELL) using current bids, then same-strategy BUY
    entries using current asks and that book's settings/counters, then equity
@@ -220,7 +222,9 @@ banner/reason; missing data is marked unavailable and never fabricated.
 unique directory `output/research/reports/<session_id>/<timestamp>-<digest>/`
 (atomic writes, suffixing on collision) so prior exports are never overwritten.
 Exports are recorded in `morning_report_exports`, survive restart and are
-downloadable from the API/UI.
+downloadable from the API/UI. When persisted `research_equity` rows are
+available, report sections use that deduplicated journal history rather than
+the in-memory report curve, so JSON, CSV and HTML exports reconcile with SQLite.
 
 ## Dashboard
 
@@ -233,7 +237,9 @@ monitor (`LiveStrategyMonitor`), side-by-side comparison
 (`TradeExplorer`), "Why this trade?" decision transparency
 (`TradeExplanation`), historical session explorer (`SessionExplorer`) and
 market data health (`MarketDataHealthPanel`). `PaperSessionSetup.tsx` also
-exposes `evaluation_mode` and independent portfolio fields.
+exposes `evaluation_mode` and independent portfolio fields for every strategy
+row, including strategies newly added to a saved setup; submission still
+applies overrides only to checked strategies.
 
 Playwright (`dashboard/e2e/strategy-research.spec.ts`, 3 tests) verifies the
 eight panels with mocked research API responses, form validation/save
@@ -248,13 +254,20 @@ external venv when the worktree has none.
 - **Implemented and offline-tested:** configuration, isolated books,
   immutable shared snapshot, Decimal analytics, SQLite persistence/dedupe,
   15-section reports, 19 API operations, UI build and new Playwright spec.
-- **Browser verified (mocked API):** Strategy Research UI flows in Chromium/
-  Edge Playwright run.
+- **Browser verified (mocked API and real-backend offline):** Strategy Research
+  UI flows in Edge Playwright, plus real FastAPI/SQLite recorded-session views,
+  exports, independent-portfolio setup fields and a browser-driven backend
+  process restart using synthetic fixtures.
+- **Synthetic full-day coverage:** nine accelerated synthetic regimes exercise
+  uptrend, downtrend, sideways, failed breakout with quote recovery, volatile,
+  illiquid, wide spread, and MIS-cutoff recovery/missing quote paths through
+  the real PAPER controller and disposable SQLite. An optional CLI profile
+  reports elapsed time, row changes, database/checkpoint sizes and peak memory.
 - **Pending verification:** a real live-market PAPER session in
-  `evaluation_mode: independent` (before close, with full scan sequence),
-  browser flows against the real backend, and statement-backed actual charges;
-  existing December 28 full-day PAPER configuration/run and December 4 holdout
-  are untouched. LIVE_AUTO stays disabled and PAPER remains the default.
+  `evaluation_mode: independent` (before close, with full scan sequence) and
+  statement-backed actual charges; existing December 28 full-day PAPER
+  configuration/run and December 4 holdout are untouched. LIVE_AUTO stays
+  disabled and PAPER remains the default.
 
 Set `NIGHT_TRADER_RESEARCH_ROOT` to place `research.sqlite3` and its exports in a dedicated directory. The prospective candle adapter admits minute candles after their one-minute interval completes. The controller discards stale strategy signals after a failed rescan and continues risk exits with accepted quotes. The controller checkpoints same-day positions and daily limits before publishing reports. See [PAPER checkpoint recovery](paper-checkpoint.md) and the [independent review](../testing/phase-5-independent-review.md).
 

@@ -75,8 +75,7 @@ HTML attachments.
 - Historical cache data, synthetic tests and live read-only PAPER runs are
   classified separately. The December 4 holdout is never touched and no later
   quote is applied to historical decisions.
-- Independent-mode live-market verification and browser verification against
-  the real backend have been exercised for recorded-session views and exports using a synthetic controller run. Browser-driven lifecycle and live-market coverage remain pending.
+- Recorded-session views, exports, independent-portfolio setup inputs and a browser-driven backend process restart have real-backend offline verification using synthetic controller fixtures. Live-market independent PAPER validation and contract-note charges remain pending.
 
 ## Recover a running PAPER setup
 

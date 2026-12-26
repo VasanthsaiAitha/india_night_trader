@@ -166,8 +166,8 @@ This plan outlines how to connect the existing market-driven discovery, strategy
 
 ## Testing
 
-- Backend: `python -m unittest discover -s tests` (must pass before each phase). Current full suite: 436 tests OK (December 24 Strategy Research update).
-- Browser: `npx playwright test` from `dashboard/` (current: 23 Playwright tests; `workers: 2` in config).
+- Backend: `python -m unittest discover -s tests` (must pass before each phase). Current full suite results are in [test results](../testing/test-results.md).
+- Browser: `npx playwright test` from `dashboard/` (`workers: 2` in config; use `--workers=1` on a slow or contended host). Current results are in [test results](../testing/test-results.md).
 - All tests must pass before considering a phase complete. Live verification is tracked separately in [strategy validation](../testing/strategy-validation.md) and is never inferred from mocks.
 
 ## Definition of Done

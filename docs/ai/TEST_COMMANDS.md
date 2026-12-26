@@ -9,7 +9,8 @@ Use [local setup](../guides/local-setup.md) to install Python and dashboard depe
 | Strategy research modules | From root, `python -B -m unittest tests.test_independent_portfolios tests.test_strategy_research_analytics tests.test_strategy_research_journal tests.test_strategy_morning_report tests.test_strategy_research_api -q` |
 | Import boundaries and path compatibility | From root, `python -B -m unittest discover -s tests/architecture -q` |
 | TypeScript and production build | From dashboard, `npm run build` |
-| Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=2` (config sets `workers: 2`; use `--workers=1` for a single worker). Set `E2E_PYTHON` to an external venv Python and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |
+| Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=2` (config sets `workers: 2`; use `--workers=1` on a slow or contended host when 5-second action timeouts occur under parallel workers). Set `E2E_PYTHON` to an external venv Python and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |
+| Synthetic full-day regimes and profile CLI | From root, `python -B -m unittest tests.test_paper_full_day_regimes -q` runs the nine-regime matrix. For a JSON resource profile, run as a module from the repo root: `python -B -m tests.test_paper_full_day_regimes --symbols 5 --poll-seconds 30` (direct script paths fail to import `backend`). |
 | Strategy research browser spec only | From dashboard, set `E2E_PYTHON` if needed then `npx playwright test e2e/strategy-research.spec.ts` |
 | Offline PAPER replay | From root, `python -B night_trader.py replay --config config.example.json --input data/demo_quotes.jsonl --output output/refactor-smoke` |
 | Diagnostic usage | From root, `python -B trace_historical_candles.py --help` or `python -B overnight_demo.py --help` |
