@@ -309,7 +309,7 @@ export function PaperSessionSetup({ showControls = true }: { showControls?: bool
           </div>
           {evaluationMode === 'independent' && <FieldGroup title="Independent PAPER portfolio limits">
             <p>Each selected strategy receives its own isolated simulated cash, positions, risk limits, entry counters and drawdown. Virtual accounts are never pooled. Default experiments use INR 100000 capital, INR 25000 max position, INR 1000 risk per entry, INR 2000 daily loss, 5 entries per day and 2 concurrent positions.</p>
-            {strategies.filter(([name]) => (savedStrategy?.strategies?.length ? savedStrategy.strategies.includes(name) : true)).map(([name, label]) => (
+            {strategies.map(([name, label]) => (
               <div key={name} className="setup-grid">
                 {independentPortfolioFields.map(([key, fieldLabel, fallback]) => (
                   <InputField key={key}

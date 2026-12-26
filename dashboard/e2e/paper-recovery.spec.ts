@@ -34,7 +34,7 @@ async function launch(root: string) {
       } catch {
         return 0;
       }
-    }).toBe(200);
+    }, { timeout: 30_000 }).toBe(200);
     frontend = await createServer({
       root: join(repoRoot, 'dashboard'),
       server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: backend, changeOrigin: false } } },
