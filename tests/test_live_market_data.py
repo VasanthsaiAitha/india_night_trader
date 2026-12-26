@@ -211,6 +211,7 @@ class MinuteCandlesTests(unittest.TestCase):
         calls = []
         responses = [
             FakeHTTPResponse({}, status_code=429, headers={"Retry-After": "30"}),
+            FakeHTTPResponse({}, status_code=429, headers={"Retry-After": "45"}),
             FakeHTTPResponse({
                 "status": "SUCCESS",
                 "data": {"candles": [minute_row("2026-12-24T09:15:00+05:30")]},
@@ -235,10 +236,25 @@ class MinuteCandlesTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveMarketDataError, "cooldown active"):
             provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(provider.pacing_status(), {
+            "cooldown_seconds_remaining": 30, "rate_limit_occurrences": 1,
+            "candle_http_failures": 1,
+        })
         clock.now += 31
+        with self.assertRaisesRegex(LiveMarketDataError, "429"):
+            provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual(provider.pacing_status(), {
+            "cooldown_seconds_remaining": 45, "rate_limit_occurrences": 2,
+            "candle_http_failures": 2,
+        })
+        with self.assertRaisesRegex(LiveMarketDataError, "cooldown active"):
+            provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual(len(calls), 2)
+        clock.now += 46
         bars, _ = provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(len(bars), 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(provider.pacing_status()["cooldown_seconds_remaining"], 0)
 
     def test_minute_candles_pace_request_interval(self):
         clock = FakeMonotonic()

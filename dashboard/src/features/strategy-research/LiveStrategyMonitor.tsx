@@ -8,7 +8,7 @@ import { inr, paiseInr, pnlClass, ratePct, signedInr, text } from './format';
 
 function PortfolioMonitorCard({ portfolio }: { portfolio: PortfolioMonitorRecord }) {
   const metrics = portfolio.metrics ?? {};
-  const closed = metrics.total_trades ?? portfolio.closed_trades ?? 0;
+  const closed = metrics.total_trades ?? portfolio.closed_trades ?? 'Unavailable';
   const netPnl = metrics.net_pnl_inr ?? portfolio.realized_pnl_inr;
   return (
     <section className="research-portfolio-card" aria-label={`${portfolio.strategy} portfolio monitor`}>
@@ -31,7 +31,7 @@ function PortfolioMonitorCard({ portfolio }: { portfolio: PortfolioMonitorRecord
         </Metric>
         <Metric label="Estimated charges">{inr(portfolio.fees_paid_inr)}</Metric>
         <Metric label="Closed trades">{closed}</Metric>
-        <Metric label="Open positions">{portfolio.open_positions ?? metrics.open_positions ?? 0}</Metric>
+        <Metric label="Open positions">{portfolio.open_positions ?? metrics.open_positions ?? 'Unavailable'}</Metric>
         <Metric label="Win rate">{ratePct(metrics.win_rate)}</Metric>
         <Metric label="Net P&L" className={pnlClass(netPnl)}>{signedInr(netPnl)}</Metric>
         <Metric label="Profit factor">
@@ -39,6 +39,7 @@ function PortfolioMonitorCard({ portfolio }: { portfolio: PortfolioMonitorRecord
         </Metric>
         <Metric label="Max drawdown">{paiseInr(portfolio.max_drawdown_paise)}</Metric>
       </dl>
+      {portfolio.metrics_available === false && <p className="research-warning">Portfolio analytics are unavailable.</p>}
       {metrics.insufficient_evidence && <p className="research-warning">
         Insufficient closed-trade evidence for comparative metrics
         {metrics.evidence_level ? ` (${metrics.evidence_level})` : ''}.
@@ -97,6 +98,12 @@ export function LiveStrategyMonitor({ refreshToken = 0 }: { refreshToken?: numbe
       {error && <p role="alert">{error}</p>}
       {!status && !error && <p role="status">Loading live strategy monitor…</p>}
       {status && <>
+        <section aria-label="System Health">
+          <h3>System Health</h3>
+          {error || !status.system_health ? <p>Current PAPER health is unavailable.</p> : (
+            <SystemHealth health={status.system_health} />
+          )}
+        </section>
         <p className="research-status-line">
           State: <strong>{status.state}</strong>
           {status.paused ? ' · New entries paused' : ''} ·
@@ -130,4 +137,44 @@ export function LiveStrategyMonitor({ refreshToken = 0 }: { refreshToken?: numbe
       </>}
     </Card>
   );
+}
+
+function SystemHealth({ health }: { health: NonNullable<ResearchStatus['system_health']> }) {
+  const color = ['HEALTHY', 'COMPLETED'].includes(health.status) ? '#78edac'
+    : ['CRITICAL', 'INCOMPLETE', 'DISCONNECTED'].includes(health.status) ? '#ff9b9b' : '#f3c879';
+  const time = (value?: string | null) => value
+    ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
+    : 'Unavailable';
+  return <>
+    <p><strong style={{ color }}>{health.status}</strong> · {health.message}</p>
+    <dl className="research-metrics">
+      <Metric label="PAPER session">{health.session_id ?? 'Unavailable'}</Metric>
+      <Metric label="Portfolios">{health.portfolios.join(', ') || 'Unavailable'}</Metric>
+      <Metric label="Outstanding positions">{health.open_positions ?? 'Unavailable'}</Metric>
+      <Metric label="Strategy worker">{health.worker_active ? 'Active' : 'Idle'}</Metric>
+      <Metric label="SQLite">{health.sqlite_status}</Metric>
+      <Metric label="Process CPU">{health.process?.cpu_percent == null
+        ? 'Unavailable' : `${health.process.cpu_percent}%`}</Metric>
+      <Metric label="Process memory">{health.process?.memory_bytes == null
+        ? 'Unavailable' : `${(health.process.memory_bytes / 1024 ** 2).toFixed(1)} MiB`}</Metric>
+      <Metric label="Last accepted quote">{time(health.last_accepted_quote_at)}</Metric>
+      <Metric label="Last completed candle bar">{time(health.last_completed_candle_bar_at)}</Metric>
+      <Metric label="Last strategy evaluation">{time(health.last_strategy_evaluation_at)}</Metric>
+      <Metric label="Last database write">{time(health.last_database_write_at)}</Metric>
+      <Metric label="Last checkpoint">{time(health.last_checkpoint_at)}</Metric>
+      <Metric label="Last report">{time(health.last_report_at)}</Metric>
+      <Metric label="Exit cutoff">{time(health.cutoff_at)}</Metric>
+      <Metric label="Feed recoveries">{health.feed_recoveries ?? 'Unavailable'}</Metric>
+      <Metric label="Rate-limit cooldown">
+        {health.rate_limit?.cooldown_seconds_remaining == null ? 'Unavailable'
+          : `${Math.ceil(health.rate_limit.cooldown_seconds_remaining)} s remaining`}
+      </Metric>
+    </dl>
+    {!!health.recent_feed_events?.length && <>
+      <h4>Recent feed events</h4>
+      <ul>{health.recent_feed_events.slice(-4).reverse().map(event => (
+        <li key={`${event.at}-${event.level}`}>{time(event.at)} · {event.level} · {event.message}</li>
+      ))}</ul>
+    </>}
+  </>;
 }

@@ -70,6 +70,8 @@ class KotakReadOnlyMarketData:
         self._monotonic = monotonic
         self._last_request_at: Optional[float] = None
         self._cooldown_until = 0.0
+        self._rate_limit_count = 0
+        self._candle_http_failures = 0
         self._quotes_client = None
 
     # ------------------------------------------------------------- transport
@@ -102,6 +104,15 @@ class KotakReadOnlyMarketData:
     def _start_cooldown(self, seconds: Optional[float] = None) -> None:
         wait = self._cooldown_seconds if seconds is None else max(1.0, float(seconds))
         self._cooldown_until = self._monotonic() + wait
+        self._rate_limit_count += 1
+
+    def pacing_status(self) -> dict:
+        """Return local scheduler state without touching the transport."""
+        return {
+            "cooldown_seconds_remaining": max(0, self._cooldown_until - self._monotonic()),
+            "rate_limit_occurrences": self._rate_limit_count,
+            "candle_http_failures": self._candle_http_failures,
+        }
 
     def _observed_at(self) -> str:
         value = self._now()
@@ -150,6 +161,8 @@ class KotakReadOnlyMarketData:
 
         status_code = getattr(response, "status_code", None)
         observed_at = self._observed_at()
+        if isinstance(status_code, int) and status_code >= 400:
+            self._candle_http_failures += 1
         if status_code == 429:
             self._start_cooldown(self._retry_after(response))
             raise LiveMarketDataError(

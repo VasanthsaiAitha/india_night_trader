@@ -98,8 +98,14 @@ time.sleep(60)
                 [sys.executable, "-B", "-m", "tests.test_paper_checkpoint", str(root)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ) as worker:
+                def child_has_fills():
+                    code = worker.poll()
+                    if code is not None:
+                        self.fail(f"PAPER fixture exited before publication (exit code {code})")
+                    return fill_count(recovered, 2)
+
                 try:
-                    first = wait_for(lambda: fill_count(recovered, 2), message="Child did not open both books")
+                    first = wait_for(child_has_fills, timeout=30, message="Child did not open both books")
                     with self.assertRaisesRegex(SessionConflict, "workspace is in use"):
                         recovered.start()
                 finally:

@@ -127,8 +127,8 @@ class PortfolioMonitorRecord(BaseModel):
     fees_paid_inr: Optional[float] = None
     peak_equity_paise: Optional[int] = None
     max_drawdown_paise: Optional[int] = None
-    open_positions: int = 0
-    closed_trades: int = 0
+    open_positions: Optional[int] = None
+    closed_trades: Optional[int] = None
     metrics: dict[str, Any] = Field(default_factory=dict)
     status: dict[str, Any] = Field(default_factory=dict)
     engine: dict[str, Any] = Field(default_factory=dict)

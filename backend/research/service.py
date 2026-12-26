@@ -16,9 +16,10 @@ here are display-only rounding to INR paise.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Mapping, Optional
+import sqlite3
 import uuid
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
@@ -56,9 +57,9 @@ def _inr(paise) -> Optional[float]:
         return None
     try:
         value = Decimal(str(int(paise))) / Decimal(100)
-    except Exception:
+        return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         return None
-    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _paise_from_inr(value) -> Optional[int]:
@@ -66,11 +67,11 @@ def _paise_from_inr(value) -> Optional[int]:
         return None
     try:
         amount = Decimal(str(value))
-    except Exception:
+        if not amount.is_finite():
+            return None
+        return int((amount * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         return None
-    if not amount.is_finite():
-        return None
-    return int((amount * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def _defaults_json() -> dict[str, float | int]:
@@ -95,10 +96,8 @@ def _empty_metrics(starting_capital_paise: Optional[int] = None) -> dict:
 def _monitor_from_journal_row(
     row: Mapping, *, live: bool = False, source: str = "journal"
 ) -> dict:
-    metrics = dict(row.get("analytics") or {})
-    if not metrics:
-        metrics = _metrics_from_row(row)
-    return {
+    metrics = _metrics_from_row(row)
+    monitor = {
         "strategy": row["strategy"],
         "portfolio": row["portfolio"],
         "session_id": row.get("session_id"),
@@ -122,20 +121,27 @@ def _monitor_from_journal_row(
         "open_positions": int(row.get("open_positions") or 0),
         "closed_trades": int(row.get("closed_trades") or 0),
         "metrics": metrics,
+        "metrics_available": bool(metrics),
         "status": dict(row.get("engine") or {}),
         "engine": dict(row.get("engine") or {}),
         "performance": dict(row.get("performance") or {}),
         "updated_at": row.get("updated_at"),
     }
+    if not metrics:
+        monitor["metrics_unavailable_reason"] = (
+            "Stored portfolio analytics are unavailable; no zero-filled metrics were fabricated."
+        )
+    return monitor
 
 
 def _metrics_from_row(row: Mapping) -> dict:
     # Journal rows do not store trades inline; callers that need exact
-    # recomputation use ResearchService._portfolio_metrics.
+    # recomputation use ResearchService._portfolio_metrics. The monitor keeps
+    # missing analytics explicitly empty instead of substituting zero metrics.
     stored = row.get("analytics")
     if isinstance(stored, Mapping) and stored:
         return dict(stored)
-    return _empty_metrics(row.get("starting_capital_paise"))
+    return {}
 
 
 class ResearchService:
@@ -284,11 +290,16 @@ class ResearchService:
         if controller is None and dashboard_paper is not None:
             controller = getattr(dashboard_paper, "controller", None)
         live_status = None
+        controller_status_error = None
         if controller is not None:
             try:
                 live_status = controller.status()
-            except Exception:
+            except (OSError, sqlite3.Error, TypeError, ValueError, KeyError) as exc:
+                # Polling stays resilient to known local state/read failures,
+                # but programming errors (RuntimeError/AttributeError/etc.) are
+                # not swallowed and remain visible to diagnostics.
                 live_status = None
+                controller_status_error = type(exc).__name__
         strategy_live = {}
         if isinstance(live_status, Mapping) and isinstance(live_status.get("strategy"), Mapping):
             strategy_live = dict(live_status["strategy"])
@@ -388,6 +399,8 @@ class ResearchService:
             "latest_session_id": latest_id,
             "journal_session_count": len(all_sessions),
             "accounting_note": strategy_live.get("accounting_note"),
+            "controller_status_error": controller_status_error,
+            "system_health": live_status.get("system_health") if isinstance(live_status, Mapping) else None,
             "disclosures": list(CATEGORY_DISCLOSURES),
         }
 
@@ -414,13 +427,13 @@ class ResearchService:
                 "starting_capital_paise": None,
                 "cash_paise": None,
                 "equity_paise": None,
-                "realized_pnl_paise": 0,
+                "realized_pnl_paise": None,
                 "unrealized_pnl_paise": None,
-                "fees_paid_paise": 0,
+                "fees_paid_paise": None,
                 "peak_equity_paise": None,
-                "max_drawdown_paise": 0,
-                "open_positions": 0,
-                "closed_trades": 0,
+                "max_drawdown_paise": None,
+                "open_positions": None,
+                "closed_trades": None,
                 "metrics": {},
                 "status": {},
                 "engine": {},
@@ -431,8 +444,8 @@ class ResearchService:
         settings = dict(item.get("settings") or base.get("settings") or {})
         analytics = item.get("analytics")
         if not isinstance(analytics, Mapping) or not analytics:
-            analytics = base.get("metrics") or _empty_metrics(base.get("starting_capital_paise"))
-        analytics = dict(analytics)
+            analytics = base.get("metrics")
+        metrics = dict(analytics) if isinstance(analytics, Mapping) and analytics else {}
         engine = dict(item.get("engine") or base.get("engine") or {})
         performance = dict(item.get("performance") or base.get("performance") or {})
 
@@ -442,21 +455,20 @@ class ResearchService:
         )
         if from_engine is not None:
             starting_paise = from_engine
-        starting_paise = starting_paise or 0
         cash_paise = _paise_from_inr(engine.get("cash_inr"))
         if cash_paise is None:
             cash_paise = base.get("cash_paise")
         realized_paise = _paise_from_inr(
-            engine.get("realized_pnl_inr", analytics.get("realized_pnl_inr"))
+            engine.get("realized_pnl_inr", metrics.get("realized_pnl_inr"))
         )
         if realized_paise is None:
-            realized_paise = base.get("realized_pnl_paise") or 0
+            realized_paise = base.get("realized_pnl_paise")
         fees_paise = _paise_from_inr(
-            engine.get("fees_paid_inr", analytics.get("fees_paid_inr"))
+            engine.get("fees_paid_inr", metrics.get("fees_paid_inr"))
         )
         if fees_paise is None:
-            fees_paise = base.get("fees_paid_paise") or 0
-        unrealized_paise = _paise_from_inr(analytics.get("unrealized_pnl_inr"))
+            fees_paise = base.get("fees_paid_paise")
+        unrealized_paise = _paise_from_inr(metrics.get("unrealized_pnl_inr"))
         if unrealized_paise is None:
             unrealized_paise = base.get("unrealized_pnl_paise")
         equity_paise = item.get("equity_paise")
@@ -464,14 +476,14 @@ class ResearchService:
             equity_paise = base.get("equity_paise")
         drawdown_paise = base.get("max_drawdown_paise")
         if drawdown_paise is None:
-            drawdown_paise = _paise_from_inr(analytics.get("max_drawdown_inr"))
-        peak_paise = base.get("peak_equity_paise") or starting_paise
+            drawdown_paise = _paise_from_inr(metrics.get("max_drawdown_inr"))
+        peak_paise = base.get("peak_equity_paise")
         open_positions = item.get("open_positions")
         if not isinstance(open_positions, int):
-            open_positions = base.get("open_positions", 0)
-        closed_trades = analytics.get("total_trades")
+            open_positions = base.get("open_positions")
+        closed_trades = metrics.get("total_trades")
         if not isinstance(closed_trades, int):
-            closed_trades = base.get("closed_trades", 0)
+            closed_trades = base.get("closed_trades")
         base.update({
             "strategy": name,
             "portfolio": name,
@@ -492,14 +504,21 @@ class ResearchService:
             "fees_paid_paise": fees_paise,
             "fees_paid_inr": _inr(fees_paise),
             "peak_equity_paise": peak_paise,
-            "max_drawdown_paise": drawdown_paise or 0,
+            "max_drawdown_paise": drawdown_paise,
             "open_positions": open_positions,
             "closed_trades": closed_trades,
-            "metrics": analytics,
+            "metrics": metrics,
+            "metrics_available": bool(metrics),
             "status": engine,
             "engine": engine,
             "performance": performance,
         })
+        if not metrics:
+            base["metrics_unavailable_reason"] = (
+                "Stored portfolio analytics are unavailable; no zero-filled metrics were fabricated."
+            )
+        else:
+            base.pop("metrics_unavailable_reason", None)
         return base
 
     # ------------------------------------------------------------ portfolios
@@ -998,7 +1017,22 @@ class ResearchService:
         record = self.journal.get_export(export_id)
         if record is None:
             raise ResearchNotFound(f"Unknown report export: {export_id}")
-        path = Path(record.get(f"{fmt}_path") or "")
+        raw_path = record.get(f"{fmt}_path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ResearchNotFound(
+                f"Report export file for {export_id} ({fmt}) is missing."
+            )
+        try:
+            root = self.reports_root.resolve()
+            path = Path(raw_path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            raise ResearchNotFound(
+                f"Report export file for {export_id} ({fmt}) could not be verified."
+            ) from None
+        if not path.is_relative_to(root):
+            raise ResearchNotFound(
+                f"Report export file for {export_id} ({fmt}) is outside the configured reports directory."
+            )
         if not path.is_file():
             raise ResearchNotFound(
                 f"Report export file for {export_id} ({fmt}) is missing."

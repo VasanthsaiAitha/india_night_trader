@@ -6,12 +6,14 @@ from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 import json
 from pathlib import Path
+from statistics import mean
 from tempfile import TemporaryDirectory
-from threading import Event
-from time import perf_counter
+from threading import Event, active_count
+from time import perf_counter, process_time
 import unittest
 
 from backend.core.market_time import IST
+from backend.core.process_metrics import memory_sample
 from backend.execution.paper.controller import StrategyPaperSessionController
 from backend.market_data.cache import Candle
 from backend.persistence.research_journal import ResearchJournal
@@ -37,37 +39,6 @@ def price_at(regime, minute):
     if regime == "volatile":
         return (10_200, 10_750, 9_700)[((minute - 15) // 6) % 3]
     return 10_200
-
-
-def memory_sample():
-    """Return OS working set and private commit on Windows, peak RSS on Unix."""
-    import sys
-    if sys.platform != "win32":
-        import resource
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        return {"peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024}
-
-    import ctypes
-    from ctypes import wintypes
-
-    class Counters(ctypes.Structure):
-        _fields_ = [(name, wintypes.DWORD) for name in ("size", "faults")] + [
-            (name, ctypes.c_size_t) for name in (
-                "peak_working", "working", "peak_paged_pool", "paged_pool", "peak_nonpaged_pool",
-                "nonpaged_pool", "pagefile", "peak_pagefile", "private",
-            )
-        ]
-
-    counters = Counters()
-    counters.size = ctypes.sizeof(counters)
-    process = ctypes.windll.kernel32.GetCurrentProcess
-    process.restype = wintypes.HANDLE
-    read = ctypes.windll.psapi.GetProcessMemoryInfo
-    read.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
-    if not read(process(), ctypes.byref(counters), counters.size):
-        raise ctypes.WinError()
-    return {"working_set_bytes": counters.working, "private_commit_bytes": counters.private,
-            "peak_working_set_bytes": counters.peak_working}
 
 
 class SyntheticFeed:
@@ -132,45 +103,75 @@ class MeasuredJournal(ResearchJournal):
         super().__init__(path)
         self.write_transactions = 0
         self.row_changes = 0
+        self.write_ms = []
+        self.peak_sampled_sidecar_bytes = 0
 
     @contextmanager
     def connect(self, *, read_only=False):
+        start = perf_counter()
         with super().connect(read_only=read_only) as db:
             before = db.total_changes
             yield db
             if not read_only:
                 self.write_transactions += 1
                 self.row_changes += db.total_changes - before
+                sidecar_bytes = 0
+                for suffix in ("-journal", "-wal"):
+                    try:
+                        sidecar_bytes += Path(str(self.path) + suffix).stat().st_size
+                    except FileNotFoundError:
+                        pass
+                self.peak_sampled_sidecar_bytes = max(self.peak_sampled_sidecar_bytes, sidecar_bytes)
+        if not read_only:
+            self.write_ms.append((perf_counter() - start) * 1000)
 
 
 class VirtualWait(Event):
-    def __init__(self, clock, sample):
+    def __init__(self, clock, sample, wall_seconds):
         super().__init__()
         self.clock, self.sample = clock, sample
+        self.wall_seconds = wall_seconds
+        self.started = perf_counter()
+        self.virtual_seconds = (CLOSE - clock()).total_seconds()
 
     def wait(self, timeout=None):
         if not self.is_set():
-            self.clock.set(min(CLOSE, self.clock() + timedelta(seconds=timeout)))
+            upcoming = min(CLOSE, self.clock() + timedelta(seconds=timeout))
+            if self.wall_seconds:
+                elapsed = self.virtual_seconds - (CLOSE - upcoming).total_seconds()
+                delay = self.started + self.wall_seconds * elapsed / self.virtual_seconds - perf_counter()
+                if super().wait(max(0, delay)):
+                    return True
+            self.clock.set(upcoming)
             self.sample()
         return self.is_set()
 
 
 class AcceleratedController(StrategyPaperSessionController):
-    def __init__(self, *args, clock, profile, **kwargs):
+    def __init__(self, *args, clock, profile, wall_seconds, **kwargs):
         super().__init__(*args, now_fn=clock, **kwargs)
         self.clock, self.profile = clock, profile
         self.samples = []
         self.checkpoint_writes = 0
         self.next_sample = clock()
+        self.wall_seconds = wall_seconds
+        self.cpu_start = process_time()
+        self.publication_ms = []
 
     def sample(self):
         if self.profile and (self.clock() >= self.next_sample or self.clock() == CLOSE):
             self.samples.append(dict(at=self.clock().isoformat(), **memory_sample(),
-                                     research_changes=self.research_journal.row_changes))
+                                     research_changes=self.research_journal.row_changes,
+                                     cpu_seconds=round(process_time() - self.cpu_start, 3),
+                                     threads=active_count(),
+                                     research_bytes=self.research_journal.path.stat().st_size
+                                     if self.research_journal.path.exists() else 0,
+                                     checkpoint_bytes=self.checkpoint.path.stat().st_size
+                                     if self.checkpoint.path.exists() else 0))
             self.next_sample = self.clock() + timedelta(hours=1)
 
     def _run_owned(self, lease):
-        self.stop_event = VirtualWait(self.clock, self.sample)
+        self.stop_event = VirtualWait(self.clock, self.sample, self.wall_seconds)
         self.sample()
         super()._run_owned(lease)
 
@@ -182,8 +183,14 @@ class AcceleratedController(StrategyPaperSessionController):
         super()._save_checkpoint(session, config)
         self.checkpoint_writes += 1
 
+    def _write_report(self, *args, **kwargs):
+        start = perf_counter()
+        super()._write_report(*args, **kwargs)
+        self.publication_ms.append((perf_counter() - start) * 1000)
 
-def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False):
+
+def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False,
+             wall_seconds=0, evaluation_mode="independent"):
     clock = MutableClock(OPEN - timedelta(seconds=poll_seconds))
     instruments = {
         str(i): {"symbol": f"SYN{i}-EQ", "token": str(i)}
@@ -197,22 +204,28 @@ def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False):
             "open": "09:15", "entries_until": "14:30", "exit_after": "15:05", "close": "15:30",
         }},
     )
-    config["strategy"]["evaluation_mode"] = "independent"
+    config["strategy"]["evaluation_mode"] = evaluation_mode
     path = root / "config.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     journal = MeasuredJournal(root / "research.sqlite3")
     controller = AcceleratedController(
         path, root / "quotes.json", root / "session", clock=clock, profile=profile,
         poll_seconds=poll_seconds, instruments=instruments, live_market_data=provider,
-        research_journal=journal,
+        research_journal=journal, wall_seconds=wall_seconds,
     )
     start = perf_counter()
     controller.start()
-    controller.worker.join(timeout=1200)
+    try:
+        controller.worker.join(timeout=wall_seconds + 1200)
+    except KeyboardInterrupt:
+        controller.close()
+        raise
     if controller.worker.is_alive():
         controller.close()
         raise AssertionError("Synthetic session did not reach close")
+    status_start = perf_counter()
     state = controller.status()
+    status_ms = (perf_counter() - status_start) * 1000
     assert state["state"] in ("complete", "incomplete"), state
     report = json.loads(controller.report.read_bytes())
     session_id = report["strategy"]["session_id"]
@@ -226,8 +239,16 @@ def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False):
     return report, {
         "fixture": "synthetic", "regime": regime, "status": state["state"], "symbols": symbols, "poll_seconds": poll_seconds,
         "elapsed_seconds": round(perf_counter() - start, 3), "samples": controller.samples,
+        "wall_seconds_target": wall_seconds, "evaluation_mode": evaluation_mode,
         "checkpoint_commits": controller.checkpoint_writes, "research_transactions": journal.write_transactions,
         "research_row_changes": journal.row_changes, "research_rows": sizes,
+        "sqlite_write_mean_ms": round(mean(journal.write_ms), 3),
+        "sqlite_write_max_ms": round(max(journal.write_ms), 3),
+        "sqlite_peak_sampled_sidecar_bytes": journal.peak_sampled_sidecar_bytes,
+        "report_publish_mean_ms": round(mean(controller.publication_ms), 3),
+        "report_publish_max_ms": round(max(controller.publication_ms), 3),
+        "local_status_read_ms": round(status_ms, 3),
+        "worker_active_after_join": controller.worker.is_alive(),
         "research_db_bytes": journal.path.stat().st_size,
         "checkpoint_bytes": controller.checkpoint.path.stat().st_size,
         "candle_calls": provider.candle_calls, "quote_batches": provider.quote_batches,

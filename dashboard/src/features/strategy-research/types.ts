@@ -82,8 +82,9 @@ export type PortfolioMonitorRecord = {
   fees_paid_inr?: number | null;
   peak_equity_paise?: number | null;
   max_drawdown_paise?: number | null;
-  open_positions?: number;
-  closed_trades?: number;
+  metrics_available?: boolean;
+  open_positions?: number | null;
+  closed_trades?: number | null;
   metrics?: PerformanceMetrics;
   status?: Record<string, unknown>;
   engine?: Record<string, unknown>;
@@ -92,6 +93,27 @@ export type PortfolioMonitorRecord = {
 };
 
 export type ResearchStatus = {
+  system_health?: {
+    status: string;
+    message: string;
+    session_id?: string | null;
+    portfolios: string[];
+    open_positions?: number | null;
+    worker_active: boolean;
+    sqlite_status: string;
+    seconds_since_accepted_quote?: number | null;
+    last_accepted_quote_at?: string | null;
+    last_completed_candle_bar_at?: string | null;
+    last_strategy_evaluation_at?: string | null;
+    last_database_write_at?: string | null;
+    last_checkpoint_at?: string | null;
+    last_report_at?: string | null;
+    cutoff_at?: string | null;
+    rate_limit?: { cooldown_seconds_remaining?: number; rate_limit_occurrences?: number };
+    feed_recoveries?: number;
+    recent_feed_events?: { at: string; level: string; message: string }[];
+    process?: { cpu_percent?: number | null; memory_bytes?: number | null; peak_memory_bytes?: number | null };
+  } | null;
   enabled: boolean;
   state: string;
   paused: boolean;
@@ -273,8 +295,9 @@ export type PortfolioRecord = {
   fees_paid_inr?: number;
   equity_inr?: number;
   unrealized_pnl_inr?: number | null;
-  open_positions?: number;
-  closed_trades?: number;
+  metrics_available?: boolean;
+  open_positions?: number | null;
+  closed_trades?: number | null;
   settings?: Record<string, unknown>;
   analytics?: PerformanceMetrics;
   updated_at?: string;

@@ -623,6 +623,7 @@ def build_morning_report(
             "completion_status": resolved_completion,
             "is_incomplete": incomplete,
             "provenance": merged_provenance,
+            "operational_health": _json_safe(strategy.get("operational_health")),
             "disclaimer": DISCLAIMER,
             "no_investment_recommendations": True,
         },

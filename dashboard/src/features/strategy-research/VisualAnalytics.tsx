@@ -12,9 +12,8 @@ const timeFormat = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false,
 });
 
-function shortTime(value: string): string {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? timeFormat.format(date) : value;
+function shortTime(value: number): string {
+  return timeFormat.format(value);
 }
 
 function pathFor(points: { x: number; y: number }[]): string {
@@ -44,10 +43,11 @@ function EquityCurve({ history }: { history: EquityHistory }) {
       const raw = (points ?? []).map(point => {
         const value = typeof point.equity_paise === 'number'
           ? point.equity_paise / 100
-          : Number(point.equity_inr ?? 0);
+          : (point.equity_inr ?? NaN);
         const ms = Date.parse(point.at);
-        return { at: point.at, value, ms: Number.isFinite(ms) ? ms : index };
-      }).filter(point => Number.isFinite(point.value));
+        return { at: point.at, value, ms };
+      }).filter(point => Number.isFinite(point.value) && Number.isFinite(point.ms))
+        .sort((a, b) => a.ms - b.ms);
       return { name, color: strategyColor(name, index), raw };
     }).filter(item => item.raw.length > 0);
     if (!prepared.length) return [];
@@ -92,7 +92,8 @@ function EquityCurve({ history }: { history: EquityHistory }) {
   const domainHigh = high + pad;
   const yFor = (value: number) =>
     top + (1 - (value - domainLow) / (domainHigh - domainLow)) * (height - top - bottom);
-  const allTimes = series.flatMap(item => item.raw.map(point => point.at));
+  const firstTime = Math.min(...series.map(item => item.raw[0].ms));
+  const lastTime = Math.max(...series.map(item => item.raw[item.raw.length - 1].ms));
   return (
     <figure className="research-chart">
       <figcaption>Equity curve per isolated portfolio (INR)</figcaption>
@@ -113,10 +114,10 @@ function EquityCurve({ history }: { history: EquityHistory }) {
             strokeLinejoin="round" strokeLinecap="round" />
         ))}
         <line x1={left} x2={width - right} y1={height - bottom} y2={height - bottom} className="research-chart-axis-line" />
-        <text x={left} y={height - 8} className="research-chart-axis">{shortTime(allTimes[0])} IST</text>
-        <text x={width - right} y={height - 8} textAnchor="end" className="research-chart-axis">
-          {shortTime(allTimes[allTimes.length - 1])} IST
-        </text>
+        <text x={left} y={height - 8} className="research-chart-axis">{shortTime(firstTime)} IST</text>
+        {firstTime !== lastTime && <text x={width - right} y={height - 8} textAnchor="end" className="research-chart-axis">
+          {shortTime(lastTime)} IST
+        </text>}
       </svg>
       <div className="research-chart-legend">
         {series.map(item => (
@@ -130,7 +131,10 @@ function EquityCurve({ history }: { history: EquityHistory }) {
 }
 
 function NetPnlBars({ metrics }: { metrics: Record<string, { net_pnl_inr?: number | null }> }) {
-  const entries = Object.entries(metrics);
+  const entries = Object.entries(metrics).flatMap(([name, item]) => {
+    const value = item.net_pnl_inr;
+    return typeof value === 'number' && Number.isFinite(value) ? [{ name, value }] : [];
+  });
   if (!entries.length) {
     return <p className="research-chart-empty">No portfolio metrics are available for charting yet.</p>;
   }
@@ -140,7 +144,7 @@ function NetPnlBars({ metrics }: { metrics: Record<string, { net_pnl_inr?: numbe
   const right = 20;
   const top = 24;
   const bottom = 46;
-  const values = entries.map(([, item]) => Number(item.net_pnl_inr ?? 0));
+  const values = entries.map(({ value }) => value);
   const low = Math.min(0, ...values);
   const high = Math.max(0, ...values);
   const span = high - low || 1;
@@ -153,8 +157,7 @@ function NetPnlBars({ metrics }: { metrics: Record<string, { net_pnl_inr?: numbe
       <svg viewBox={`0 0 ${width} ${height}`} role="img"
         aria-label="Bar chart of net realized P and L per PAPER strategy portfolio">
         <line x1={left} x2={width - right} y1={zeroY} y2={zeroY} className="research-chart-axis-line" />
-        {entries.map(([name, item], index) => {
-          const value = Number(item.net_pnl_inr ?? 0);
+        {entries.map(({ name, value }, index) => {
           const yValue = top + (1 - (value - low) / span) * (height - top - bottom);
           const y = Math.min(yValue, zeroY);
           const barHeight = Math.max(1, Math.abs(zeroY - yValue));
@@ -234,7 +237,7 @@ export function VisualAnalytics({
             {metricEntries.map(([name, item]) => (
               <tr key={name}>
                 <td><strong>{STRATEGY_LABELS[name] ?? name}</strong></td>
-                <td>{item.total_trades ?? 0}</td>
+                <td>{item.total_trades ?? 'Unavailable'}</td>
                 <td>{ratePct(item.win_rate)}</td>
                 <td className={pnlClass(item.net_pnl_inr)}>{signedInr(item.net_pnl_inr)}</td>
                 <td>{pct(item.return_pct)}</td>

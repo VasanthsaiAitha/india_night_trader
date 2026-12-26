@@ -434,12 +434,12 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
     session_id: mainSessionId,
     portfolios: {
       opening_range: [
-        { at: '2026-12-15T04:30:00+00:00', equity_paise: 10000000, equity_inr: 100000 },
+        { at: '2026-12-15T04:45:00+00:00', equity_paise: 10000000, equity_inr: 100000 },
         { at: '2026-12-15T05:00:00+00:00', equity_paise: 10009780, equity_inr: 100097.8 },
       ],
       momentum: [
         { at: '2026-12-15T04:30:00+00:00', equity_paise: 10000000, equity_inr: 100000 },
-        { at: '2026-12-15T05:00:00+00:00', equity_paise: 10004890, equity_inr: 100048.9 },
+        { at: '2026-12-15T05:01:00+00:00', equity_paise: 10004890, equity_inr: 100048.9 },
       ],
       vwap: [
         { at: '2026-12-15T05:00:00+00:00', equity_paise: 10000000, equity_inr: 100000 },
@@ -466,6 +466,14 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
     [incompleteSessionId]: [],
   };
   const statusFixture = {
+    system_health: {
+      status: 'RECOVERING',
+      message: 'The feed resumed.',
+      portfolios: ['opening_range', 'momentum', 'vwap'],
+      worker_active: true,
+      sqlite_status: 'AVAILABLE',
+      open_positions: 1,
+    },
     enabled: true,
     state: 'running',
     paused: false,
@@ -1043,6 +1051,10 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
   );
 
   // 4. Visual analytics: SVG equity curve, net P&L bars, explicit unavailable metrics.
+  await expect(page.getByRole('region', { name: 'System Health' })).toContainText('RECOVERING');
+  const equityChart = page.getByRole('img', { name: 'Equity curve chart for each PAPER strategy portfolio' });
+  await expect(equityChart.getByText('10:00 IST')).toBeVisible();
+  await expect(equityChart.getByText('10:31 IST')).toBeVisible();
   await expect(analyticsRegion.getByRole('img', {
     name: 'Equity curve chart for each PAPER strategy portfolio',
   })).toBeVisible();

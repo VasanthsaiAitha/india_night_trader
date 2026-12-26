@@ -577,6 +577,33 @@ class ResearchJournalPersistenceTests(unittest.TestCase):
             self.assertEqual(journal.get_report("sess-update")["state"]
                              ["session_outcome"]["status"], "complete")
 
+    def test_equity_upsert_only_updates_corrected_points(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = ResearchJournal(Path(folder) / "research.sqlite3")
+            baseline = sample_report()
+            journal.record_report(baseline, session_id="equity")
+            with journal.connect() as db:
+                db.execute("CREATE TABLE observed_equity_updates (value INTEGER)")
+                db.execute("""
+                    CREATE TRIGGER count_equity_update AFTER UPDATE ON research_equity
+                    BEGIN
+                        INSERT INTO observed_equity_updates VALUES (NEW.equity_paise);
+                    END
+                """)
+
+            revised = sample_report()
+            curve = revised["strategy"]["portfolios"]["opening_range"]["equity_curve"]
+            curve[-1]["value"] += 1
+            curve.append({"at": "2026-12-15T06:00:00+00:00", "value": 10_005_000})
+            journal.record_report(revised, session_id="equity")
+
+            with journal.connect(read_only=True) as db:
+                rows = db.execute("SELECT value FROM observed_equity_updates").fetchall()
+                self.assertEqual([row[0] for row in rows], [10_004_891])
+            points = journal.equity_history("equity")["portfolios"]["opening_range"]
+            self.assertEqual([row["equity_paise"] for row in points],
+                             [10_000_000, 10_004_891, 10_005_000])
+
     def test_same_day_identical_trades_use_distinct_timestamps_and_keys(self):
         with tempfile.TemporaryDirectory() as folder:
             journal = ResearchJournal(Path(folder) / "research.sqlite3")

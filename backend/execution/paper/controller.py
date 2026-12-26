@@ -37,10 +37,12 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, RLock, Thread
+from time import monotonic, process_time
 from typing import Mapping, Optional, Sequence
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF
+from backend.core.process_metrics import memory_sample
 from backend.market_data.live_feed import (
     LIVE_MINUTE_SOURCE,
     LIVE_QUOTE_SOURCE,
@@ -229,6 +231,13 @@ class StrategyPaperSessionController:
         self._evaluated_strategies: set[str] = set()
         self._live_bars_seen: dict[str, int] = {}
         self._last_quote_ok_at: Optional[str] = None
+        self._last_checkpoint_at = None
+        self._last_research_write_at = None
+        self._last_report_at = None
+        self._last_evaluation_at = None
+        self._research_write_failures = 0
+        self._research_write_failed = False
+        self._reset_feed_health()
         self._live_symbol_evidence: dict[str, dict] = {}
         self._strategy_observations: dict[str, dict] = {}
         self._live_bars_observed = 0
@@ -263,13 +272,181 @@ class StrategyPaperSessionController:
                 strategy = self._snapshot.get("strategy")
                 if strategy:
                     result["strategy"] = dict(strategy)
-            elif self.browser_config:
+            result["system_health"] = self._system_health()
+            if not self._snapshot and self.browser_config:
                 allocated = _money_paise(self.browser_config["starting_cash_inr"])
                 result["capital"] = {
                     "allocated": allocated, "reserved": 0,
                     "deployed": 0, "remaining": allocated,
                 }
             return result
+
+    def _reset_feed_health(self):
+        self._quote_batches_attempted = 0
+        self._quote_batches_accepted = 0
+        self._quotes_expected = False
+        self._quote_symbol_requests = 0
+        self._quote_symbol_acceptances = 0
+        self._feed_failures = 0
+        self._consecutive_feed_failures = 0
+        self._feed_recoveries = 0
+        self._recovered_at = None
+        self._interrupted_at = None
+        self._interruption_seconds = 0.0
+        self._max_accepted_quote_age = None
+        self._scan_count = 0
+        self._recent_feed_events = []
+        self._process_health = {}
+        self._process_sample = None
+
+    def _sample_process_health(self, *, final=False):
+        wall, cpu = monotonic(), process_time()
+        previous = self._process_sample
+        if previous and wall - previous[0] < 30 and not final:
+            return
+        self._process_sample = (wall, cpu)
+        try:
+            memory = memory_sample()
+        except (ImportError, OSError):
+            memory = {}
+        self._process_health = {
+            "cpu_percent": round(100 * (cpu - previous[1]) / (wall - previous[0]), 1)
+            if previous and wall > previous[0] else None,
+            "memory_bytes": memory.get("working_set_bytes"),
+            "peak_memory_bytes": memory.get("peak_working_set_bytes", memory.get("peak_rss_bytes")),
+        }
+
+    def _note_quote_batch(self, now, valid, *, requested, failed=False):
+        self._quote_batches_attempted += 1
+        self._quote_symbol_requests += requested
+        self._quote_symbol_acceptances += len(valid)
+        self._feed_failures += int(failed)
+        if not valid:
+            self._consecutive_feed_failures += 1
+            if self._interrupted_at is None:
+                self._interrupted_at = now
+                self._record_feed_health_event(now, "WARNING", "A requested batch yielded no accepted quotes.")
+            return
+        self._quote_batches_accepted += 1
+        self._consecutive_feed_failures = 0
+        if self._interrupted_at is not None:
+            self._feed_recoveries += 1
+            self._recovered_at = now
+            self._interruption_seconds += (now - self._interrupted_at).total_seconds()
+            self._interrupted_at = None
+            self._record_feed_health_event(now, "INFO", "The PAPER worker accepted quotes again.")
+        self._max_accepted_quote_age = max(
+            self._max_accepted_quote_age or 0,
+            max((now - quote["quote_time"]).total_seconds() for quote in valid.values()),
+        )
+
+    def _record_feed_health_event(self, now, level, message):
+        self._recent_feed_events.append({"at": now.isoformat(), "level": level, "message": message})
+        del self._recent_feed_events[:-12]
+
+    def _operational_metrics(self, now, outcome, positions):
+        started = self._run_started_at
+        interrupted = self._interrupted_at
+        pacing = self._pacing_health()
+        return {
+            "counter_scope": "current_worker",
+            "started_at": started.isoformat() if started else None,
+            "ended_at": now.isoformat() if outcome != "running" else None,
+            "runtime_seconds": max(0, (now - started).total_seconds()) if started else None,
+            "quote_batches_attempted": self._quote_batches_attempted,
+            "quote_batches_with_accepted_data": self._quote_batches_accepted,
+            "quote_batch_availability_pct": (
+                100 * self._quote_batches_accepted / self._quote_batches_attempted
+                if self._quote_batches_attempted else None
+            ),
+            "requested_quote_coverage_pct": (
+                100 * self._quote_symbol_acceptances / self._quote_symbol_requests
+                if self._quote_symbol_requests else None
+            ),
+            "max_accepted_quote_age_seconds": self._max_accepted_quote_age,
+            "feed_interruption_seconds": self._interruption_seconds + (
+                max(0, (now - interrupted).total_seconds()) if interrupted else 0
+            ),
+            "quote_provider_failures": self._feed_failures,
+            "consecutive_feed_failures": self._consecutive_feed_failures,
+            "feed_recoveries": self._feed_recoveries,
+            "strategy_scans": self._scan_count,
+            "database_write_failures": self._research_write_failures,
+            "open_simulated_positions": positions,
+            "completion_status": outcome,
+            "rate_limit_occurrences": pacing.get("rate_limit_occurrences"),
+            "candle_http_failures": pacing.get("candle_http_failures"),
+            "recent_feed_events": list(self._recent_feed_events),
+            "peak_process_memory_bytes": self._process_health.get("peak_memory_bytes"),
+        }
+
+    def _pacing_health(self):
+        status = getattr(self._live_provider, "pacing_status", None)
+        return status() if callable(status) else {}
+
+    def _system_health(self) -> dict:
+        now = self._now()
+        config = getattr(self, "_config", None) or {}
+        schedule = config.get("sessions", {}).get(now.date().isoformat(), {})
+        waiting = bool(schedule and now.time() < parse_time(schedule["open"]))
+        recorded = (self._snapshot or {}).get("strategy", {})
+        positions = recorded.get("open_positions")
+        accepted = self._last_quote_ok_at
+        pacing = self._pacing_health()
+        last_candle = max((
+            row["provenance"]["last_bar_at"]
+            for row in self._live_symbol_evidence.copy().values()
+            if isinstance(row["provenance"].get("last_bar_at"), str)
+        ), default=None)
+        age = max(0, (now - datetime.fromisoformat(accepted)).total_seconds()) if accepted else None
+        sqlite_state = "AVAILABLE" if self._last_research_write_at else "UNAVAILABLE"
+        if self._research_write_failed:
+            sqlite_state = "LATEST WRITE FAILED"
+        if self.state == "complete":
+            status, message = "COMPLETED", "The PAPER session reached its recorded completion."
+        elif self.state == "incomplete":
+            status, message = "INCOMPLETE", "Review the PAPER outcome and any unresolved positions."
+        elif self.state in ("failed", "error"):
+            status, message = "CRITICAL", "Review the backend and inspect the PAPER checkpoint."
+        elif self.state != "running" or waiting:
+            status, message = "HEALTHY", "Waiting for a PAPER session or the configured opening time."
+        elif pacing.get("cooldown_seconds_remaining", 0) > 0:
+            status, message = "DEGRADED", "The quote and candle scheduler is waiting out a broker cooldown."
+        elif self._scan_error or self._research_write_failed:
+            status, message = "DEGRADED", "Review strategy data or the local research database."
+        elif not self._quotes_expected:
+            status, message = "HEALTHY", "Waiting for a scan or symbols that require quotes."
+        elif self._consecutive_feed_failures >= 3:
+            status, message = "DISCONNECTED", "Repeated quote batches yielded no usable data. Check the quote feed."
+        elif age is not None and age > config.get("max_quote_age_seconds", 60):
+            status, message = "STALE", "No quote has been accepted recently. Check feed coverage and pacing."
+        elif not accepted:
+            status, message = "DEGRADED", "Waiting for the first accepted PAPER quote."
+        elif self._recovered_at and (now - self._recovered_at).total_seconds() <= self.poll_seconds:
+            status, message = "RECOVERING", "The feed resumed. Check that fresh quotes continue to arrive."
+        else:
+            status, message = "HEALTHY", "The PAPER worker has accepted recent quotes."
+        cutoff = datetime.combine(now.date(), parse_time(schedule["exit_after"]), IST) if schedule else None
+        return {
+            "status": status, "message": message, "session_state": self.state,
+            "session_id": recorded.get("session_id"), "open_positions": positions,
+            "portfolios": list(recorded.get("portfolios") or {}),
+            "last_accepted_quote_at": accepted, "seconds_since_accepted_quote": age,
+            "last_completed_candle_bar_at": last_candle,
+            "last_checkpoint_at": self._last_checkpoint_at,
+            "last_strategy_evaluation_at": self._last_evaluation_at,
+            "last_report_at": self._last_report_at,
+            "last_database_write_at": self._last_research_write_at,
+            "sqlite_status": sqlite_state, "database_write_failures": self._research_write_failures,
+            "worker_active": self.worker is not None and self.worker.is_alive(),
+            "cutoff_at": cutoff.isoformat() if cutoff else None,
+            "seconds_until_cutoff": max(0, (cutoff - now).total_seconds()) if cutoff else None,
+            "feed_recoveries": self._feed_recoveries,
+            "consecutive_feed_failures": self._consecutive_feed_failures,
+            "rate_limit": pacing,
+            "recent_feed_events": list(self._recent_feed_events),
+            "process": dict(self._process_health),
+        }
 
     def _load_checkpoint(self, config, now):
         try:
@@ -359,6 +536,13 @@ class StrategyPaperSessionController:
         self._evaluated_strategies = set()
         self._live_bars_seen = {}
         self._last_quote_ok_at = None
+        self._last_checkpoint_at = None
+        self._last_research_write_at = None
+        self._last_report_at = None
+        self._last_evaluation_at = None
+        self._research_write_failures = 0
+        self._research_write_failed = False
+        self._reset_feed_health()
         self._live_symbol_evidence = {}
         self._strategy_observations = {}
         self._live_bars_observed = 0
@@ -738,6 +922,7 @@ class StrategyPaperSessionController:
             "quote_watermarks": self._quote_watermarks,
             "evidence": {key: getattr(self, key) for key in _RECOVERY_EVIDENCE},
         })
+        self._last_checkpoint_at = self._now().isoformat()
 
     def _restore_checkpoint(self, session, saved, live_mode):
         if saved["signal_date"] != session.as_of.isoformat():
@@ -776,7 +961,11 @@ class StrategyPaperSessionController:
                     "evaluation_mode": self._evaluation_mode,
                 },
             )
+            self._last_research_write_at = self._now().isoformat()
+            self._research_write_failed = False
         except Exception:
+            self._research_write_failures += 1
+            self._research_write_failed = True
             log.exception("Could not persist the strategy research record")
 
     def _write_report(self, session: PaperStrategySession, config: dict, today,
@@ -974,9 +1163,14 @@ class StrategyPaperSessionController:
                 "curve": list(self._curve),
                 "strategy": strategy_extension,
             }
+        self._sample_process_health(final=outcome[0] != "running")
+        data["strategy"]["operational_health"] = self._operational_metrics(
+            self._now(), outcome[0], sum(len(engine.open_positions) for engine in books.values()),
+        )
         self.output.mkdir(parents=True, exist_ok=True)
         self._save_checkpoint(session, config)
         publish_paper_report(data, self.report, self.html_report)
+        self._last_report_at = self._now().isoformat()
         self._persist_report(data)
         with self.lock:
             strategy_snapshot = {
@@ -1077,6 +1271,8 @@ class StrategyPaperSessionController:
         return symbols
 
     def _record_scan(self, scan: dict, now: datetime):
+        self._last_evaluation_at = self._now().isoformat()
+        self._scan_count += 1
         self._scan = scan
         live_scan = scan.get("signal_mode") == "live"
         observed_at = now.astimezone(UTC).isoformat()
@@ -1467,6 +1663,7 @@ class StrategyPaperSessionController:
                     if symbol not in needed:
                         needed.append(symbol)
                 paused = self.pause_file.exists()
+                self._quotes_expected = bool(needed)
                 if needed:
                     quote_needed_ever = True
                     raw_quotes, feed_error = self._fetch_quotes(needed, config, now)
@@ -1475,6 +1672,7 @@ class StrategyPaperSessionController:
                         reached_close = True
                         break
                     if feed_error:
+                        self._note_quote_batch(now, {}, requested=len(needed), failed=True)
                         last_health = f"Quote feed unavailable: {feed_error}"
                         self._last_health = last_health
                         detail = f"Quote feed unavailable: {feed_error}"
@@ -1504,6 +1702,7 @@ class StrategyPaperSessionController:
                             self._event(now, "BLOCK", symbol, detail,
                                         once=("quote", symbol, reason))
                             self._add_rejection(f"{symbol}: {detail}")
+                        self._note_quote_batch(now, valid, requested=len(needed))
                         if valid:
                             last_quote_ok_at = now
                             self._last_at = now.astimezone(UTC).isoformat()
