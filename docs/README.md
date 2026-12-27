@@ -15,6 +15,10 @@
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
 
+### December 27, 2026 · Phase 5.5 operational verification
+
+Offline synthetic verification completed: one-hour and 6 h 15 min wall-clock soaks exited 0 with `status: complete`, zero database write failures, 0 open positions, blocked duplicate owner-lease locks and `quick_check=ok` on all samples (peak working sets 56.6 MiB / 69.4 MiB); the new repeatable `scripts/utilities/fault_campaign_paper.py` validated `combined_day` (`complete`, 10 injected fault kinds, 7 recoveries) and `cutoff_missing` (expected `incomplete`, 2 open positions). The 14-symbol serial-scan model yields a 97.5-second worst quote gap and 150.5-second oldest candle age; live-mode signal evaluation lacks a candle-age threshold and pacing improvements are documented but not implemented. Offline readiness checks passed and main-checkout December 28 validation passed (14/14 symbols), while the research worktree lacks `.venv`/dated master and its full-day launcher ignores `PAPER_PYTHON`; live startup, measured broker pacing, dashboard worker ownership and full-close evidence remain pending. See the [Phase 5.5 performance investigation](testing/phase-5-5-performance.md) and [operational readiness guide](guides/paper-operational-readiness.md).
+
 ### December 26, 2026 · Phase 5 independent verification follow-up
 
 Independent review fixed stale quote marks after fully rejected batches, independent portfolio inputs for newly added strategies, report-export/SQLite equity reconciliation and optional checkpoint timestamp decoding; it also added a nine-regime synthetic full-day matrix and a four-size synthetic resource profile. Offline backend, build and browser gates pass; live-market independent PAPER validation, long-duration soak and contract-note charges remain pending. See the [independent review](testing/phase-5-independent-review.md).

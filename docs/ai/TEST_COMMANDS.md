@@ -23,6 +23,8 @@ For the interactive Windows launcher see [local setup](../guides/local-setup.md)
 - From dashboard, run `npm run test:e2e -- paper-recovery.spec.ts --workers=1` for a real Vite/FastAPI process restart and financial display check. The fixture creates its own loopback servers and isolated SQLite files.
 - Run `python -B -m scripts.utilities.simulate_paper_pacing` for Phase 5.5 pacing.
 - Run `python -B -m unittest tests.test_paper_operational_readiness -q` for PAPER health and export containment.
-- Run `check-paper-readiness.cmd` for local prerequisites.
-- Run `run-paper-soak.cmd --seconds 900 --symbols 5 --mode independent` for the synthetic smoke preset. Set `--seconds 0` for accelerated fixture execution.
+- Run `check-paper-readiness.cmd` for local prerequisites (set `PAPER_PYTHON` when the worktree has no `.venv`).
+- Run `run-paper-soak.cmd --seconds 900 --symbols 5 --mode independent` for the synthetic smoke preset, `--seconds 3600` for one hour or `--seconds 22500` (the default) for 6 h 15 min. Set `--seconds 0` for accelerated fixture execution. `run-paper-soak.cmd` honors `PAPER_PYTHON`.
+- Run `python -B -m scripts.utilities.fault_campaign_paper` for combined synthetic quote/candle/rate-limit/missing-cutoff faults; use `--scenario combined_day` or `cutoff_missing` and `--output <temp-path>` for one case or a JSON file. Results are temporary evidence unless an operator explicitly saves them.
+- Run `start-paper-full-day.cmd --validate-only` from the provisioned main checkout for dated-master validation. The research worktree has no `.venv` or dated master, and `start-paper-full-day.cmd` does not honor `PAPER_PYTHON`.
 - Set `E2E_API_PORT` and `E2E_DASHBOARD_PORT` to unused loopback ports if the Playwright defaults are occupied.

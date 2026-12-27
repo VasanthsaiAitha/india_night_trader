@@ -263,11 +263,20 @@ external venv when the worktree has none.
   illiquid, wide spread, and MIS-cutoff recovery/missing quote paths through
   the real PAPER controller and disposable SQLite. An optional CLI profile
   reports elapsed time, row changes, database/checkpoint sizes and peak memory.
+- **Synthetic wall-clock and fault verification (December 27, 2026):**
+  one-hour and 6 h 15 min wall-clock soaks with `--symbols 5 --mode independent
+  --regime failed_breakout` completed with `status: complete`, 0 database write
+  failures, duplicate lease blocked and SQLite `quick_check=ok` on all samples
+  (peak working sets 56.6 MiB / 69.4 MiB); the combined fault campaign validated
+  `combined_day` (`complete`, 10 injected fault kinds) and `cutoff_missing`
+  (expected `incomplete`, 2 open positions). See the [Phase 5.5
+  evidence](../testing/phase-5-5-performance.md). These are synthetic fixture
+  results, not broker or live-market evidence.
 - **Pending verification:** a real live-market PAPER session in
-  `evaluation_mode: independent` (before close, with full scan sequence) and
-  statement-backed actual charges; existing December 28 full-day PAPER
-  configuration/run and December 4 holdout are untouched. LIVE_AUTO stays
-  disabled and PAPER remains the default.
+  `evaluation_mode: independent` (before close, with full scan sequence),
+  measured 6.5-second broker pacing and statement-backed actual charges;
+  existing December 28 full-day PAPER configuration/run and December 4 holdout
+  are untouched. LIVE_AUTO stays disabled and PAPER remains the default.
 
 Set `NIGHT_TRADER_RESEARCH_ROOT` to place `research.sqlite3` and its exports in a dedicated directory. The prospective candle adapter admits minute candles after their one-minute interval completes. The controller discards stale strategy signals after a failed rescan and continues risk exits with accepted quotes. The controller checkpoints same-day positions and daily limits before publishing reports. See [PAPER checkpoint recovery](paper-checkpoint.md) and the [independent review](../testing/phase-5-independent-review.md).
 
