@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from backend.news.text import parse_stored_utc, title_tokens
 
 STRUCTURED_CATEGORIES = frozenset({"orders_contracts", "earnings", "regulatory_legal"})
-_AMOUNT = re.compile(r"(?<![\w.])([\d,]+(?:\.\d+)?)\s*[-– ]?\s*(crores?|cr\b|lakhs?|millions?|billions?)", re.I)
+_AMOUNT = re.compile(r"(?<![\w.])(\d[\d,]{0,15}(?:\.\d{1,6})?)\s*[-– ]?\s*(crores?|cr\b|lakhs?|millions?|billions?)", re.I)
 _ACTOR = re.compile(r"^\s*([A-Z][\w&.'-]+)\s+([A-Z][\w&.'-]+)\b")
 _CHANGE = re.compile(r"\b(?:cancel\w*|terminate\w*|amend\w*|revis\w*|correct\w*|withdraw\w*|clarif\w*|rumou?r\w*|unconfirmed)\b", re.I)
 _COMMON = frozenset("order orders contract contracts company crore crores ministry receives received secures securing wins won worth including completed months executed procurement".split())

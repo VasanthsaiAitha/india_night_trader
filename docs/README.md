@@ -1,5 +1,8 @@
 # Documentation index
 
+- [Phase 6.1 live verification](testing/news-live-verification.md)
+- [Phase 6.2 quality evaluation](testing/news-quality-evaluation.md)
+
 See the [December 29 independent PAPER verification](testing/dec-29-pre-merge.md) for launcher, baseline and merge evidence.
 
 - [Project status](PROJECT_STATUS.md), [development roadmap](ROADMAP.md), [changelog](CHANGELOG.md)

@@ -94,7 +94,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertIn("not investment advice", result["explanation"]["disclaimer"].lower())
         self.assertIn("not a validated", result["explanation"]["confidence"]["note"].lower())
         explanation = result["explanation"]
-        self.assertEqual(explanation["ruleset"], "news-rules-v1")
+        self.assertEqual(explanation["ruleset"], "news-rules-v2")
         self.assertEqual(explanation["category"]["selected"], "earnings")
         self.assertTrue(explanation["category"]["scores"]["earnings"] > 0)
         self.assertTrue(explanation["category"]["hits"])

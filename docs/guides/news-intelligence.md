@@ -1,5 +1,7 @@
 # Breaking News Intelligence dashboard guide
 
+Phase 6.2 event explanations show business sentiment, contextual risks, price direction, company roles, publication age and time since first observation. Grouped contract coverage appears under related sources with each original link and timestamps. Older articles retain their stored ruleset. The dashboard is for research review. See the [verification](../testing/news-live-verification.md) and [offline quality evaluation](../testing/news-quality-evaluation.md).
+
 The **NEWS INTELLIGENCE** section is research context only. It never changes
 PAPER signals, entry/exit rules, risk limits or order placement, and it never
 submits broker orders. `LIVE_AUTO` remains disabled and PAPER remains the

@@ -215,13 +215,14 @@ class ResearchServiceTests(NewsServiceTestCase):
             2,
         )
         self.assertEqual(later_reliance["scores"]["event"]["signed_score"], expected_signed)
-        self.assertEqual(
+        self.assertAlmostEqual(
             later_reliance["scores"]["event"]["signed_score"],
             round(
                 reliance["scores"]["event"]["signed_score"]
                 * later_reliance["scores"]["recency_decay"],
                 2,
             ),
+            delta=0.010001,  # The initial score was already rounded to cents.
         )
 
         # Querying at the current clock reproduces the same point-in-time view.

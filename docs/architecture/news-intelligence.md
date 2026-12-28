@@ -8,10 +8,11 @@ Implemented and offline-tested on branch `feature/news-intelligence` (December 2
 
 | Module | Responsibility |
 | --- | --- |
-| `backend/news/__init__.py` | Constants `RULESET_VERSION = "news-rules-v1"`, `SCORE_METHOD = "deterministic_heuristic_v1"`. |
+| `backend/news/__init__.py` | Constants `RULESET_VERSION = "news-rules-v2"`, `SCORE_METHOD = "deterministic_heuristic_v1"`. |
 | `backend/news/config.py` | `NewsSettings.from_env()` environment configuration with bounded numeric parsing. |
 | `backend/news/providers.py` | Four verified free RSS providers, conditional HTTP fetcher (`NewsHTTPFetcher`), bounded RSS/Atom parser (`parse_feed`), `Retry-After` parsing and sanitized `ProviderFetchError`. |
 | `backend/news/text.py` | Plain-text sanitization (HTML stripping, entity handling, length caps), URL normalization and dedupe keys, title tokenization/`titles_near_duplicate`, timezone-aware timestamp parsing and UTC ISO helpers. |
+| `backend/news/grouping.py` | Contract announcement identity, amount normalization and conservative cross-provider grouping. |
 | `backend/news/matching.py` | `DEFAULT_UNIVERSE` (81 NSE symbol profiles), `SymbolMatcher`, `match_symbols()`, ambiguity guards, `known_symbols()`. |
 | `backend/news/classification.py` | Deterministic category/sentiment/materiality/scope/sector ruleset `classify_event()` with evidence-bearing explanations and negation handling. |
 | `backend/news/scoring.py` | `compute_scores()`, `recency_decay()`, `event_effective_time()`, `event_visible_at()`, `aggregate_events_for_symbol()`, `aggregate_market()`. |
@@ -82,7 +83,7 @@ Timestamps and revisions:
 
 - `published_at` comes from the feed/import when present. If no publication time exists, it is set to observation time with `published_at_inferred = true`. A publication time later than the observation time is clamped to observation time with `published_at_clamped = true`.
 - Same-source unchanged refetch (same `content_hash`) only advances `last_observed_at` (counted `unchanged`). Changed title/summary/url/source/publication writes a `news_corrections` row with before/after snapshots before updating the event (counted `updated`).
-- Cross-source duplicates: exact normalized title key, exact normalized URL key, or near-duplicate title (token Jaccard similarity ≥ 0.9 within the configurable 14-day window) stores the row with `is_duplicate = 1`, `duplicate_of = <primary event_id>` and `duplicate_reason` (`same_title_key`, `same_url_key`, `near_duplicate_title`). Duplicate rows are kept for provenance and excluded from feed defaults, summary aggregates and symbol scoring.
+- Cross-source duplicates: exact normalized title key, exact normalized URL key, or near-duplicate title (token Jaccard similarity ≥ 0.9 within the configurable 14-day window) stores the row with `is_duplicate = 1`, `duplicate_of = <primary event_id>` and `duplicate_reason` (`same_title_key`, `same_url_key`, `near_duplicate_title`). Duplicate rows are kept for provenance and excluded from feed defaults, summary aggregates and symbol scoring. Version 2 also groups cross-provider contract awards using publication proximity, issuer identity, comparable amounts and shared descriptions. Near-title matches are restricted for structured events, and exact-title matches require proximity. No database schema migration is required. Existing rows and corrections keep their saved labels. The canonical source remains while retained sources depend on it.
 
 ## Symbol matching
 
@@ -106,14 +107,14 @@ Ambiguous uppercase-token policy:
 | `YES` | 0.64 | Yes |
 | Any other uppercase ticker of a profile marked `ambiguous` | 0.68 | Yes |
 
-Lowercase/title-case or mixed-case guarded tokens (`itc`, `Idea`, `yes`, `lt`) are never assigned; they are returned as unassigned `guarded_mentions` with reason `ambiguous_short_ticker_weak_context` and required context, and set the event `review_required` flag. The strongest match is stored as `primary_symbol`; all matches are stored in `news_symbol_matches`.
+Lowercase/title-case or mixed-case guarded tokens (`itc`, `Idea`, `yes`, `lt`) are never assigned; they are returned as unassigned `guarded_mentions` with reason `ambiguous_short_ticker_weak_context` and required context, and set the event `review_required` flag. Title position and surrounding language supply relationship context. Roles include primary and secondary subject, parent, subsidiary, counterparty, sector exposure and uncertain. A vetted two-word affiliate alias can supply a parent relationship without attributing the article to the parent's symbol score. Stored relationship evidence is in the match explanation JSON. Contextual title-case brand matching requires local equity language. Named affiliate and publisher-disclosure contexts are guarded. All assigned matches are stored in `news_symbol_matches`.
 
 ## Deterministic classification and scoring
 
-`classify_event()` runs keyword/taxonomy rules with ruleset `news-rules-v1` and no AI dependency. Categories: `earnings`, `capital_action`, `orders_contracts`, `mna_stake`, `regulatory_legal`, `management_board`, `analyst_rating`, `product_operations`, `macro_policy`, `market_commentary`, `general`. Sentiments: `positive`, `negative`, `neutral`, `mixed`. Scopes: `company` when a symbol matched, otherwise `sector` when sector keywords matched, otherwise `market`.
+`classify_event()` runs keyword/taxonomy rules with ruleset `news-rules-v2` and no AI dependency. Categories: `earnings`, `capital_action`, `orders_contracts`, `mna_stake`, `regulatory_legal`, `management_board`, `analyst_rating`, `product_operations`, `macro_policy`, `market_commentary`, `general`. Sentiments: `positive`, `negative`, `neutral`, `mixed`. Scopes: `company` when a symbol matched, otherwise `sector` when sector keywords matched, otherwise `market`.
 
 - **Category:** title hits weigh double summary hits; highest score wins with fixed category tie-break order; evidence hits and scores are stored in explanations.
-- **Sentiment:** lexicon terms carry positive/negative weights (title hits weighted 2x summary hits). A term preceded within three tokens by a negator (`no`, `not`, `never`, `without`, `denies`, `denied`, `dismisses`, `dismissed`, `refutes`, `refuted`) is recorded with `polarity` and `negated: true` but contributes zero weight. Score is `(positive_weight - negative_weight) / (positive_weight + negative_weight + 2.0)`, clamped to `[-1, 1]`; label uses thresholds `±0.05` and a `mixed` rule for balanced strong hits.
+- **Sentiment:** business-specific terms carry positive or negative weights. The engine records separate price-direction evidence, contextual risk and tentative language. Evidence within negated, historical or tentative clauses contributes no weight. Specific event terms handle contract awards and cancellations, loss reduction, earnings comparisons, reported cyber incidents and management changes. Ordinary capital actions retain their category without an automatic positive label. The score is `(positive_weight - negative_weight) / (positive_weight + negative_weight + 2.0)`, with a mixed label for strong balanced evidence. The API surfaces the ruleset and stored term evidence.
 - **Materiality:** `category_base + min(0.25, keyword boosts) + min(0.12, |sentiment_score| * 0.18)`, clamped to `[0.02, 1.0]`. Numeric percentages add a 0.05 boost if not already present.
 - **Heuristic confidence:** `0.5 * category_confidence + 0.5 * sentiment_confidence`, in `[0, 0.90]`; stored as `heuristic_confidence` for ranking/explanation only (`calibrated_probability: false`).
 - **Relevance:** max symbol match confidence when matched; otherwise 0.50 for sector scope and 0.35 for market scope.
@@ -140,7 +141,7 @@ AI is disabled by default (`NullAnalyzer`). When `NIGHT_TRADER_NEWS_AI_ENABLED` 
 
 `ResearchService` and `backend/api/routes/news.py` provide read-only, look-ahead-safe research queries. They never trigger provider network requests and are not connected to strategies, backtests or execution. An `as_of` timestamp with an explicit UTC offset (for example `2026-12-28T16:00:00Z` or `+05:30`) is required; naive timestamps are rejected with 422.
 
-- Visibility requires `published_at <= as_of AND first_observed_at <= as_of`. Effective time is `max(published_at, first_observed_at)`.
+- Visibility requires `published_at <= as_of AND first_observed_at <= as_of`. Effective time is `max(published_at, first_observed_at)`. The HTTP fetcher captures the receipt clock after reading the response body and before parsing. Provider minimum intervals and failure backoff use response timing. For legacy provider rows where observation equals a recorded refresh start, queries within that run wait until its recorded finish. This upper bound preserves the raw timestamps and also guards legacy corrections within the run. Missing run logs cannot recover receipt time.
 - Corrections observed after `as_of` are reverted to their stored before snapshots (`reconstruct_event_at()`); `corrections_applied` counts reverted corrections. Duplicate status is re-evaluated after reconstruction.
 - Stored symbol matches are used without applying a later instrument universe or later quotes; filtering by symbol/category/horizon is applied on the reconstructed event.
 - Horizon filtering uses effective time within `as_of - horizon_hours`; symbol summaries use the same visibility/reconstruction rules and conflict dampening. Imported records use import time as `first_observed_at`.
@@ -194,7 +195,7 @@ The Playwright harness (`dashboard/playwright.config.ts`) starts the backend wit
 ## Verification and limitations
 
 - Deterministic classification, matching, scoring, persistence, service orchestration, research reconstruction, API validation/authorization/errors, architecture isolation and the dashboard are covered by offline tests with fake fetchers/analyzers and temporary SQLite databases; see [test results](../testing/test-results.md) for exact counts.
-- Live verification on December 28, 2026 was limited to fetching the four public feeds with the production parser and confirming HTTP 200 XML/item counts. No live local AI endpoint was verified; `LocalHTTPAnalyzer` is mock-tested only.
+- Live Phase 6.1 verification recovered the four-provider browser refresh, journal, research API results and dashboard screenshots. Phase 6.2 was exercised offline on the saved feeds and synthetic fixtures. No live local AI endpoint was verified; `LocalHTTPAnalyzer` is mock-tested only.
 - There is no background refresh scheduler; refreshes are explicit operator actions with cooldown/backoff.
 - Symbol matching uses a curated 81-symbol NSE universe, not the full listed universe. Ambiguous tokens/flags should be reviewed in the explanation panel.
 - Heuristic sentiment/materiality labels are keyword-based and not calibrated or validated against returns; news content is untrusted external input and may be incomplete, duplicated or corrected by sources (corrections are preserved as append-only history).

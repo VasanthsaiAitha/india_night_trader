@@ -1,5 +1,7 @@
 # Test results
 
+Phase 6.2 local verification passed 550 backend tests (751.621 s), 85 targeted news tests (22.887 s in the final targeted rerun), six standalone architecture checks (2.187 s), TypeScript and the production Vite build (68 modules), and 29 Edge Playwright tests (1.7 minutes). The three targeted News Intelligence browser cases also passed.
+
 The [December 29 pre-merge verification](dec-29-pre-merge.md) records the
 463-test backend rerun, 26 Playwright cases, isolated readiness checks and
 the remaining prospective PAPER measurements.

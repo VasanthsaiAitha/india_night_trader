@@ -112,7 +112,7 @@ POSITIVE_LEXICON = (
     ("record profit", 1.2), ("profit rises", 1.1), ("profit jumps", 1.2),
     ("profit surges", 1.2), ("profit rise", 1.1), ("profit growth", 1.1), ("profit up", 1.0),
     ("revenue up", 0.9), ("revenue growth", 0.9), ("beats estimates", 1.2),
-    ("beats expectations", 1.2), ("above expectations", 1.2), ("above estimates", 1.2),
+    ("beats expectations", 1.2), ("beat estimates", 1.2), ("beat expectations", 1.2), ("above expectations", 1.2), ("above estimates", 1.2),
     ("strong results", 1.0), ("raises guidance", 1.1), ("upgrades guidance", 1.1),
     ("order win", 1.1), ("wins order", 1.1), ("bags order", 1.1),
     ("secures order", 1.1), ("secures contract", 1.1), ("contract win", 1.1),
@@ -125,7 +125,7 @@ POSITIVE_LEXICON = (
 NEGATIVE_LEXICON = (
     ("profit falls", 1.1), ("profit drops", 1.0), ("profit plunges", 1.2),
     ("profit declines", 1.0), ("profit down", 1.0), ("net loss", 1.0),
-    ("loss widens", 1.1), ("misses estimates", 1.2), ("misses expectations", 1.2),
+    ("loss widens", 1.1), ("misses estimates", 1.2), ("misses expectations", 1.2), ("miss estimates", 1.2), ("miss expectations", 1.2),
     ("below expectations", 1.2), ("below estimates", 1.2), ("cuts guidance", 1.2),
     ("lowers guidance", 1.1), ("weak results", 1.0), ("weak guidance", 1.0), ("cuts target price", 0.8), ("declining margins", 1.0),
     ("margin contraction", 1.0), ("margins decline", 1.0), ("margins shrink", 1.0),
@@ -281,6 +281,13 @@ def _sentiment_hits(title: str, summary: str) -> tuple[list[dict[str, Any]], flo
                 source_patterns = [*patterns, (
                     "contract award", 1.1, _compiled(
                         r"\b(?:secures?|securing|receives?|received|bags?|bagged|wins?|won|awarded)"
+                        r"[^.;]{0,55}\b(?:orders?|contracts?)\b"
+                    )
+                )]
+            else:
+                source_patterns = [*patterns, (
+                    "contract cancellation", 1.2, _compiled(
+                        r"\b(?:cancels?|cancelled|canceled|terminates?|terminated)"
                         r"[^.;]{0,55}\b(?:orders?|contracts?)\b"
                     )
                 )]

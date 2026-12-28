@@ -266,7 +266,7 @@ class NewsApiTests(unittest.TestCase):
             self.assertEqual(detail.headers.get("cache-control"), "no-store")
             detail_payload = detail.json()
             self.assertEqual(detail_payload["event"]["event_id"], reliance["event_id"])
-            self.assertEqual(detail_payload["event"]["explanations"]["classification"]["ruleset"], "news-rules-v1")
+            self.assertEqual(detail_payload["event"]["explanations"]["classification"]["ruleset"], "news-rules-v2")
             self.assertEqual(detail_payload["duplicate_count"], 0)
             self.assertEqual(detail_payload["correction_count"], 0)
             self.assertFalse(detail_payload["calibrated_probability"])

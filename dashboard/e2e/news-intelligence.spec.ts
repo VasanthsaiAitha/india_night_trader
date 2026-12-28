@@ -123,6 +123,7 @@ function relianceEvent() {
         explanation: {
           rule: 'company_phrase',
           matched_alias: 'Reliance Industries',
+          relationship: 'primary_subject',
           context: 'Reliance Industries shares jump 5% after strong Q3 results',
           notes: ['Unambiguous company phrase matched.'],
         },
@@ -293,7 +294,7 @@ function relianceDetail() {
         },
       },
     },
-    duplicates: [{ event_id: 'nw_dup', title: `${RELIANCE_TITLE} (syndicated)` }],
+    duplicates: [duplicateEvent()],
     corrections: [
       {
         correction_id: 'nc_1',
@@ -834,7 +835,7 @@ test('news intelligence dashboard renders providers, metrics, feed filters, expl
   await feedRegion.getByRole('button', { name: 'Apply filters' }).click();
   await expect(feedRegion).toContainText('Showing 3 of 3 stored row(s)');
   const duplicateRow = feedRegion.locator('tbody tr', { hasText: '(syndicated)' });
-  await expect(duplicateRow).toContainText('duplicate');
+  await expect(duplicateRow).toContainText('grouped coverage');
   await expect.poll(() => feedRequests.some(url => url.includes('include_duplicates=true'))).toBe(true);
   await feedRegion.getByRole('button', { name: 'Reset filters' }).click();
   await expect(feedRegion).toContainText('Showing 2 of 2 stored row(s)');
@@ -857,8 +858,10 @@ test('news intelligence dashboard renders providers, metrics, feed filters, expl
   await expect(explanationRegion).toContainText('Negation rule: Sentiment terms immediately preceded by a negation cue are recorded but contribute zero weight.');
   await expect(explanationRegion).toContainText('Materiality: base 0.550 · keyword boost 0.200 · sentiment boost 0.050 · final 0.800 · keywords results (+0.2)');
   await expect(explanationRegion).toContainText('Heuristic confidence: 0.8400 (category 0.9200, sentiment 0.7600) · Heuristic rule strength, not a validated probability.');
+  await expect(explanationRegion).toContainText('Business sentiment, price and risk');
+  await expect(explanationRegion).toContainText('(syndicated)');
   await expect(explanationRegion).toContainText('Scope reason: symbol match true · sector hits {"energy":1}');
-  await expect(explanationRegion).toContainText('RELIANCE · company_name · confidence 0.92 · matched "Reliance Industries" · rule company_phrase');
+  await expect(explanationRegion).toContainText('RELIANCE · primary subject · company_name · confidence 0.92 · matched "Reliance Industries" · rule company_phrase');
   await expect(explanationRegion).toContainText('(deterministic rule strength, not a probability)');
   await expect(explanationRegion).toContainText('Guarded ambiguous mentions (not assigned)');
   await expect(explanationRegion).toContainText('ITC · matched "itc" · Lowercase short ticker ignored without company name or exchange qualifier. · required context: Exchange-qualified ticker or full company name.');
@@ -869,7 +872,7 @@ test('news intelligence dashboard renders providers, metrics, feed filters, expl
   await expect(explanationRegion).toContainText('Deterministic heuristic scores only; not validated probabilities or trading signals.');
   await expect(explanationRegion).toContainText('AI analysis is disabled. Deterministic heuristics remain authoritative.');
   await expect(explanationRegion).toContainText('Duplicate: false · reason — · matched event —');
-  await expect(explanationRegion).toContainText('Duplicate rows linked to this event: 1 · recorded corrections: 1');
+  await expect(explanationRegion).toContainText('Related sources 1 · recorded corrections 1');
   await expect(explanationRegion).toContainText('changed fields: summary, materiality');
   await expect(explanationRegion).toContainText('External news content is untrusted input.');
   expect(detailRequests).toContain('nw_reliance');

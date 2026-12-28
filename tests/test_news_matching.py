@@ -192,7 +192,7 @@ class MatchingTests(unittest.TestCase):
         result = match_symbols("Acme Industries and ACMX shares rise", universe=universe)
         self.assertEqual({item["symbol"] for item in result["matches"]}, {"ACME"})
         self.assertEqual(result["universe_size"], 2)
-        self.assertEqual(result["ruleset"], "news-match-v1")
+        self.assertEqual(result["ruleset"], "news-match-v2")
         self.assertEqual(result["method"], "deterministic_symbol_matcher")
         self.assertFalse(result["calibrated_probability"])
         self.assertIn("not a probability", result["note"])

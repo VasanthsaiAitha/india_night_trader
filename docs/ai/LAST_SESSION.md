@@ -1,5 +1,9 @@
 # Last session
 
+Phase 6.2 local verification passed 550 backend tests (751.621 s), 85 targeted news tests (22.887 s in the final targeted rerun), six standalone architecture checks (2.187 s), TypeScript and the production Vite build (68 modules), and 29 Edge Playwright tests (1.7 minutes). The three targeted News Intelligence browser cases also passed.
+
+Phase 6.1 recovered one isolated live refresh with 245 articles and verified the saved point-in-time API responses. Phase 6.2 implements receipt-time observation, deterministic business/price evidence, company role attribution, conservative contract grouping and dashboard detail improvements. The 245-row replay is an offline diagnostic. Human accuracy adjudication and provider permissions for broader use remain open. See the [live verification](../testing/news-live-verification.md) and [quality evaluation](../testing/news-quality-evaluation.md).
+
 ## December 28, 2026 - Breaking News Intelligence (Phase 6)
 
 Worked on isolated worktree `C:\Users\aitha\Documents\india_night_trader_news` on branch `feature/news-intelligence` (branched from `f2d1889`, the `feature/strategy-research-platform` tip). No changes were made in `india_night_trader` (`main`) or `india_night_trader_strategy_research`; nothing was merged into `main`. Implemented Phase 6 in four logical commits: `e6c251d` (free RSS providers and isolated news persistence), `3681fbb` (deterministic matching/classification/scoring, optional loopback AI, look-ahead-safe research and service orchestration), `17e5f56` (authenticated `/api/news/*` API, `NEWS INTELLIGENCE` dashboard view and isolated Playwright harness) and the final tests/docs commit (this file). Only `feature/news-intelligence` is pushed; PAPER remains default and `LIVE_AUTO` disabled.

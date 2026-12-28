@@ -1,5 +1,7 @@
 # Development roadmap
 
+Phase 6.1 recovered one isolated live refresh with 245 articles and verified the saved point-in-time API responses. Phase 6.2 implements receipt-time observation, deterministic business/price evidence, company role attribution, conservative contract grouping and dashboard detail improvements. The 245-row replay is an offline diagnostic. Human accuracy adjudication and provider permissions for broader use remain open. See the [live verification](testing/news-live-verification.md) and [quality evaluation](testing/news-quality-evaluation.md).
+
 Keep the [research merge gate](testing/dec-29-pre-merge.md) open pending the December 29 independent PAPER evidence.
 
 ## Current gate

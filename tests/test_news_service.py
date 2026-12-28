@@ -171,7 +171,7 @@ class RefreshIngestionTests(NewsServiceTestCase):
         self.assertEqual(run["providers"][0]["item_count"], 4)
         self.assertEqual(run["providers"][0]["rejected"], 1)
         self.assertEqual(run["summary"]["enabled_provider_ids"], ["et_markets"])
-        self.assertEqual(run["summary"]["ruleset"], "news-rules-v1")
+        self.assertEqual(run["summary"]["ruleset"], "news-rules-v2")
         self.assertEqual(run["summary"]["score_method"], "deterministic_heuristic_v1")
         self.assertEqual(run["summary"]["rejected_details"][0]["reason"], "missing_title")
 
@@ -234,7 +234,7 @@ class RefreshIngestionTests(NewsServiceTestCase):
         self.assertIn("attribution", reliance["source_meta"])
         self.assertIn("Economic Times", reliance["source_meta"]["attribution"])
         self.assertEqual(reliance["source_meta"]["provider_verified_at"], "2026-12-28")
-        self.assertEqual(reliance["explanations"]["classification"]["ruleset"], "news-rules-v1")
+        self.assertEqual(reliance["explanations"]["classification"]["ruleset"], "news-rules-v2")
         self.assertEqual(reliance["explanations"]["matching"]["universe_size"] >= 75, True)
         self.assertEqual(reliance["scores"]["event"]["visibility"], "visible")
         self.assertGreater(reliance["scores"]["event"]["signed_score"], 0)
