@@ -27,6 +27,8 @@ export default defineConfig({
         NIGHT_TRADER_REPORT: reportPath,
         NIGHT_TRADER_DASHBOARD_ROOT: join(testState, 'dashboard'),
         NIGHT_TRADER_RESEARCH_ROOT: join(testState, 'research'),
+        NIGHT_TRADER_NEWS_ROOT: join(testState, 'news'),
+        NIGHT_TRADER_NEWS_PROVIDERS: 'none',
         NIGHT_TRADER_LIVE_ROOT: join(testState, 'broker'),
         NIGHT_TRADER_ENABLE_LIVE_TEST: '',
       },

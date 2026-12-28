@@ -9,12 +9,16 @@ from pathlib import Path
 from fastapi import FastAPI
 from backend.api.dashboard import DashboardKotak
 from backend.api.dashboard import DashboardPaper
+from backend.news.config import NewsSettings
+from backend.news.service import NewsService
 from backend.persistence.live_journal import Journal
+from backend.persistence.news_journal import NewsJournal
 from backend.persistence.research_journal import ResearchJournal
 from backend.execution.paper.session import PaperSession
 from backend.api.configuration import LIVE_POLICY
 from backend.api.configuration import live_journal
 from backend.api.configuration import CONTROL_ROOT
+from backend.api.routes import news
 from backend.api.routes import paper
 from backend.api.routes import live
 from backend.api.routes import research
@@ -43,6 +47,13 @@ async def lifespan(app):
         ResearchJournal(Path(research_root) / "research.sqlite3")
         if research_root else ResearchJournal()
     )
+    news_root = os.environ.get("NIGHT_TRADER_NEWS_ROOT")
+    news_journal = (
+        NewsJournal(Path(news_root) / "news.sqlite3")
+        if news_root else NewsJournal()
+    )
+    app.state.news_journal = news_journal
+    app.state.news_service = NewsService(news_journal, NewsSettings.from_env())
     app.state.dashboard_paper = DashboardPaper(
         CONTROL_ROOT, Journal(CONTROL_ROOT / "settings.sqlite3"),
         app.state.dashboard_kotak.paper_quotes,
@@ -68,3 +79,4 @@ app.include_router(paper.router)
 app.include_router(live.router)
 app.include_router(research.router)
 app.include_router(strategy_research.router)
+app.include_router(news.router)

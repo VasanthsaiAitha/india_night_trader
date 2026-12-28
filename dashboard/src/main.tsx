@@ -12,6 +12,7 @@ import { PaperSessionControls } from './features/paper-trading/PaperSessionContr
 import { PaperSessionSetup } from './features/paper-trading/PaperSessionSetup';
 import { StrategyIntelligence } from './features/strategy-intelligence/StrategyIntelligence';
 import { StrategyResearch } from './features/strategy-research/StrategyResearch';
+import { NewsIntelligence } from './features/news-intelligence/NewsIntelligence';
 import { HistoricalData } from './features/historical-data/HistoricalData';
 import './styles/style.css';
 
@@ -71,7 +72,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [side, setSide] = useState('all');
-  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'strategy-research'>('report');
+  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'strategy-research' | 'news-intelligence'>('report');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -138,11 +139,13 @@ function App() {
         <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
         <Button aria-pressed={view === 'intelligence'} onClick={() => setView('intelligence')}>Strategy Intelligence</Button>
         <Button type="button" aria-pressed={view === 'strategy-research'} onClick={() => setView('strategy-research')}>Strategy Research</Button>
+        <Button type="button" aria-pressed={view === 'news-intelligence'} onClick={() => setView('news-intelligence')}>News Intelligence</Button>
       </nav>
       <div hidden={view !== 'setup'}><PaperSessionSetup showControls={view === 'setup'} /></div>
       {view === 'live' && <LiveExecutionTest />}
       {view === 'intelligence' && <><HistoricalData /><StrategyIntelligence /></>}
       {view === 'strategy-research' && <StrategyResearch />}
+      {view === 'news-intelligence' && <NewsIntelligence />}
       <div hidden={view !== 'report'}>
       {view === 'report' && <PaperSessionControls />}
       {error && <p role="alert">{error}{report && ' Showing the last loaded report.'}</p>}
