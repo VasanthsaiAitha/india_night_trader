@@ -35,7 +35,7 @@ class SymbolProfile:
 
 
 DEFAULT_UNIVERSE: tuple[SymbolProfile, ...] = (
-    SymbolProfile("RELIANCE", "Reliance Industries", ("Reliance Industries", "Reliance Industries Ltd"), ("RIL",)),
+    SymbolProfile("RELIANCE", "Reliance Industries", ("Reliance Industries", "Reliance Industries Ltd", "Reliance Jio", "Reliance Retail"), ("RIL",)),
     SymbolProfile("HDFCBANK", "HDFC Bank", ("HDFC Bank", "HDFC Bank Ltd")),
     SymbolProfile("ICICIBANK", "ICICI Bank", ("ICICI Bank", "ICICI Bank Ltd")),
     SymbolProfile("INFY", "Infosys", ("Infosys", "Infosys Ltd", "Infosys Limited")),
@@ -378,7 +378,9 @@ class SymbolMatcher:
             after = combined[position + len(item["matched_text"]):]
             if item["review_required"]:
                 relationship = "uncertain"
-            elif re.match(r"(?:['’]s)?\s+(?:subsidiary|digital arm|unit)\b", after, re.I):
+            elif item["explanation"].get("matched_alias") in {"Reliance Jio", "Reliance Retail"}:
+                relationship = "parent_company"
+            elif re.match(r"(?:['â€™]s)?\s+(?:subsidiary|digital arm|unit)\b", after, re.I):
                 relationship = "parent_company"
             elif re.search(r"\b(?:subsidiary|unit|arm)\s+$", before, re.I):
                 relationship = "subsidiary"

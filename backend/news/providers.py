@@ -106,6 +106,7 @@ class FetchResult:
     status_code: int = 200
     content_bytes: int = 0
     channel_title: str = ""
+    received_at: datetime | None = None
 
 
 VERIFIED_NOTE = (
@@ -378,6 +379,7 @@ class NewsHTTPFetcher:
                             etag=_safe_header(response.headers.get("etag")) or etag,
                             last_modified=_safe_header(response.headers.get("last-modified")) or last_modified,
                             status_code=304,
+                            received_at=self._now(),
                         )
                     if 300 <= status < 400:
                         raise ProviderFetchError(
@@ -413,6 +415,7 @@ class NewsHTTPFetcher:
                                 "Provider response exceeded the size limit.",
                                 status_code=status,
                             )
+                    received_at = self._now()
                     try:
                         parsed = parse_feed(bytes(body), provider)
                     except FeedParseError as exc:
@@ -428,6 +431,7 @@ class NewsHTTPFetcher:
                         status_code=status,
                         content_bytes=len(body),
                         channel_title=parsed.channel_title,
+                        received_at=received_at,
                     )
         except ProviderFetchError:
             raise

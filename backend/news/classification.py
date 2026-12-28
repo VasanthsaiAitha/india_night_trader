@@ -110,7 +110,7 @@ CATEGORY_MATERIALITY: dict[str, float] = {
 
 POSITIVE_LEXICON = (
     ("record profit", 1.2), ("profit rises", 1.1), ("profit jumps", 1.2),
-    ("profit surges", 1.2), ("profit growth", 1.1), ("profit up", 1.0),
+    ("profit surges", 1.2), ("profit rise", 1.1), ("profit growth", 1.1), ("profit up", 1.0),
     ("revenue up", 0.9), ("revenue growth", 0.9), ("beats estimates", 1.2),
     ("beats expectations", 1.2), ("above expectations", 1.2), ("above estimates", 1.2),
     ("strong results", 1.0), ("raises guidance", 1.1), ("upgrades guidance", 1.1),
@@ -127,7 +127,7 @@ NEGATIVE_LEXICON = (
     ("profit declines", 1.0), ("profit down", 1.0), ("net loss", 1.0),
     ("loss widens", 1.1), ("misses estimates", 1.2), ("misses expectations", 1.2),
     ("below expectations", 1.2), ("below estimates", 1.2), ("cuts guidance", 1.2),
-    ("lowers guidance", 1.1), ("weak results", 1.0), ("declining margins", 1.0),
+    ("lowers guidance", 1.1), ("weak results", 1.0), ("weak guidance", 1.0), ("cuts target price", 0.8), ("declining margins", 1.0),
     ("margin contraction", 1.0), ("margins decline", 1.0), ("margins shrink", 1.0),
     ("penalty", 1.0), ("fined", 1.0), ("probe", 1.0), ("investigation", 0.9),
     ("lawsuit", 0.9), ("fraud", 1.3), ("scam", 1.3), ("default", 1.0),

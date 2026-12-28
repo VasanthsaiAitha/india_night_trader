@@ -108,7 +108,7 @@ def format_event(
         "ai": format_ai(event.get("ai")),
         "fetched_via": event.get("fetched_via"),
         "score_method": SCORE_METHOD,
-        "ruleset": RULESET_VERSION,
+        "ruleset": (event.get("classification") or {}).get("ruleset", RULESET_VERSION),
         "score_disclaimer": DISCLAIMER,
     }
     if research:

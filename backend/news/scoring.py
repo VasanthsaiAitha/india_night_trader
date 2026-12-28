@@ -110,6 +110,9 @@ def compute_scores(
         symbol = str(match.get("symbol") or "").strip().upper()
         if not symbol:
             continue
+        relationship = (match.get("explanation") or {}).get("relationship")
+        if relationship in {"counterparty", "sector_exposure", "parent_company", "uncertain"}:
+            continue
         match_confidence = _clamp(float(match.get("confidence") or 0.0), 0.0, 1.0)
         signed = round(100.0 * sentiment_score * materiality * match_confidence * decay, 2)
         impact = round(abs(signed), 2)
@@ -177,6 +180,9 @@ def compute_scores(
 def _match_for_symbol(event: Mapping[str, Any], symbol: str) -> Mapping[str, Any] | None:
     wanted = symbol.upper()
     for match in event.get("matches") or []:
+        relationship = (match.get("explanation") or {}).get("relationship")
+        if relationship in {"counterparty", "sector_exposure", "parent_company", "uncertain"}:
+            continue
         if str(match.get("symbol") or "").upper() == wanted:
             return match
     return None

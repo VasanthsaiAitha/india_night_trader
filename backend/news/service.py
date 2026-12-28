@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import math
+import re
 import secrets
 import threading
 import time
@@ -25,6 +26,7 @@ from backend.news import RULESET_VERSION, SCORE_METHOD
 from backend.news.ai import LocalHTTPAnalyzer, NewsAnalyzer, NullAnalyzer
 from backend.news.classification import CATEGORIES, SCOPES, SENTIMENTS, classify_event
 from backend.news.config import NewsSettings
+from backend.news.grouping import STRUCTURED_CATEGORIES, contract_signature, same_contract
 from backend.news.formatting import DISCLOSURES, format_event
 from backend.news.matching import is_known_symbol, known_symbols, match_symbols
 from backend.news.providers import (
@@ -54,6 +56,7 @@ from backend.news.text import (
     parse_published_at,
     parse_stored_utc,
     title_dedupe_key,
+    title_tokens,
     titles_near_duplicate,
     url_dedupe_key,
 )
@@ -204,6 +207,11 @@ class NewsService:
         self,
         *,
         title: str,
+        summary: str,
+        category: str,
+        published_at: datetime,
+        provider_id: str,
+        matches: list[dict[str, Any]],
         title_key: str,
         url_key: str,
         event_id: str,
@@ -213,7 +221,10 @@ class NewsService:
             title_key, url_key, exclude_event_id=event_id, limit=10
         )
         for candidate in candidates:
-            if title_key and candidate.get("title_key") == title_key:
+            if (
+                title_key and candidate.get("title_key") == title_key
+                and abs(published_at - parse_stored_utc(candidate["published_at"])) <= timedelta(days=2)
+            ):
                 return True, candidate["event_id"], "same_title_key", {
                     "reason": "same_title_key",
                     "matched_event_id": candidate["event_id"],
@@ -230,11 +241,34 @@ class NewsService:
         recent = self.journal.recent_primary_events(
             since=since, limit=PROVIDER_RECENT_DEDUPE_LIMIT
         )
+        current = {
+            "title": title, "summary": summary, "category": category,
+            "published_at": iso_utc(published_at), "provider_id": provider_id, "matches": matches,
+        }
+        contract_key = contract_signature(current)
         for candidate in recent:
             if candidate["event_id"] == event_id:
                 continue
-            if titles_near_duplicate(
-                title, candidate.get("title") or "", threshold=NEAR_DUPLICATE_THRESHOLD
+            if contract_key and same_contract(current, contract_key, candidate):
+                return True, candidate["event_id"], "same_contract_announcement", {
+                    "reason": "same_contract_announcement",
+                    "matched_event_id": candidate["event_id"],
+                    "matched_title": candidate["title"],
+                    "ruleset": "news-event-group-v1",
+                }
+            if (
+                abs(published_at - parse_stored_utc(candidate["published_at"])) <= timedelta(days=2)
+                and (
+                    (category == candidate["category"] == "earnings"
+                     and title_tokens(title) == title_tokens(candidate["title"])
+                     and sorted(re.findall(r"\d+(?:\.\d+)?", title))
+                     == sorted(re.findall(r"\d+(?:\.\d+)?", candidate["title"])))
+                    or (category not in STRUCTURED_CATEGORIES
+                        and candidate["category"] not in STRUCTURED_CATEGORIES)
+                )
+                and titles_near_duplicate(
+                    title, candidate["title"], threshold=NEAR_DUPLICATE_THRESHOLD
+                )
             ):
                 return True, candidate["event_id"], "near_duplicate_title", {
                     "reason": "near_duplicate_title",
@@ -361,6 +395,11 @@ class NewsService:
         classification = classify_event(title, summary, has_symbol_match=bool(matches))
         is_duplicate, duplicate_of, duplicate_reason, dedupe_info = self._dedupe_decision(
             title=title,
+            summary=summary,
+            category=classification["category"],
+            published_at=published_dt,
+            provider_id=provider_id,
+            matches=matches,
             title_key=title_key,
             url_key=url_key,
             event_id=event_id,
@@ -428,7 +467,10 @@ class NewsService:
             "relevance": round(float(relevance), 4),
             "heuristic_confidence": classification["heuristic_confidence"],
             "review_required": review_required,
-            "primary_symbol": matches[0]["symbol"] if matches else None,
+            "primary_symbol": next((
+                match["symbol"] for match in matches
+                if match["explanation"]["relationship"] == "primary_subject"
+            ), None),
             "sectors": list(classification["sectors"]),
             "classification": classification_core,
             "explanations": {
@@ -562,7 +604,7 @@ class NewsService:
                     else backoff
                 )
                 wait = max(0, min(wait, 86_400))
-                next_allowed = iso_utc(reference + timedelta(seconds=wait))
+                next_allowed = iso_utc(self._reference_now() + timedelta(seconds=wait))
                 self.journal.record_provider_failure(
                     provider.provider_id,
                     at=iso_utc(self._reference_now()),
@@ -591,7 +633,7 @@ class NewsService:
                     max(PROVIDER_BACKOFF_MIN_SECONDS, provider.min_interval_seconds)
                     * (2 ** min(failures_before, 4)),
                 )
-                next_allowed = iso_utc(reference + timedelta(seconds=backoff))
+                next_allowed = iso_utc(self._reference_now() + timedelta(seconds=backoff))
                 self.journal.record_provider_failure(
                     provider.provider_id,
                     at=iso_utc(self._reference_now()),
@@ -612,7 +654,9 @@ class NewsService:
                 provider_reports.append(report)
                 continue
 
-            next_allowed = iso_utc(reference + timedelta(seconds=int(provider.min_interval_seconds)))
+            received_at = fetch.received_at or self._reference_now()
+            next_allowed = iso_utc(received_at + timedelta(seconds=int(provider.min_interval_seconds)))
+            report["received_at"] = iso_utc(received_at)
             if fetch.not_modified:
                 self.journal.record_provider_success(
                     provider.provider_id,
@@ -652,7 +696,7 @@ class NewsService:
                 try:
                     result = self._ingest_item(
                         item,
-                        observed_at=reference,
+                        observed_at=received_at,
                         fetched_via="provider",
                         ai_budget=ai_budget,
                         provider=provider,

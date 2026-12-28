@@ -521,7 +521,7 @@ class NewsJournal:
     def recent_primary_events(self, *, since: str, limit: int = 1000) -> list[dict[str, Any]]:
         with self.connect() as db:
             rows = db.execute(
-                """SELECT event_id, title, first_observed_at, published_at
+                """SELECT event_id, title, summary, category, primary_symbol, provider_id, first_observed_at, published_at
                    FROM news_events
                    WHERE is_duplicate = 0 AND (published_at >= ? OR first_observed_at >= ?)
                    ORDER BY first_observed_at DESC, event_id ASC LIMIT ?""",
@@ -556,11 +556,14 @@ class NewsJournal:
             matches = self._matches_for(db, [event_id]).get(event_id, [])
             event = self._row_to_event(row, matches)
             if include_duplicates:
+                group_id = row["duplicate_of"] or event_id
                 duplicate_rows = db.execute(
                     """SELECT event_id, provider_id, source_name, url, title, published_at,
                               first_observed_at, duplicate_reason
-                       FROM news_events WHERE duplicate_of = ? ORDER BY first_observed_at ASC, event_id ASC""",
-                    (event_id,),
+                       FROM news_events
+                       WHERE (event_id = ? OR duplicate_of = ?) AND event_id != ?
+                       ORDER BY first_observed_at ASC, event_id ASC""",
+                    (group_id, group_id, event_id),
                 ).fetchall()
                 event["duplicates"] = [dict(item) for item in duplicate_rows]
             if include_corrections:
@@ -681,25 +684,41 @@ class NewsJournal:
             ).fetchall()
             event_ids = [row["event_id"] for row in rows]
             matches = self._matches_for(db, event_ids)
+            # Legacy provider rows recorded the refresh start. Use the run
+            # completion as a conservative availability bound when it is known.
+            legacy_cutoffs = {
+                row["started_at"]: row["finished_at"]
+                for row in db.execute(
+                    "SELECT started_at, finished_at FROM news_ingest_runs "
+                    "WHERE started_at <= ? AND finished_at > ?",
+                    (as_of, as_of),
+                )
+            }
             future_corrections: dict[str, list[dict[str, Any]]] = {}
             if event_ids:
                 placeholders = ",".join("?" for _ in event_ids)
                 correction_rows = db.execute(
                     f"""SELECT event_id, correction_id, observed_at, changes_json
                         FROM news_corrections
-                        WHERE event_id IN ({placeholders}) AND observed_at > ?
+                        WHERE event_id IN ({placeholders}) AND (
+                            observed_at > ? OR observed_at IN (
+                                SELECT started_at FROM news_ingest_runs WHERE started_at <= ? AND finished_at > ?
+                            )
+                        )
                         ORDER BY observed_at ASC, correction_id ASC""",
-                    event_ids + [as_of],
+                    event_ids + [as_of, as_of, as_of],
                 ).fetchall()
                 for item in correction_rows:
                     future_corrections.setdefault(item["event_id"], []).append({
                         "correction_id": item["correction_id"],
-                        "observed_at": item["observed_at"],
+                        "observed_at": legacy_cutoffs.get(item["observed_at"], item["observed_at"]),
                         "changes": _loads(item["changes_json"], {}),
                     })
             events: list[dict[str, Any]] = []
             for row in rows:
                 event = self._row_to_event(row, matches.get(row["event_id"], []))
+                if event["fetched_via"] == "provider" and row["first_observed_at"] in legacy_cutoffs:
+                    continue
                 event["future_corrections"] = future_corrections.get(row["event_id"], [])
                 events.append(event)
         return events
@@ -779,7 +798,11 @@ class NewsJournal:
     def prune_events(self, *, cutoff_iso: str) -> int:
         with self.connect() as db:
             cursor = db.execute(
-                "DELETE FROM news_events WHERE first_observed_at < ?", (cutoff_iso,)
+                """DELETE FROM news_events AS event WHERE first_observed_at < ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM news_events AS member
+                       WHERE member.duplicate_of = event.event_id AND member.first_observed_at >= ?
+                   )""", (cutoff_iso, cutoff_iso)
             )
             return int(cursor.rowcount or 0)
 
