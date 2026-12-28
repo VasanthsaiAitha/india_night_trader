@@ -1,5 +1,7 @@
 # Project status
 
+December 29 independent PAPER is configured. The [pre-merge review](testing/dec-29-pre-merge.md) records the December 28 shared baseline and remaining live-session checks.
+
 Supervised MIS entry and exit were verified with Kotak. Automated PAPER strategy sessions support historical replay (default, mock-tested) and a separate prospective live read-only validation path.
 
 The December 28 full-day PAPER configuration and Windows launcher passed offline validation in the main checkout (14/14 watchlist symbols in the dated local master, 6.5-second pacing). Live startup, measured broker pacing and full-close evidence are pending. The research worktree still needs its own `.venv` and dated master before launch, and its `start-paper-full-day.cmd` does not honor `PAPER_PYTHON`. See the [full-day runbook](guides/paper-full-day.md).

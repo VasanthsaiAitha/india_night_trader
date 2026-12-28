@@ -1,5 +1,7 @@
 # Development roadmap
 
+Keep the [research merge gate](testing/dec-29-pre-merge.md) open pending the December 29 independent PAPER evidence.
+
 ## Current gate
 
 The next full-close prospective PAPER run is prepared for December 28. Offline preflight on December 27 passed in the main checkout (14/14 symbols in the dated local master, 6.5-second pacing) with the target output directory absent; the research worktree still lacks `.venv` and the dated master, and its full-day launcher ignores `PAPER_PYTHON`. The main checkout is on `main` (`a9b6a01`) without the Phase 5/5.5 changes. Same-day live startup, measured pacing, worker ownership and final results remain pending; choose and provision the intended checkout before launch. Follow the [Windows runbook](guides/paper-full-day.md).

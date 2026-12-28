@@ -69,6 +69,9 @@ class KotakReadOnlyMarketData:
         self._sleep = sleep
         self._monotonic = monotonic
         self._last_request_at: Optional[float] = None
+        self._request_intervals = 0
+        self._min_observed_interval = None
+        self._max_observed_interval = None
         self._cooldown_until = 0.0
         self._rate_limit_count = 0
         self._candle_http_failures = 0
@@ -97,8 +100,14 @@ class KotakReadOnlyMarketData:
                 self._sleep(wait)
         started = self._monotonic()
         if self._last_request_at is not None:
+            interval = started - self._last_request_at
+            self._request_intervals += 1
+            low = self._min_observed_interval
+            high = self._max_observed_interval
+            self._min_observed_interval = interval if low is None else min(low, interval)
+            self._max_observed_interval = interval if high is None else max(high, interval)
             log.debug("Read-only Kotak request spacing %.3fs (target %.3fs)",
-                      started - self._last_request_at, self._min_request_interval)
+                      interval, self._min_request_interval)
         self._last_request_at = started
 
     def _start_cooldown(self, seconds: Optional[float] = None) -> None:
@@ -112,6 +121,14 @@ class KotakReadOnlyMarketData:
             "cooldown_seconds_remaining": max(0, self._cooldown_until - self._monotonic()),
             "rate_limit_occurrences": self._rate_limit_count,
             "candle_http_failures": self._candle_http_failures,
+        }
+
+    def request_spacing(self) -> dict:
+        """Report observed intervals between requests entering the transport."""
+        return {
+            "request_intervals_measured": self._request_intervals,
+            "minimum_request_interval_seconds": self._min_observed_interval,
+            "maximum_request_interval_seconds": self._max_observed_interval,
         }
 
     def _observed_at(self) -> str:

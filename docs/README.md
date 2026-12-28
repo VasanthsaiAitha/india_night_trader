@@ -1,5 +1,7 @@
 # Documentation index
 
+See the [December 29 independent PAPER verification](testing/dec-29-pre-merge.md) for launcher, baseline and merge evidence.
+
 - [Project status](PROJECT_STATUS.md), [development roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
 - [System overview and API map](architecture/system-overview.md), [architecture decisions](architecture/decisions.md)
 - [Market data](architecture/market-data.md), [session management](architecture/session-management.md), [database schema](architecture/database-schema.md)

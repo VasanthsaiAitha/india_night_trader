@@ -94,7 +94,8 @@ def evaluate(stock, q, now, budget, cap):
 
 
 class Discovery(BrokerRequests):
-    def __init__(self):
+    def __init__(self, *, consumer_key=None):
+        self.consumer_key = consumer_key
         self.lock = threading.Lock()
         self._guard = threading.RLock()
         self.health, self.cooldown = {}, {}
@@ -122,7 +123,8 @@ class Discovery(BrokerRequests):
             os.environ["NEO_LOG_FILE_ENABLED"] = "false"
             from neo_api_client import NeoAPI
             from backend.brokers.kotak.credentials import local_credential
-            self.client = NeoAPI(consumer_key=local_credential("NEO_CONSUMER_KEY", "", allow_prompt=False),
+            self.client = NeoAPI(consumer_key=self.consumer_key or local_credential(
+                                     "NEO_CONSUMER_KEY", "", allow_prompt=False),
                                  environment="prod")
             self.client.api_client.rest_client.session.event_hooks["response"].append(self.observe)
         return getattr(self.client, method)(**kwargs)

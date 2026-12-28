@@ -27,7 +27,8 @@ def windows_watchers() -> int:
         "$ErrorActionPreference = 'Stop'; "
         "$watchers = Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | "
         "Where-Object { $_.CommandLine -match 'run_paper_full_day\\.py|night_trader\\.py[\x22 ]+watch' }; "
-        "@($watchers).Count"
+        "$ids = @($watchers | ForEach-Object { $_.ProcessId }); "
+        "@($watchers | Where-Object { $_.ParentProcessId -notin $ids }).Count"
     )
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],

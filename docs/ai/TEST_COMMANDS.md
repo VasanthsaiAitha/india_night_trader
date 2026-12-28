@@ -1,5 +1,7 @@
 # Test commands
 
+The [December 29 pre-merge review](../testing/dec-29-pre-merge.md) records verification results. Pass the dated config to the offline readiness check with `--config config.paper-full-day-2026-12-29.json`.
+
 Use [local setup](../guides/local-setup.md) to install Python and dashboard dependencies. Tests use disposable state and mocks. Clear inherited `NIGHT_TRADER_*` variables in your test shell.
 
 | Task | Command and directory |

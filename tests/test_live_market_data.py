@@ -271,6 +271,11 @@ class MinuteCandlesTests(unittest.TestCase):
         provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(clock.sleeps, [0.75])
+        self.assertEqual(provider.request_spacing(), {
+            "request_intervals_measured": 1,
+            "minimum_request_interval_seconds": 0.75,
+            "maximum_request_interval_seconds": 0.75,
+        })
 
     def test_default_pacing_stays_below_historical_rate_limit(self):
         clock = FakeMonotonic()

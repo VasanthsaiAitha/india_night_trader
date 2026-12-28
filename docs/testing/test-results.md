@@ -1,5 +1,9 @@
 # Test results
 
+The [December 29 pre-merge verification](dec-29-pre-merge.md) records the
+463-test backend rerun, 26 Playwright cases, isolated readiness checks and
+the remaining prospective PAPER measurements.
+
 ## Phase 5.5 operational verification (December 27, 2026)
 
 | Check | Result |

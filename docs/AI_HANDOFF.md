@@ -1,5 +1,7 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+The [December 29 pre-merge review](testing/dec-29-pre-merge.md) records the current research worktree handoff.
+
 For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
 
 **Purpose:** Record the completed supervised one-share MIS BUY and SELL against Kotak Neo, and document the remaining work for strategy-driven PAPER monitoring. PAPER remains the default, LIVE_AUTO remains disabled. Every live write still requires explicit operator authorization via a one-time challenge.

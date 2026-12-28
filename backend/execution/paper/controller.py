@@ -41,7 +41,7 @@ from time import monotonic, process_time
 from typing import Mapping, Optional, Sequence
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
-from backend.core.market_time import IST, MIS_BROKER_CUTOFF
+from backend.core.market_time import IST, MIS_BROKER_CUTOFF, timestamp
 from backend.core.process_metrics import memory_sample
 from backend.market_data.live_feed import (
     LIVE_MINUTE_SOURCE,
@@ -294,6 +294,9 @@ class StrategyPaperSessionController:
         self._interrupted_at = None
         self._interruption_seconds = 0.0
         self._max_accepted_quote_age = None
+        self._max_accepted_quote_gap = None
+        self._max_first_quote_candle_age = None
+        self._last_sampled_scan = 0
         self._scan_count = 0
         self._recent_feed_events = []
         self._process_health = {}
@@ -328,6 +331,19 @@ class StrategyPaperSessionController:
                 self._record_feed_health_event(now, "WARNING", "A requested batch yielded no accepted quotes.")
             return
         self._quote_batches_accepted += 1
+        if self._quote_batches_accepted > 1 and self._last_quote_ok_at:
+            gap = (now - datetime.fromisoformat(self._last_quote_ok_at)).total_seconds()
+            self._max_accepted_quote_gap = max(self._max_accepted_quote_gap or 0, gap)
+        if self._scan_count > self._last_sampled_scan:
+            self._last_sampled_scan = self._scan_count
+            for item in (self._scan or {}).get("candidates", []):
+                bar = (item.get("provenance") or {}).get("last_bar_at")
+                try:
+                    completed = timestamp(bar) + timedelta(minutes=1)
+                except ValueError:
+                    continue
+                age = (now - completed).total_seconds()
+                self._max_first_quote_candle_age = max(self._max_first_quote_candle_age or 0, age)
         self._consecutive_feed_failures = 0
         if self._interrupted_at is not None:
             self._feed_recoveries += 1
@@ -348,6 +364,8 @@ class StrategyPaperSessionController:
         started = self._run_started_at
         interrupted = self._interrupted_at
         pacing = self._pacing_health()
+        spacing_fn = getattr(self._live_provider, "request_spacing", None)
+        spacing = spacing_fn() if callable(spacing_fn) else {}
         return {
             "counter_scope": "current_worker",
             "started_at": started.isoformat() if started else None,
@@ -364,6 +382,8 @@ class StrategyPaperSessionController:
                 if self._quote_symbol_requests else None
             ),
             "max_accepted_quote_age_seconds": self._max_accepted_quote_age,
+            "max_accepted_quote_gap_seconds": self._max_accepted_quote_gap,
+            "max_candle_age_at_first_accepted_quote_seconds": self._max_first_quote_candle_age,
             "feed_interruption_seconds": self._interruption_seconds + (
                 max(0, (now - interrupted).total_seconds()) if interrupted else 0
             ),
@@ -375,6 +395,7 @@ class StrategyPaperSessionController:
             "open_simulated_positions": positions,
             "completion_status": outcome,
             "rate_limit_occurrences": pacing.get("rate_limit_occurrences"),
+            **spacing,
             "candle_http_failures": pacing.get("candle_http_failures"),
             "recent_feed_events": list(self._recent_feed_events),
             "peak_process_memory_bytes": self._process_health.get("peak_memory_bytes"),

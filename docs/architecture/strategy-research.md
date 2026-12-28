@@ -1,5 +1,7 @@
 # Strategy research platform (Phase 5)
 
+The [dated PAPER launcher](../testing/dec-29-pre-merge.md) shares one read-only provider across portfolios and stores the SQLite journal beside the session outputs.
+
 Implemented and offline-tested on December 24, 2026, with further independent
 verification on December 25–26, 2026. It is PAPER-only research infrastructure:
 no broker SDK or order endpoint is reachable from the research, analytics,

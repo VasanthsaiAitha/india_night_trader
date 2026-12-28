@@ -1,5 +1,7 @@
 # India Night Trader
 
+See the [December 29 independent PAPER verification](docs/testing/dec-29-pre-merge.md) for the dated session and shared baseline.
+
 India Night Trader monitors Indian-market quotes, applies configured paper rules, and produces a morning report for review in US time. **PAPER is the default.** The supervised Kotak CNC and MIS workflow requires explicit operator authorization for each broker write. **LIVE_AUTO is disabled.** The first real intraday MIS round trip completed on December 21, 2026 (YESBANK-EQ, buy ₹18.53 / sell ₹18.49).
 
 ## Start here

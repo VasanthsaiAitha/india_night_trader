@@ -1,5 +1,7 @@
 # Changelog
 
+The dated PAPER launcher supports independent portfolios, an explicit local credential source, a per-run research journal, timing telemetry and morning exports with an optional shared baseline.
+
 ## December 27, 2026 — Phase 5.5 operational verification
 
 - **Synthetic wall-clock soaks (offline):** both documented presets completed with exit code 0 and `status: complete` — one hour (`--seconds 3600`, internal 3,600.342 s, monitor 3,602.079 s) and 6 h 15 min (`--seconds 22500`, internal 22,500.196 s, monitor 22,501.532 s) with `--symbols 5 --mode independent --regime failed_breakout`. Each run recorded 378 checkpoint commits, 378 research transactions, 6,560 row changes, 1,740 candle calls and 360 quote batches; the injected disconnect/stale batch produced a 120-synthetic-second interruption with one recovery, no open positions at the end, 4 fills, 2 closed trades and 0 database write failures. External monitoring (60 / 375 live samples) blocked duplicate owner-lease locks with `database is locked` and returned `quick_check=ok` for every checkpoint and research sample; worker stderr held only the existing Starlette/httpx deprecation warning. Peak working set was 59,392,000 bytes (56.6 MiB) for one hour and 72,802,304 bytes (69.4 MiB) for 6 h 15 min; threads stayed at 2. SQLite write mean/max was 53.243/410.866 ms and 27.209/406.746 ms; report publication mean/max was 180.635/811.044 ms and 103.566/1,321.518 ms. Final checkpoint 2,830,336 bytes and research DB 3,891,200 bytes in both runs; disposable workspaces were removed.
