@@ -4,6 +4,21 @@ The [December 29 pre-merge verification](dec-29-pre-merge.md) records the
 463-test backend rerun, 26 Playwright cases, isolated readiness checks and
 the remaining prospective PAPER measurements.
 
+## Phase 6 Breaking News Intelligence (December 28, 2026)
+
+Implemented and offline-tested on isolated branch `feature/news-intelligence` (worktree `india_night_trader_news`, not merged into `main`). Live verification was limited to fetching the four public RSS feeds with the production parser; the optional local AI analyzer is mock-tested only.
+
+| Check | Result |
+| --- | --- |
+| Full backend unittest discovery | **545 tests OK**, 0 failed, 0 skipped (`python -B -m unittest discover -s tests -q`, Ran 545 tests in 456.333 s). This is the 463-test December 27 baseline plus 80 new news tests and 2 new architecture boundary checks. Only the pre-existing Starlette/httpx deprecation warning appeared on stderr. |
+| Architecture checks | **6 passed** separately (`python -B -m unittest discover -s tests/architecture -q`, Ran 6 tests in 9.666 s), also included in discovery. Adds `test_news_package_is_isolated_from_trading_and_http_layers` and `test_trading_packages_do_not_import_news` to the four existing boundary checks. |
+| News module tests | **80 passed** (`python -B -m unittest tests.test_news_providers tests.test_news_persistence tests.test_news_matching tests.test_news_intelligence tests.test_news_service tests.test_news_research tests.test_news_api -q`, Ran 80 tests in 13.329 s). Uses fake fetchers/analyzers and temporary SQLite databases; no provider network requests or live model calls. |
+| Live provider smoke checks | Fetched public feeds with the production parser on December 28, 2026: Economic Times Markets RSS HTTP 200 XML (50 items), Mint Markets RSS HTTP 200 XML (35 items; localized `pubDate`), CNBC-TV18 Markets RSS HTTP 200 XML (200 items; parser caps at 150 with `truncated_count`), RBI Press Releases RSS HTTP 200 XML (10 items; naive timestamps treated as IST). Business Standard and Moneycontrol returned HTTP 403; NSE automated collection is prohibited by terms; PIB RSS redirected to a Hindi feed and was not registered. |
+| Dashboard TypeScript and Vite production build | **Passed** (`npm run build`: `tsc --noEmit && vite build --configLoader runner`; Vite 6.4.6, 68 modules transformed, 4.19 s; dist JS 393.02 kB, CSS 14.67 kB, index 0.41 kB). |
+| Playwright browser regression with one Edge worker | **29 passed, 0 failed, 0 skipped** (`npx playwright test --workers=1 --reporter=line`, 3.4 min) using isolated ports 18212/15284, `E2E_PYTHON` pointing at the main checkout venv and `PLAYWRIGHT_CHANNEL=msedge`. This is the 26-test baseline plus 3 new `news-intelligence.spec.ts` cases (mocked news API routes; full dashboard flows, empty state/local AI disclosure and unavailable API/error sanitization). The harness sets an isolated `NIGHT_TRADER_NEWS_ROOT` and `NIGHT_TRADER_NEWS_PROVIDERS=none`, so no live feeds or production journals are touched. |
+| Optional local AI analyzer | **Mock-tested only** with a fake HTTP transport: `LocalHTTPAnalyzer` loopback URL validation, strict JSON schema/size caps, sanitized payload and fallback behavior are tested; no live local model endpoint (for example Ollama) was verified. Deterministic classification/scoring passes without AI. |
+| Scope and safety | Offline fake fetchers, synthetic feeds, mocked API responses and disposable SQLite only in tests; no real orders, broker writes, production journals, credentials or reserved holdout reads. PAPER remains default and `LIVE_AUTO` disabled. News scores are research context only and never alter PAPER signals, entry/exit rules, risk limits or orders. |
+
 ## Phase 5.5 operational verification (December 27, 2026)
 
 | Check | Result |

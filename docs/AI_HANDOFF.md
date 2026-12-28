@@ -1,5 +1,7 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+**Phase 6 Breaking News Intelligence (December 28, 2026)** is implemented and offline-tested on isolated branch `feature/news-intelligence` in worktree `india_night_trader_news` (not merged into `main`). It adds research-only news ingestion from four live-verified free RSS feeds with isolated `output/news/news.sqlite3` persistence, deterministic NSE symbol matching/classification/heuristic scoring, an optional loopback-only AI abstraction (disabled by default, mock-tested only), authenticated `/api/news/*` routes, look-ahead-safe point-in-time research and the six-section `NEWS INTELLIGENCE` dashboard view. News scores never affect PAPER signals, risk controls or orders; PAPER remains default and `LIVE_AUTO` disabled. Verification: 545 backend tests OK (456.333 s), 6 architecture checks, dashboard production build and 29 Edge Playwright tests (3 news spec) passed. See [architecture](architecture/news-intelligence.md), [guide](guides/news-intelligence.md) and [last session](ai/LAST_SESSION.md).
+
 The [December 29 pre-merge review](testing/dec-29-pre-merge.md) records the current research worktree handoff.
 
 For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
