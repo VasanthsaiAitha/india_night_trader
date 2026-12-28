@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from backend.news.text import clean_label
 
-MATCH_RULESET = "news-match-v1"
+MATCH_RULESET = "news-match-v2"
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ class SymbolProfile:
 
 
 DEFAULT_UNIVERSE: tuple[SymbolProfile, ...] = (
-    SymbolProfile("RELIANCE", "Reliance Industries", ("Reliance Industries", "Reliance Industries Ltd", "Reliance Jio", "Reliance Retail"), ("RIL",)),
+    SymbolProfile("RELIANCE", "Reliance Industries", ("Reliance Industries", "Reliance Industries Ltd"), ("RIL",)),
     SymbolProfile("HDFCBANK", "HDFC Bank", ("HDFC Bank", "HDFC Bank Ltd")),
     SymbolProfile("ICICIBANK", "ICICI Bank", ("ICICI Bank", "ICICI Bank Ltd")),
     SymbolProfile("INFY", "Infosys", ("Infosys", "Infosys Ltd", "Infosys Limited")),
@@ -206,6 +206,7 @@ class SymbolMatcher:
     def match(self, title: str, summary: str = "") -> dict[str, Any]:
         clean_title = _normalize_for_matching(title)
         clean_summary = _normalize_for_matching(summary)
+        clean_summary = re.split(r"\b(?:disclosure|disclaimer)\s*:", clean_summary, maxsplit=1, flags=re.I)[0]
         combined = (clean_title + " \n " + clean_summary).strip()
         candidates: dict[str, dict[str, Any]] = {}
 
@@ -251,6 +252,9 @@ class SymbolMatcher:
         # Rule 2: company name / alias phrase (case-insensitive).
         for profile, alias, pattern in self._alias_patterns:
             for found in pattern.finditer(combined):
+                tail = combined[found.end():]
+                if alias.casefold() == "vedanta" and re.match(r"\s+alumini?um\b", tail, re.I):
+                    continue
                 context = self._context(combined, found.start(), len(clean_title))
                 explanation = {
                     "rule": "company_phrase",
@@ -268,11 +272,33 @@ class SymbolMatcher:
                     "explanation": explanation,
                 }, found.start())
 
+        # Brand mentions require local equity context and exclude named affiliates.
+        if "RELIANCE" in self._ticker_to_symbol:
+            for found in re.finditer(
+                r"(?<!\w)Reliance(?=\s+(?:shares?|stocks?|equities|results|earnings|reports|posts|rises|falls)\b)",
+                combined,
+            ):
+                consider("RELIANCE", {
+                    "symbol": "RELIANCE",
+                    "confidence": 0.82,
+                    "match_type": "contextual_brand",
+                    "matched_text": found.group(0),
+                    "review_required": False,
+                    "explanation": {"rule": "brand_with_equity_context", "context": self._context(
+                        combined, found.start(), len(clean_title)
+                    )},
+                }, found.start())
+
         # Rule 3: standalone uppercase ticker token only.
         for found in TICKER_RE.finditer(combined):
             ticker = found.group(1)
             symbol = self._ticker_to_symbol.get(ticker)
             if not symbol:
+                continue
+            if ticker == "RELIANCE" and re.match(
+                r"\s+(?:jio|retail|power|infrastructure|capital|communications|industries)\b",
+                combined[found.end():], re.I
+            ):
                 continue
             policy = AMBIGUOUS_TICKER_POLICY.get(ticker)
             is_ambiguous = bool(policy) or symbol in self._ambiguous_symbols
@@ -344,10 +370,33 @@ class SymbolMatcher:
                 break
 
         output_matches = []
-        for item in matches:
+        has_primary = False
+        for item in sorted(matches, key=lambda match: (match["_position"], -match["confidence"])):
             clean_item = {key: value for key, value in item.items() if key != "_position"}
+            position = item["_position"]
+            before = combined[:position]
+            after = combined[position + len(item["matched_text"]):]
+            if item["review_required"]:
+                relationship = "uncertain"
+            elif re.match(r"(?:['’]s)?\s+(?:subsidiary|digital arm|unit)\b", after, re.I):
+                relationship = "parent_company"
+            elif re.search(r"\b(?:subsidiary|unit|arm)\s+$", before, re.I):
+                relationship = "subsidiary"
+            elif re.search(r"\b(?:order|contract|loan|stake|partnership|acquir\w*)\b[^.;]{0,70}\b(?:from|with|in|to)\s+$", before, re.I):
+                relationship = "counterparty"
+            elif re.search(r"\b(?:sector|industry|benchmark|index)\b", clean_title, re.I) and position > len(clean_title):
+                relationship = "sector_exposure"
+            elif position >= len(clean_title) or has_primary:
+                relationship = "secondary_subject"
+            else:
+                relationship = "primary_subject"
+                has_primary = True
             clean_item["confidence"] = round(float(clean_item["confidence"]), 4)
+            clean_item["explanation"]["relationship"] = relationship
             output_matches.append(clean_item)
+        output_matches.sort(key=lambda item: (
+            item["explanation"]["relationship"] != "primary_subject", -item["confidence"]
+        ))
         return {
             "matches": output_matches,
             "guarded_mentions": guarded_mentions,

@@ -73,6 +73,7 @@ CATEGORY_LEXICON: dict[str, tuple[str, ...]] = {
         "capacity expansion", "expansion", "shutdown", "outage", "strike", "plant accident",
         "fire", "manufacturing", "facility", "new product", "commercial operation",
         "delivery", "deliveries", "capacity", "commissioning",
+        "cyberattack", "cyberattacks", "cyber attack", "cybersecurity incident", "data breach", "ransomware",
     ),
     "macro_policy": (
         "rbi policy", "monetary policy", "repo rate", "reverse repo", "inflation", "cpi",
@@ -107,40 +108,56 @@ CATEGORY_MATERIALITY: dict[str, float] = {
     "general": 0.15,
 }
 
-POSITIVE_LEXICON: tuple[tuple[str, float], ...] = (
+POSITIVE_LEXICON = (
     ("record profit", 1.2), ("profit rises", 1.1), ("profit jumps", 1.2),
-    ("profit surges", 1.2), ("beats estimates", 1.2), ("beats expectations", 1.2),
+    ("profit surges", 1.2), ("profit growth", 1.1), ("profit up", 1.0),
+    ("revenue up", 0.9), ("revenue growth", 0.9), ("beats estimates", 1.2),
+    ("beats expectations", 1.2), ("above expectations", 1.2), ("above estimates", 1.2),
     ("strong results", 1.0), ("raises guidance", 1.1), ("upgrades guidance", 1.1),
-    ("order win", 1.0), ("wins order", 1.1), ("bags order", 1.1), ("secures", 0.8),
-    ("wins", 0.8), ("awarded", 0.7), ("approval", 0.6), ("approved", 0.7),
-    ("buyback", 0.8), ("share buyback", 0.9), ("dividend", 0.5), ("bonus issue", 0.7),
-    ("stock split", 0.4), ("capacity expansion", 0.8), ("expansion", 0.6),
-    ("launches", 0.4), ("launch", 0.3), ("partnership", 0.4), ("joint venture", 0.4),
-    ("upgrade", 1.0), ("upgraded", 0.9), ("outperform", 0.8), ("overweight", 0.6),
-    ("target price raised", 1.0), ("record high", 1.0), ("all-time high", 1.0),
-    ("surges", 0.9), ("jumps", 0.8), ("soars", 1.0), ("rallies", 0.8),
-    ("gains", 0.6), ("rises", 0.5), ("rise", 0.4), ("growth", 0.5), ("strong", 0.6),
-    ("beats", 0.8), ("turnaround", 0.8), ("recovery", 0.6), ("loss narrows", 0.8),
-    ("stake buy", 0.5), ("acquires", 0.5), ("acquisition", 0.3), ("profit up", 0.9),
-    ("revenue up", 0.9), ("fii inflows", 0.4), ("net buy", 0.4),
+    ("order win", 1.1), ("wins order", 1.1), ("bags order", 1.1),
+    ("secures order", 1.1), ("secures contract", 1.1), ("contract win", 1.1),
+    ("wins contract", 1.1), ("bags contract", 1.1), ("contract awarded", 1.1),
+    ("capacity expansion", 0.8), ("securing order", 1.1), ("loss narrows", 1.0), ("losses narrow", 1.0),
+    ("loss narrowed", 1.0), ("loss shrinks", 1.0), ("reduces losses", 1.0),
+    ("target price raised", 0.8),
 )
 
-NEGATIVE_LEXICON: tuple[tuple[str, float], ...] = (
+NEGATIVE_LEXICON = (
     ("profit falls", 1.1), ("profit drops", 1.0), ("profit plunges", 1.2),
-    ("profit declines", 1.0), ("net loss", 1.0), ("loss widens", 1.1),
-    ("misses estimates", 1.2), ("misses expectations", 1.2), ("cuts guidance", 1.2),
-    ("lowers guidance", 1.1), ("weak results", 1.0), ("penalty", 1.0), ("monetary penalty", 1.1),
-    ("fine", 0.7), ("fined", 1.0), ("probe", 1.0), ("investigation", 0.9),
+    ("profit declines", 1.0), ("profit down", 1.0), ("net loss", 1.0),
+    ("loss widens", 1.1), ("misses estimates", 1.2), ("misses expectations", 1.2),
+    ("below expectations", 1.2), ("below estimates", 1.2), ("cuts guidance", 1.2),
+    ("lowers guidance", 1.1), ("weak results", 1.0), ("declining margins", 1.0),
+    ("margin contraction", 1.0), ("margins decline", 1.0), ("margins shrink", 1.0),
+    ("penalty", 1.0), ("fined", 1.0), ("probe", 1.0), ("investigation", 0.9),
     ("lawsuit", 0.9), ("fraud", 1.3), ("scam", 1.3), ("default", 1.0),
-    ("insolvency", 1.1), ("bankruptcy", 1.3), ("downgrade", 1.1), ("downgraded", 1.1),
-    ("underperform", 0.8), ("underweight", 0.6), ("target price cut", 1.0),
-    ("recall", 0.9), ("resignation", 0.6), ("resigns", 0.7), ("steps down", 0.6),
-    ("quits", 0.7), ("falls", 0.6), ("drops", 0.6), ("plunges", 1.0), ("slumps", 0.9),
-    ("tumbles", 0.9), ("sinks", 0.9), ("declines", 0.6), ("weak", 0.7), ("loss", 0.7),
+    ("insolvency", 1.1), ("bankruptcy", 1.3), ("downgrade", 1.1),
+    ("downgraded", 1.1), ("target price cut", 0.8), ("recall", 0.9),
+    ("resignation", 0.6), ("resigns", 0.7), ("steps down", 0.7), ("quits", 0.7),
     ("layoff", 0.8), ("shutdown", 0.8), ("outage", 0.8), ("tax demand", 0.9),
-    ("raid", 0.9), ("arrest", 0.8), ("warning", 0.6), ("slashes", 0.7),
-    ("profit down", 0.9), ("revenue down", 0.9), ("fii outflows", 0.4), ("net sell", 0.4),
+    ("raid", 0.9), ("arrest", 0.8), ("revenue down", 0.9),
+    ("contract cancelled", 1.2), ("contract canceled", 1.2), ("cancels contract", 1.2),
+    ("order cancelled", 1.2), ("order canceled", 1.2), ("cancels order", 1.2),
+    ("cyberattack", 1.0), ("cyberattacks", 1.0), ("cyber attack", 1.0),
+    ("cybersecurity incident", 1.0), ("cyber security incident", 1.0),
+    ("data breach", 1.2), ("ransomware", 1.2),
 )
+
+PRICE_CONTEXT = re.compile(r"\b(?:shares?|stocks?|share price|sensex|nifty)\b", re.I)
+PRICE_MOVES = {
+    "rise": re.compile(r"\b(?:rise[sn]?|rose|gain(?:s|ed)?|rall(?:y|ies|ied)|jumps?|surges?)\b", re.I),
+    "fall": re.compile(r"\b(?:fall[s]?|fell|drop(?:s|ped)?|down|declin(?:e|es|ed)|slumps?)\b", re.I),
+    "recovery": re.compile(r"\b(?:rebound(?:s|ed)?|recover(?:s|ed|y)?|recoups?)\b", re.I),
+    "reversal": re.compile(r"\b(?:revers(?:e|es|ed|al)|(?:end|break)s? (?:a |its )?(?:\d+-year )?winning streak)\b", re.I),
+}
+UNCERTAIN = re.compile(r"\b(?:rumou?rs?|unconfirmed|reportedly|may|could|in talks|considering|speculation)\b", re.I)
+HISTORICAL = re.compile(r"\b(?:previously|last year|prior year|years? ago|formerly|had)\b", re.I)
+RISK_PATTERNS = {
+    "cybersecurity": re.compile(r"cyber ?attack|cyber ?security incident|data breach|ransomware", re.I),
+    "governance": re.compile(r"leadership uncertainty|governance concerns", re.I),
+    "regulatory": re.compile(r"\b(?:fraud|investigation|probe|penalty|tax demand)\b", re.I),
+    "management_departure": re.compile(r"\b(?:resigns|resignation|steps down|quits)\b", re.I),
+}
 
 MATERIALITY_KEYWORDS: tuple[tuple[str, float], ...] = (
     ("record", 0.06), ("crore", 0.08), ("billion", 0.08), ("million", 0.05),
@@ -253,20 +270,40 @@ def _sentiment_hits(title: str, summary: str) -> tuple[list[dict[str, Any]], flo
     positive_weight = 0.0
     negative_weight = 0.0
     seen: set[tuple[str, str, str]] = set()
+    clauses = re.compile(r"[;.!?](?!\d)|\b(?:but|however|despite|although|while)\b", re.I)
     for polarity, patterns in (("positive", positive_patterns), ("negative", negative_patterns)):
         for source_name, text in (("title", title), ("summary", summary)):
             if not text:
                 continue
             source_weight = 2.0 if source_name == "title" else 1.0
-            for term, weight, pattern in patterns:
+            source_patterns = patterns
+            if polarity == "positive":
+                source_patterns = [*patterns, (
+                    "contract award", 1.1, _compiled(
+                        r"\b(?:secures?|securing|receives?|received|bags?|bagged|wins?|won|awarded)"
+                        r"[^.;]{0,55}\b(?:orders?|contracts?)\b"
+                    )
+                )]
+            occupied = []
+            for term, weight, pattern in source_patterns:
                 for found in pattern.finditer(text):
                     key = (term.lower(), source_name, polarity)
-                    if key in seen:
+                    if key in seen or any(found.start() < end and found.end() > start for start, end in occupied):
                         continue
-                    seen.add(key)
-                    prefix_tokens = [token.lower() for token in _WORD_RE.findall(text[: found.start()])][-3:]
+                    preceding = clauses.split(text[:found.start()])[-1]
+                    following = clauses.split(text[found.end():])[0]
+                    clause = preceding + found.group(0) + following
+                    prefix_tokens = [token.lower() for token in _WORD_RE.findall(preceding)][-3:]
                     negated = any(token in NEGATORS for token in prefix_tokens)
-                    applied = 0.0 if negated else weight * source_weight
+                    historical = bool(HISTORICAL.search(preceding))
+                    uncertain = bool(UNCERTAIN.search(clause))
+                    narrowed = term == "net loss" and bool(re.search(
+                        r"\bnarrow(?:s|ed)?|shrank|shrinks|reduced?\b", clause, re.I
+                    ))
+                    applied = 0.0 if negated or historical or narrowed or uncertain else weight * source_weight
+                    if applied:
+                        seen.add(key)
+                        occupied.append(found.span())
                     hits.append({
                         "term": term,
                         "polarity": polarity,
@@ -274,6 +311,9 @@ def _sentiment_hits(title: str, summary: str) -> tuple[list[dict[str, Any]], flo
                         "weight": round(weight, 3),
                         "source_weight": source_weight,
                         "negated": negated,
+                        "historical": historical,
+                        "uncertain": uncertain,
+                        "superseded_by_loss_reduction": narrowed,
                         "applied_weight": round(applied, 3),
                         "matched_text": found.group(0),
                     })
@@ -331,7 +371,23 @@ def classify_event(
         selected_score = 0.0
         second_score = 0.0
 
-    # Sentiment with simple negation neutralization.
+    # Normalize contract award wording while retaining source evidence.
+    for source, text in (("title", clean_title), ("summary", clean_summary)):
+        award = re.search(
+            r"\b(?:secures?|securing|receives?|received|bags?|bagged|wins?|won|awarded)"
+            r"[^.;]{0,55}\b(?:orders?|contracts?)\b", text, re.I
+        )
+        if award:
+            category_scores["orders_contracts"] = category_scores.get("orders_contracts", 0) + 6
+            category_hits.setdefault("orders_contracts", []).append(
+                {"term": "contract award", "source": source, "weight": 6, "matched_text": award.group(0)}
+            )
+    if category_scores.get("orders_contracts", 0) > selected_score:
+        second_score = selected_score
+        selected_category = "orders_contracts"
+        selected_score = category_scores[selected_category]
+
+    # Business sentiment evidence is evaluated independently of price moves.
     sentiment_hits, positive_weight, negative_weight = _sentiment_hits(clean_title, clean_summary)
     total_weight = positive_weight + negative_weight
     if total_weight > 0:
@@ -371,7 +427,24 @@ def classify_event(
         _clamp(base_materiality + materiality_boost + sentiment_boost, 0.02, 1.0), 4
     )
 
-    effective_hits = [hit for hit in sentiment_hits if not hit["negated"]]
+    effective_hits = [hit for hit in sentiment_hits if hit["applied_weight"]]
+    price_evidence = [
+        {"direction": direction, "source": source, "matched_text": found.group(0)}
+        for source, text in (("title", clean_title), ("summary", clean_summary))
+        if PRICE_CONTEXT.search(text) or (source == "summary" and PRICE_CONTEXT.search(clean_title))
+        for direction, pattern in PRICE_MOVES.items()
+        if (found := pattern.search(text))
+    ]
+    risk_evidence = [
+        {"kind": kind, "term": hit["matched_text"], "source": hit["source"], "active": bool(hit["applied_weight"])}
+        for hit in sentiment_hits
+        for kind, pattern in RISK_PATTERNS.items()
+        if hit["polarity"] == "negative" and pattern.search(hit["matched_text"])
+    ]
+    governance = RISK_PATTERNS["governance"].search(clean_summary)
+    if governance:
+        risk_evidence.append({"kind": "governance", "term": governance.group(0), "source": "summary", "active": False})
+    uncertain = any(hit["uncertain"] for hit in sentiment_hits) or bool(UNCERTAIN.search(clean_title))
     if selected_category == "general":
         category_confidence = 0.30
     else:
@@ -383,6 +456,8 @@ def classify_event(
         sentiment_confidence = 0.50
     else:
         sentiment_confidence = round(_clamp(0.45 + 0.12 * min(3, len(effective_hits)), 0.0, 0.90), 4)
+    if uncertain:
+        sentiment_confidence = min(sentiment_confidence, 0.40)
     heuristic_confidence = round(0.5 * category_confidence + 0.5 * sentiment_confidence, 4)
 
     sectors, sector_hits = _detect_sectors(clean_title, clean_summary)
@@ -395,6 +470,15 @@ def classify_event(
 
     explanation = {
         "ruleset": RULESET_VERSION,
+        "price_movement": price_evidence,
+        "risks": risk_evidence,
+        "uncertain": uncertain,
+        "interpretation": (
+            "Credible positive and negative business evidence coexist." if mixed
+            else "Headline or evidence contains tentative language." if uncertain
+            else "No directional business evidence matched." if not effective_hits
+            else "Label follows the weighted business evidence."
+        ),
         "category": {
             "selected": selected_category,
             "scores": {key: round(value, 3) for key, value in sorted(category_scores.items())},

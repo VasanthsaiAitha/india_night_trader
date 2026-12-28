@@ -6,5 +6,5 @@ External news text is treated as untrusted input and is sanitized and stored
 as data only.
 """
 
-RULESET_VERSION = "news-rules-v1"
+RULESET_VERSION = "news-rules-v2"
 SCORE_METHOD = "deterministic_heuristic_v1"
