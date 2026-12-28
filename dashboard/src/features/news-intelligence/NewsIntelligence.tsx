@@ -149,7 +149,7 @@ function EventRows({
           <td>{formatNumber(event.heuristic_confidence)}</td>
           <td>
             {event.review_required && <span className="news-badge news-badge-warn">review</span>}
-            {event.is_duplicate && <span className="news-badge">duplicate</span>}
+            {event.is_duplicate && <span className="news-badge">grouped coverage</span>}
             {event.published_at_inferred && <span className="news-badge news-badge-warn">time inferred</span>}
             {event.published_at_clamped && <span className="news-badge news-badge-warn">future clamped</span>}
             {event.corrections_applied ? <span className="news-badge">reverted {event.corrections_applied}</span> : null}
@@ -214,6 +214,13 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
   const guarded = Array.isArray(matching.guarded_mentions) ? matching.guarded_mentions : [];
   const categoryHits = Array.isArray(category.hits) ? category.hits : [];
   const sentimentHits = Array.isArray(sentiment.hits) ? sentiment.hits : [];
+  const risks = Array.isArray(classification.risks) ? classification.risks : [];
+  const priceMovement = Array.isArray(classification.price_movement) ? classification.price_movement : [];
+  const published = Date.parse(event.published_at);
+  const snapshot = Date.parse(detail.as_of ?? '');
+  const publicationAge = Number.isFinite(published) && snapshot >= published
+    ? (snapshot - published) / 3_600_000
+    : undefined;
   const materialityHits = Array.isArray(materiality.keyword_hits) ? materiality.keyword_hits : [];
   const categoryScores = category.scores && typeof category.scores === 'object'
     ? Object.entries(category.scores as Record<string, number>)
@@ -238,11 +245,21 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
         {event.published_at_clamped ? ' (future timestamp clamped to observation)' : ''} ·
         {' '}First observed: {formatIst(event.first_observed_at_ist ?? event.first_observed_at)} ·
         {' '}Effective: {formatIst(event.effective_time_ist ?? event.effective_time)}
+        {publicationAge !== undefined && <> · Published {formatNumber(publicationAge, 1)} h ago</>}
+        {scores?.age_hours !== undefined && <> · Available for {formatNumber(scores.age_hours, 1)} h</>}
       </p>
       <p>
         Category <strong>{event.category}</strong> · Sentiment <strong>{event.sentiment}</strong> ·
         {' '}Scope <strong>{event.scope ?? '—'}</strong> · Sectors {(event.sectors ?? []).join(', ') || '—'}
       </p>
+      <h3>Business sentiment, price and risk</h3>
+      {classification.interpretation && <p>{classification.interpretation}</p>}
+      <p>Reported price movement {priceMovement.length
+        ? priceMovement.map(hit => `${hit.direction} (${hit.matched_text})`).join(', ')
+        : '—'}</p>
+      <p>Potential risks {risks.length
+        ? risks.map(hit => `${hit.kind.replaceAll('_', ' ')} (${hit.term}${hit.active ? '' : ', contextual'})`).join(', ')
+        : '—'}</p>
       <h3>Deterministic classification evidence</h3>
       <ul className="news-evidence-list">
         <li>
@@ -261,7 +278,7 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
         </li>
         <li>
           Sentiment hits: {sentimentHits.length
-            ? sentimentHits.map((hit: any) => `${hit.term} (${hit.polarity}, ${hit.source}${hit.negated ? ', negated' : `, applied ${hit.applied_weight}`})`).join('; ')
+            ? sentimentHits.map((hit: any) => `${hit.term} (${hit.polarity}, ${hit.source}${hit.negated ? ', negated' : hit.historical ? ', historical' : hit.uncertain ? ', tentative' : `, applied ${hit.applied_weight}`})`).join('; ')
             : 'none'}
         </li>
         <li>Negation rule: {sentiment.negation_rule ?? '—'}</li>
@@ -283,7 +300,7 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
       {symbols.length > 0 ? <ul className="news-evidence-list">
         {symbols.map(match => (
           <li key={match.symbol}>
-            <strong>{match.symbol}</strong> · {match.match_type ?? '—'} · confidence {formatNumber(match.confidence)} ·
+            <strong>{match.symbol}</strong> · {match.explanation?.relationship?.replaceAll('_', ' ') ?? 'relationship unavailable'} · {match.match_type ?? '—'} · confidence {formatNumber(match.confidence)} ·
             {' '}matched &quot;{match.matched_text ?? '—'}&quot; · rule {match.explanation?.rule ?? '—'}
             {match.explanation?.context ? ` · context ${match.explanation.context}` : ''}
             {match.explanation?.matched_alias ? ` · alias ${match.explanation.matched_alias}` : ''}
@@ -347,7 +364,20 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
         {' '}matched event {event.duplicate_of ?? dedupe.matched_event_id ?? '—'}
         {dedupe.matched_title ? ` · matched title "${dedupe.matched_title}"` : ''}
       </p>
-      <p>Duplicate rows linked to this event: {duplicates.length} · recorded corrections: {corrections.length}</p>
+      <p>Related sources {duplicates.length} · recorded corrections {corrections.length}</p>
+      {duplicates.length > 0 && <ul className="news-evidence-list">
+        {duplicates.map(source => (
+          <li key={source.event_id}>
+            <strong>{source.source_name}</strong>{' '}
+            {source.url
+              ? <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+              : source.title}
+            <div className="news-muted">
+              Published {formatIst(source.published_at)} · First observed {formatIst(source.first_observed_at)}
+            </div>
+          </li>
+        ))}
+      </ul>}
       {corrections.length > 0 && <ul className="news-evidence-list">
         {corrections.map(correction => (
           <li key={correction.correction_id ?? correction.observed_at}>

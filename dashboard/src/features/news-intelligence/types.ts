@@ -178,6 +178,7 @@ export type NewsMatch = {
     context?: string;
     notes?: string[];
     matched_alias?: string;
+    relationship?: string;
     ticker?: string;
     exchange?: string;
     ambiguous_symbol?: boolean;
@@ -230,9 +231,17 @@ export type NewsEvent = {
 };
 
 export type NewsEventDetail = {
+  as_of?: string;
   generated_at: string;
   event: NewsEvent;
-  duplicates?: Array<Record<string, unknown>>;
+  duplicates?: Array<{
+    event_id: string;
+    source_name: string;
+    title: string;
+    url?: string | null;
+    published_at: string;
+    first_observed_at: string;
+  }>;
   corrections?: Array<{
     correction_id?: string;
     observed_at: string;
