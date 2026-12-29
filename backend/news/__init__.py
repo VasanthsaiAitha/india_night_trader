@@ -8,3 +8,7 @@ as data only.
 
 RULESET_VERSION = "news-rules-v2"
 SCORE_METHOD = "deterministic_heuristic_v1"
+
+
+class NewsRecordNotFound(LookupError):
+    """A stored news alert, report or label target was not found."""

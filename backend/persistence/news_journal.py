@@ -136,6 +136,7 @@ class NewsJournal:
         if connection is None:
             with self.connect() as db:
                 return
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "CREATE TABLE IF NOT EXISTS news_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         )
@@ -160,6 +161,7 @@ class NewsJournal:
             (str(SCHEMA_VERSION),),
         )
         connection.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+        connection.commit()
 
     def schema_version(self) -> int:
         with self.connect() as db:
@@ -1005,3 +1007,766 @@ class NewsJournal:
             }
             for row in rows
         ]
+
+    # ----------------------------------------------------------- scheduler
+    SCHEDULER_STATE_FIELDS: tuple[str, ...] = (
+        "enabled", "paused", "worker_id", "lease_expires_at", "heartbeat_at",
+        "last_tick_at", "last_tick_status", "last_tick_duration_ms",
+        "last_tick_summary_json", "last_refresh_attempt_at", "last_error",
+        "activated_at", "activated_by", "paused_at", "paused_by", "pause_reason",
+        "updated_at",
+    )
+
+    @staticmethod
+    def _scheduler_state_from_row(row) -> dict[str, Any]:
+        if row is None:
+            return {
+                "enabled": False,
+                "paused": False,
+                "worker_id": None,
+                "lease_expires_at": None,
+                "heartbeat_at": None,
+                "last_tick_at": None,
+                "last_tick_status": None,
+                "last_tick_duration_ms": 0,
+                "last_tick_summary": {},
+                "last_refresh_attempt_at": None,
+                "last_error": None,
+                "activated_at": None,
+                "activated_by": None,
+                "paused_at": None,
+                "paused_by": None,
+                "pause_reason": None,
+                "updated_at": None,
+            }
+        return {
+            "enabled": _bool(row["enabled"]),
+            "paused": _bool(row["paused"]),
+            "worker_id": row["worker_id"],
+            "lease_expires_at": row["lease_expires_at"],
+            "heartbeat_at": row["heartbeat_at"],
+            "last_tick_at": row["last_tick_at"],
+            "last_tick_status": row["last_tick_status"],
+            "last_tick_duration_ms": int(row["last_tick_duration_ms"] or 0),
+            "last_tick_summary": _loads(row["last_tick_summary_json"], {}),
+            "last_refresh_attempt_at": row["last_refresh_attempt_at"],
+            "last_error": row["last_error"],
+            "activated_at": row["activated_at"],
+            "activated_by": row["activated_by"],
+            "paused_at": row["paused_at"],
+            "paused_by": row["paused_by"],
+            "pause_reason": row["pause_reason"],
+            "updated_at": row["updated_at"],
+        }
+
+    def scheduler_state(self) -> dict[str, Any]:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM news_scheduler_state WHERE singleton = 1"
+            ).fetchone()
+        return self._scheduler_state_from_row(row)
+
+    def update_scheduler_state(self, *, updated_at: str | None = None, **fields: Any) -> dict[str, Any]:
+        allowed = set(self.SCHEDULER_STATE_FIELDS)
+        values: dict[str, Any] = {}
+        for key, value in fields.items():
+            if key == "last_tick_summary":
+                key = "last_tick_summary_json"
+                value = _dumps(value or {}, {})
+            if key not in allowed:
+                continue
+            if key in ("enabled", "paused"):
+                value = int(bool(value))
+            elif key == "last_tick_duration_ms":
+                value = int(value or 0)
+            values[key] = value
+        values["updated_at"] = str(updated_at or iso_utc(datetime.now(UTC)))
+        columns = list(values)
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO news_scheduler_state(singleton, updated_at)
+                   VALUES (1, ?) ON CONFLICT(singleton) DO NOTHING""",
+                (values["updated_at"],),
+            )
+            assignments = ", ".join(f"{column} = ?" for column in columns)
+            db.execute(
+                f"UPDATE news_scheduler_state SET {assignments} WHERE singleton = 1",
+                [values[column] for column in columns],
+            )
+            row = db.execute(
+                "SELECT * FROM news_scheduler_state WHERE singleton = 1"
+            ).fetchone()
+        return self._scheduler_state_from_row(row)
+
+    def acquire_scheduler_lease(
+        self,
+        worker_id: str,
+        *,
+        now: str,
+        lease_expires_at: str,
+    ) -> dict[str, Any]:
+        """Acquire or renew the single-worker lease atomically."""
+        with self.connect() as db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM news_scheduler_state WHERE singleton = 1"
+            ).fetchone()
+            if row is None or not row["enabled"] or row["paused"]:
+                return {
+                    "acquired": False,
+                    "reason": "paused" if row is not None and row["paused"] else "disabled",
+                    "state": self._scheduler_state_from_row(row),
+                }
+            if row is not None and row["lease_expires_at"] and row["worker_id"] != worker_id:
+                active = False
+                try:
+                    active = parse_stored_utc(row["lease_expires_at"]) > parse_stored_utc(now)
+                except (TypeError, ValueError):
+                    active = False
+                if active:
+                    return {"acquired": False, "state": self._scheduler_state_from_row(row)}
+            db.execute(
+                """INSERT INTO news_scheduler_state
+                   (singleton, worker_id, lease_expires_at, heartbeat_at, updated_at)
+                   VALUES (1, ?, ?, ?, ?)
+                   ON CONFLICT(singleton) DO UPDATE SET
+                       worker_id = excluded.worker_id,
+                       lease_expires_at = excluded.lease_expires_at,
+                       heartbeat_at = excluded.heartbeat_at,
+                       updated_at = excluded.updated_at""",
+                (str(worker_id), str(lease_expires_at), str(now), str(now)),
+            )
+            updated = db.execute(
+                "SELECT * FROM news_scheduler_state WHERE singleton = 1"
+            ).fetchone()
+        return {"acquired": True, "state": self._scheduler_state_from_row(updated)}
+
+    def renew_scheduler_lease(self, worker_id: str, *, now: str, expires_at: str) -> bool:
+        with self.connect() as db:
+            updated = db.execute(
+                """UPDATE news_scheduler_state
+                   SET lease_expires_at = ?, heartbeat_at = ?
+                   WHERE singleton = 1 AND worker_id = ? AND lease_expires_at > ?""",
+                (expires_at, now, worker_id, now),
+            )
+            return updated.rowcount == 1
+
+    def release_scheduler_lease(self, worker_id: str, *, released_at: str) -> None:
+        with self.connect() as db:
+            db.execute(
+                """UPDATE news_scheduler_state
+                   SET worker_id = NULL, lease_expires_at = NULL, heartbeat_at = ?, updated_at = ?
+                   WHERE singleton = 1 AND worker_id = ?""",
+                (str(released_at), str(released_at), str(worker_id)),
+            )
+
+    def scheduler_settings(self) -> dict[str, Any]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT key, value_json FROM news_scheduler_settings ORDER BY key ASC"
+            ).fetchall()
+        return {row["key"]: _loads(row["value_json"], None) for row in rows}
+
+    def save_scheduler_settings(self, settings: Mapping[str, Any], *, updated_at: str) -> None:
+        with self.connect() as db:
+            for key, value in settings.items():
+                db.execute(
+                    """INSERT INTO news_scheduler_settings(key, value_json, updated_at)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(key) DO UPDATE SET
+                           value_json = excluded.value_json,
+                           updated_at = excluded.updated_at""",
+                    (str(key), _dumps(value, None), str(updated_at)),
+                )
+
+    @staticmethod
+    def _scheduler_run_row(row) -> dict[str, Any]:
+        return {
+            "run_id": row["run_id"],
+            "task_type": row["task_type"],
+            "trigger": row["trigger"],
+            "started_at": row["started_at"],
+            "finished_at": row["finished_at"],
+            "status": row["status"],
+            "summary": _loads(row["summary_json"], {}),
+            "error": row["error"],
+        }
+
+    def scheduler_run_exists(self, run_id: str) -> bool:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM news_scheduler_runs WHERE run_id = ?", (str(run_id),)
+            ).fetchone()
+        return row is not None
+
+    def start_scheduler_run(
+        self,
+        *,
+        run_id: str,
+        task_type: str,
+        trigger: str,
+        started_at: str,
+    ) -> None:
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO news_scheduler_runs
+                   (run_id, task_type, trigger, started_at, status, summary_json)
+                   VALUES (?, ?, ?, ?, 'running', '{}')""",
+                (str(run_id), str(task_type), str(trigger), str(started_at)),
+            )
+
+    def finish_scheduler_run(
+        self,
+        run_id: str,
+        *,
+        finished_at: str,
+        status: str,
+        summary: Mapping[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self.connect() as db:
+            db.execute(
+                """UPDATE news_scheduler_runs
+                   SET finished_at = ?, status = ?, summary_json = ?, error = ?
+                   WHERE run_id = ?""",
+                (
+                    str(finished_at), str(status), _dumps(summary or {}, {}),
+                    error, str(run_id),
+                ),
+            )
+
+    def list_scheduler_runs(
+        self,
+        *,
+        task_type: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 100))
+        where = " WHERE task_type = ?" if task_type else ""
+        params: list[Any] = [str(task_type)] if task_type else []
+        with self.connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM news_scheduler_runs{where}
+                    ORDER BY started_at DESC, run_id DESC LIMIT ?""",
+                params + [bounded],
+            ).fetchall()
+        return [self._scheduler_run_row(row) for row in rows]
+
+    def latest_scheduler_run(self, task_type: str) -> dict[str, Any] | None:
+        runs = self.list_scheduler_runs(task_type=task_type, limit=1)
+        return runs[0] if runs else None
+
+    def abandon_stale_scheduler_runs(self, *, cutoff_iso: str, finished_at: str) -> int:
+        with self.connect() as db:
+            cursor = db.execute(
+                """UPDATE news_scheduler_runs
+                   SET finished_at = ?, status = 'abandoned',
+                       error = 'Worker lease was lost before the task completed.'
+                   WHERE finished_at IS NULL AND started_at < ?""",
+                (str(finished_at), str(cutoff_iso)),
+            )
+            return int(cursor.rowcount or 0)
+
+    def prune_scheduler_runs(self, *, cutoff_iso: str) -> int:
+        with self.connect() as db:
+            cursor = db.execute(
+                "DELETE FROM news_scheduler_runs WHERE started_at < ? AND status != 'running'",
+                (cutoff_iso,),
+            )
+            return int(cursor.rowcount or 0)
+
+    # ----------------------------------------------------------- permissions
+    def sync_provider_permissions(
+        self,
+        records: Iterable[Mapping[str, Any]],
+        *,
+        updated_at: str,
+    ) -> int:
+        count = 0
+        with self.connect() as db:
+            for record in records:
+                db.execute(
+                    """INSERT INTO news_provider_permissions
+                       (provider_id, name, status, automated_collection, scheduled_archival,
+                        live_collection_allowed, terms_url, evidence_url, checked_at, notes,
+                        next_action, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(provider_id) DO UPDATE SET
+                           name = excluded.name,
+                           status = excluded.status,
+                           automated_collection = excluded.automated_collection,
+                           scheduled_archival = excluded.scheduled_archival,
+                           live_collection_allowed = excluded.live_collection_allowed,
+                           terms_url = excluded.terms_url,
+                           evidence_url = excluded.evidence_url,
+                           checked_at = excluded.checked_at,
+                           notes = excluded.notes,
+                           next_action = excluded.next_action,
+                           updated_at = excluded.updated_at""",
+                    (
+                        str(record["provider_id"]), str(record.get("name") or ""),
+                        str(record.get("status") or "unverified"),
+                        str(record.get("automated_collection") or "unverified"),
+                        str(record.get("scheduled_archival") or "unverified"),
+                        int(bool(record.get("live_collection_allowed"))),
+                        str(record.get("terms_url") or ""),
+                        str(record.get("evidence_url") or ""),
+                        str(record.get("checked_at") or ""),
+                        str(record.get("notes") or ""),
+                        str(record.get("next_action") or ""),
+                        str(updated_at),
+                    ),
+                )
+                count += 1
+        return count
+
+    def list_provider_permissions(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM news_provider_permissions ORDER BY provider_id ASC"
+            ).fetchall()
+        return [
+            {
+                "provider_id": row["provider_id"],
+                "name": row["name"],
+                "status": row["status"],
+                "automated_collection": row["automated_collection"],
+                "scheduled_archival": row["scheduled_archival"],
+                "live_collection_allowed": _bool(row["live_collection_allowed"]),
+                "terms_url": row["terms_url"],
+                "evidence_url": row["evidence_url"],
+                "checked_at": row["checked_at"],
+                "notes": row["notes"],
+                "next_action": row["next_action"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
+    # ----------------------------------------------------------- alerts
+    def alert_preferences(self) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT preferences_json FROM news_alert_preferences WHERE singleton = 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return _loads(row["preferences_json"], {})
+
+    def save_alert_preferences(self, preferences: Mapping[str, Any], *, updated_at: str) -> None:
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO news_alert_preferences(singleton, preferences_json, updated_at)
+                   VALUES (1, ?, ?)
+                   ON CONFLICT(singleton) DO UPDATE SET
+                       preferences_json = excluded.preferences_json,
+                       updated_at = excluded.updated_at""",
+                (_dumps(dict(preferences), {}), str(updated_at)),
+            )
+
+    @staticmethod
+    def _alert_row(row) -> dict[str, Any]:
+        return {
+            "alert_id": row["alert_id"],
+            "dedupe_key": row["dedupe_key"],
+            "alert_type": row["alert_type"],
+            "severity": row["severity"],
+            "status": row["status"],
+            "symbol": row["symbol"],
+            "event_id": row["event_id"],
+            "title": row["title"],
+            "message": row["message"],
+            "source_name": row["source_name"],
+            "source_url": row["source_url"],
+            "evidence": _loads(row["evidence_json"], {}),
+            "created_at": row["created_at"],
+            "first_seen_at": row["first_seen_at"],
+            "last_seen_at": row["last_seen_at"],
+            "updated_at": row["updated_at"],
+            "acknowledged_at": row["acknowledged_at"],
+            "dismissed_at": row["dismissed_at"],
+            "occurrence_count": int(row["occurrence_count"] or 1),
+        }
+
+    def upsert_alert(self, draft: Mapping[str, Any], *, now: str) -> dict[str, Any]:
+        """Insert a new alert or suppress a duplicate by dedupe_key."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM news_alerts WHERE dedupe_key = ?",
+                (str(draft["dedupe_key"]),),
+            ).fetchone()
+            if existing is None:
+                alert_id = str(draft.get("alert_id") or f"na_{_sha(str(draft['dedupe_key']))[:20]}")
+                db.execute(
+                    """INSERT INTO news_alerts
+                       (alert_id, dedupe_key, alert_type, severity, status, symbol, event_id,
+                        title, message, source_name, source_url, evidence_json, created_at,
+                        first_seen_at, last_seen_at, updated_at, acknowledged_at, dismissed_at,
+                        occurrence_count)
+                       VALUES (?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1)""",
+                    (
+                        alert_id, str(draft["dedupe_key"]), str(draft["alert_type"]),
+                        str(draft.get("severity") or "medium"), draft.get("symbol"),
+                        draft.get("event_id"), str(draft.get("title") or ""),
+                        str(draft.get("message") or ""), str(draft.get("source_name") or ""),
+                        str(draft.get("source_url") or ""),
+                        _dumps(draft.get("evidence") or {}, {}), str(now), str(now),
+                        str(now), str(now),
+                    ),
+                )
+                row = db.execute(
+                    "SELECT * FROM news_alerts WHERE alert_id = ?", (alert_id,)
+                ).fetchone()
+                result = self._alert_row(row)
+                result["created"] = True
+                return result
+            # Duplicate suppression: refresh evidence/time/count, preserve workflow state.
+            db.execute(
+                """UPDATE news_alerts
+                   SET severity = ?, title = ?, message = ?, symbol = ?, event_id = ?,
+                       source_name = ?, source_url = ?, evidence_json = ?, last_seen_at = ?,
+                       updated_at = ?, occurrence_count = occurrence_count + 1
+                   WHERE alert_id = ?""",
+                (
+                    str(draft.get("severity") or existing["severity"]),
+                    str(draft.get("title") or existing["title"]),
+                    str(draft.get("message") or existing["message"]),
+                    draft.get("symbol") if draft.get("symbol") is not None else existing["symbol"],
+                    draft.get("event_id") if draft.get("event_id") is not None else existing["event_id"],
+                    str(draft.get("source_name") or existing["source_name"]),
+                    str(draft.get("source_url") or existing["source_url"]),
+                    _dumps(draft.get("evidence") or {}, {}),
+                    str(now), str(now), existing["alert_id"],
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM news_alerts WHERE alert_id = ?", (existing["alert_id"],)
+            ).fetchone()
+            result = self._alert_row(row)
+            result["created"] = False
+            return result
+
+    def get_alert(self, alert_id: str) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM news_alerts WHERE alert_id = ?", (str(alert_id),)
+            ).fetchone()
+        return self._alert_row(row) if row is not None else None
+
+    def list_alerts(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        alert_type: str | None = None,
+        symbol: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        where: list[str] = []
+        params: list[Any] = []
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        if severity:
+            where.append("severity = ?")
+            params.append(severity)
+        if alert_type:
+            where.append("alert_type = ?")
+            params.append(alert_type)
+        if symbol:
+            where.append("symbol = ?")
+            params.append(symbol)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        bounded = max(1, min(int(limit), 500))
+        with self.connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM news_alerts{clause}
+                    ORDER BY CASE status WHEN 'unread' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END,
+                             last_seen_at DESC, alert_id ASC
+                    LIMIT ?""",
+                params + [bounded],
+            ).fetchall()
+        return [self._alert_row(row) for row in rows]
+
+    def alert_counts(self) -> dict[str, Any]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT status, severity, COUNT(*) AS c FROM news_alerts GROUP BY status, severity"
+            ).fetchall()
+        by_status: dict[str, int] = {}
+        by_severity: dict[str, int] = {}
+        unread_by_severity: dict[str, int] = {}
+        total = 0
+        for row in rows:
+            count = int(row["c"] or 0)
+            total += count
+            by_status[row["status"]] = by_status.get(row["status"], 0) + count
+            by_severity[row["severity"]] = by_severity.get(row["severity"], 0) + count
+            if row["status"] == "unread":
+                unread_by_severity[row["severity"]] = (
+                    unread_by_severity.get(row["severity"], 0) + count
+                )
+        return {
+            "total": total,
+            "unread": by_status.get("unread", 0),
+            "acknowledged": by_status.get("acknowledged", 0),
+            "dismissed": by_status.get("dismissed", 0),
+            "by_status": by_status,
+            "by_severity": by_severity,
+            "unread_by_severity": unread_by_severity,
+        }
+
+    def update_alert_status(self, alert_id: str, status: str, *, at: str) -> dict[str, Any] | None:
+        if status not in ("unread", "acknowledged", "dismissed"):
+            raise ValueError("Alert status must be unread, acknowledged or dismissed.")
+        with self.connect() as db:
+            existing = db.execute(
+                "SELECT * FROM news_alerts WHERE alert_id = ?", (str(alert_id),)
+            ).fetchone()
+            if existing is None:
+                return None
+            if status == "acknowledged":
+                db.execute(
+                    """UPDATE news_alerts
+                       SET status = 'acknowledged', acknowledged_at = ?, updated_at = ?
+                       WHERE alert_id = ?""",
+                    (str(at), str(at), existing["alert_id"]),
+                )
+            elif status == "dismissed":
+                db.execute(
+                    """UPDATE news_alerts
+                       SET status = 'dismissed', dismissed_at = ?, updated_at = ?
+                       WHERE alert_id = ?""",
+                    (str(at), str(at), existing["alert_id"]),
+                )
+            else:
+                db.execute(
+                    """UPDATE news_alerts
+                       SET status = 'unread', acknowledged_at = NULL, dismissed_at = NULL,
+                           updated_at = ?
+                       WHERE alert_id = ?""",
+                    (str(at), existing["alert_id"]),
+                )
+            row = db.execute(
+                "SELECT * FROM news_alerts WHERE alert_id = ?", (existing["alert_id"],)
+            ).fetchone()
+        return self._alert_row(row)
+
+    def prune_alerts(self, *, cutoff_iso: str) -> int:
+        with self.connect() as db:
+            cursor = db.execute(
+                "DELETE FROM news_alerts WHERE last_seen_at < ?", (cutoff_iso,)
+            )
+            return int(cursor.rowcount or 0)
+
+    # ----------------------------------------------------------- reports
+    @staticmethod
+    def _report_row(row, *, include_content: bool = True) -> dict[str, Any]:
+        result = {
+            "report_id": row["report_id"],
+            "report_type": row["report_type"],
+            "session_date": row["session_date"],
+            "generated_at": row["generated_at"],
+            "as_of": row["as_of"],
+            "trigger": row["trigger"],
+            "title": row["title"],
+            "symbols": _loads(row["symbols_json"], []),
+            "payload": _loads(row["payload_json"], {}),
+            "created_at": row["created_at"],
+        }
+        if include_content:
+            result["markdown"] = row["markdown"]
+            result["html"] = row["html"]
+        return result
+
+    def save_report(self, record: Mapping[str, Any]) -> dict[str, Any]:
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO news_reports
+                   (report_id, report_type, session_date, generated_at, as_of, trigger, title,
+                    symbols_json, payload_json, markdown, html, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(record["report_id"]), str(record["report_type"]),
+                    str(record["session_date"]), str(record["generated_at"]),
+                    str(record["as_of"]), str(record.get("trigger") or "manual"),
+                    str(record.get("title") or ""),
+                    _dumps(record.get("symbols") or [], []),
+                    _dumps(record.get("payload") or {}, {}),
+                    str(record.get("markdown") or ""), str(record.get("html") or ""),
+                    str(record["created_at"]),
+                ),
+            )
+        report = self.get_report(str(record["report_id"]))
+        if report is None:
+            raise RuntimeError("Report could not be stored.")
+        return report
+
+    def get_report(self, report_id: str) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM news_reports WHERE report_id = ?", (str(report_id),)
+            ).fetchone()
+        return self._report_row(row) if row is not None else None
+
+    def list_reports(
+        self,
+        *,
+        report_type: str | None = None,
+        session_date: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        where: list[str] = []
+        params: list[Any] = []
+        if report_type:
+            where.append("report_type = ?")
+            params.append(report_type)
+        if session_date:
+            where.append("session_date = ?")
+            params.append(session_date)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        bounded = max(1, min(int(limit), 100))
+        with self.connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM news_reports{clause}
+                    ORDER BY generated_at DESC, report_id DESC LIMIT ?""",
+                params + [bounded],
+            ).fetchall()
+        return [self._report_row(row, include_content=False) for row in rows]
+
+    def prune_reports(self, *, cutoff_iso: str) -> int:
+        with self.connect() as db:
+            cursor = db.execute(
+                "DELETE FROM news_reports WHERE generated_at < ?", (cutoff_iso,)
+            )
+            return int(cursor.rowcount or 0)
+
+    # ----------------------------------------------------------- quality labels
+    def quality_label_queue(
+        self,
+        *,
+        labeler: str,
+        limit: int = 20,
+        include_duplicates: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return unlabelled events without any algorithm prediction fields."""
+        bounded = max(1, min(int(limit), 100))
+        duplicate_clause = "" if include_duplicates else "AND e.is_duplicate = 0"
+        with self.connect() as db:
+            rows = db.execute(
+                f"""SELECT e.event_id, e.provider_id, e.source_name, e.url, e.source_url,
+                           e.title, e.summary, e.published_at, e.published_at_inferred,
+                           e.published_at_clamped, e.first_observed_at, e.fetched_via
+                    FROM news_events e
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM news_quality_labels l
+                        WHERE l.event_id = e.event_id AND l.labeler = ?
+                    ) {duplicate_clause}
+                    ORDER BY e.published_at DESC, e.first_observed_at DESC, e.event_id ASC
+                    LIMIT ?""",
+                (str(labeler), bounded),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def quality_label_pending_count(self, *, labeler: str) -> int:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT COUNT(*) AS c FROM news_events e
+                   WHERE e.is_duplicate = 0 AND NOT EXISTS (
+                       SELECT 1 FROM news_quality_labels l
+                       WHERE l.event_id = e.event_id AND l.labeler = ?
+                   )""",
+                (str(labeler),),
+            ).fetchone()
+        return int(row["c"] or 0) if row is not None else 0
+
+    @staticmethod
+    def _label_row(row) -> dict[str, Any]:
+        return {
+            "label_id": row["label_id"],
+            "event_id": row["event_id"],
+            "labeler": row["labeler"],
+            "labeled_at": row["labeled_at"],
+            "human_sentiment": row["human_sentiment"],
+            "human_category": row["human_category"],
+            "human_materiality": float(row["human_materiality"] or 0.0),
+            "notes": row["notes"],
+            "independent_confirmed": _bool(row["independent_confirmed"]),
+            "ruleset": row["ruleset"],
+            "score_method": row["score_method"],
+            "algorithm_sentiment": row["algorithm_sentiment"],
+            "algorithm_category": row["algorithm_category"],
+            "algorithm_materiality": float(row["algorithm_materiality"] or 0.0),
+            "algorithm_relevance": float(row["algorithm_relevance"] or 0.0),
+            "algorithm_confidence": float(row["algorithm_confidence"] or 0.0),
+            "algorithm_created_at": row["algorithm_created_at"],
+        }
+
+    def save_quality_label(self, record: Mapping[str, Any]) -> dict[str, Any]:
+        with self.connect() as db:
+            existing = db.execute(
+                "SELECT * FROM news_quality_labels WHERE event_id = ? AND labeler = ?",
+                (str(record["event_id"]), str(record["labeler"])),
+            ).fetchone()
+            if existing is None:
+                label_id = str(record.get("label_id") or f"nq_{_sha(str(record['event_id']) + '\x00' + str(record['labeler']))[:20]}")
+                db.execute(
+                    """INSERT INTO news_quality_labels
+                       (label_id, event_id, labeler, labeled_at, human_sentiment, human_category,
+                        human_materiality, notes, independent_confirmed, ruleset, score_method,
+                        algorithm_sentiment, algorithm_category, algorithm_materiality,
+                        algorithm_relevance, algorithm_confidence, algorithm_created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        label_id, str(record["event_id"]), str(record["labeler"]),
+                        str(record["labeled_at"]), str(record["human_sentiment"]),
+                        str(record["human_category"]), float(record["human_materiality"]),
+                        str(record.get("notes") or ""),
+                        int(bool(record.get("independent_confirmed"))),
+                        str(record.get("ruleset") or ""), str(record.get("score_method") or ""),
+                        str(record.get("algorithm_sentiment") or ""),
+                        str(record.get("algorithm_category") or ""),
+                        float(record.get("algorithm_materiality") or 0.0),
+                        float(record.get("algorithm_relevance") or 0.0),
+                        float(record.get("algorithm_confidence") or 0.0),
+                        str(record.get("algorithm_created_at") or ""),
+                    ),
+                )
+            else:
+                # Preserve the original algorithm snapshot; update only human fields.
+                db.execute(
+                    """UPDATE news_quality_labels
+                       SET labeled_at = ?, human_sentiment = ?, human_category = ?,
+                           human_materiality = ?, notes = ?, independent_confirmed = ?
+                       WHERE event_id = ? AND labeler = ?""",
+                    (
+                        str(record["labeled_at"]), str(record["human_sentiment"]),
+                        str(record["human_category"]), float(record["human_materiality"]),
+                        str(record.get("notes") or ""),
+                        int(bool(record.get("independent_confirmed"))),
+                        str(record["event_id"]), str(record["labeler"]),
+                    ),
+                )
+            row = db.execute(
+                "SELECT * FROM news_quality_labels WHERE event_id = ? AND labeler = ?",
+                (str(record["event_id"]), str(record["labeler"])),
+            ).fetchone()
+        return self._label_row(row)
+
+    def list_quality_labels(
+        self,
+        *,
+        independent_only: bool = False,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        clause = " WHERE independent_confirmed = 1" if independent_only else ""
+        bounded = max(1, min(int(limit), 5000))
+        with self.connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM news_quality_labels{clause}
+                    ORDER BY labeled_at ASC, label_id ASC LIMIT ?""",
+                (bounded,),
+            ).fetchall()
+        return [self._label_row(row) for row in rows]

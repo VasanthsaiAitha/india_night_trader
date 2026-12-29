@@ -44,3 +44,11 @@
 .news-explanation p { margin: .35rem 0; }
 .news-evidence-list { margin: .35rem 0; padding-left: 1.15rem; color: #c9d8ea; font-size: .86rem; }
 .news-evidence-list li { margin-bottom: .35rem; overflow-wrap: anywhere; }
+
+.news-row-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.news-details { margin: .65rem 0; border-top: 1px solid #2b3e5c; padding-top: .55rem; }
+.news-details summary { cursor: pointer; color: #b8d4ff; font-size: .9rem; }
+.news-pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0 0; padding: .75rem; background: #101a2c; border: 1px solid #2b3e5c; border-radius: .4rem; max-height: 24rem; overflow: auto; font-size: .78rem; color: #d6e3f2; }
+.news-html-preview { display: block; width: 100%; min-height: 24rem; margin-top: .5rem; border: 1px solid #2b3e5c; border-radius: .4rem; background: #fff; }
+.news-label-form { margin-top: .75rem; padding: .65rem; border: 1px solid #2b3e5c; border-radius: .4rem; background: #121e32; }
+.news-window-details { border-top: 0; padding-top: 0; margin: 0; width: 100%; }

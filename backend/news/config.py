@@ -19,6 +19,8 @@ DEFAULT_AI_URL = "http://127.0.0.1:11434/api/generate"
 DEFAULT_AI_TIMEOUT_SECONDS = 20.0
 DEFAULT_AI_MAX_ITEMS = 8
 DEFAULT_DEDUPE_NEAR_WINDOW_DAYS = 14
+DEFAULT_SCHEDULER_POLL_SECONDS = 30
+DEFAULT_SCHEDULER_LEASE_SECONDS = 120
 
 
 def _int_env(env: Mapping[str, str], name: str, default: int, *, low: int, high: int) -> int:
@@ -64,6 +66,8 @@ class NewsSettings:
     ai_timeout_seconds: float = DEFAULT_AI_TIMEOUT_SECONDS
     ai_max_items_per_refresh: int = DEFAULT_AI_MAX_ITEMS
     dedupe_near_window_days: int = DEFAULT_DEDUPE_NEAR_WINDOW_DAYS
+    scheduler_poll_seconds: int = DEFAULT_SCHEDULER_POLL_SECONDS
+    scheduler_lease_seconds: int = DEFAULT_SCHEDULER_LEASE_SECONDS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "NewsSettings":
@@ -104,5 +108,13 @@ class NewsSettings:
             dedupe_near_window_days=_int_env(
                 source, "NIGHT_TRADER_NEWS_DEDUPE_NEAR_WINDOW_DAYS",
                 DEFAULT_DEDUPE_NEAR_WINDOW_DAYS, low=1, high=90,
+            ),
+            scheduler_poll_seconds=_int_env(
+                source, "NIGHT_TRADER_NEWS_SCHEDULER_POLL_SECONDS",
+                DEFAULT_SCHEDULER_POLL_SECONDS, low=5, high=300,
+            ),
+            scheduler_lease_seconds=_int_env(
+                source, "NIGHT_TRADER_NEWS_SCHEDULER_LEASE_SECONDS",
+                DEFAULT_SCHEDULER_LEASE_SECONDS, low=30, high=900,
             ),
         )

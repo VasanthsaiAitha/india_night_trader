@@ -16,6 +16,7 @@ import type {
   NewsSymbolAggregate,
   NewsResearchResponse,
 } from './types';
+import { Phase63Workspace } from './Phase63Panels';
 import './news-intelligence.css';
 
 const FALLBACK_CATEGORIES = [
@@ -635,8 +636,10 @@ export function NewsIntelligence() {
           Breaking news research workspace for Indian equities: verified free public feeds, isolated
           storage, deterministic NSE symbol matching, explainable event classification and heuristic
           scoring, optional local AI comparison only, and a look-ahead-safe point-in-time research
-          interface. News scores never affect PAPER signals, entry/exit rules or orders, and
-          LIVE_AUTO remains disabled.
+          interface. Phase 6.3 adds a permission-gated persistent scheduler, dashboard-only alerts,
+          automated point-in-time reports, blind human quality labeling and an isolated trading
+          research context interface. News scores never affect PAPER signals, entry/exit rules or
+          orders, and LIVE_AUTO remains disabled.
         </p>
         <ul className="news-disclosures" aria-label="News intelligence disclosures">
           {disclosures.map((line, index) => <li key={index}>{line}</li>)}
@@ -777,6 +780,16 @@ export function NewsIntelligence() {
           )}
         </>}
       </Card>
+
+      <Phase63Workspace
+        status={status}
+        statusError={statusError}
+        statusLoading={statusLoading}
+        reloadToken={reloadToken}
+        onReloadStatus={() => setReloadToken(previous => previous + 1)}
+        categories={categories}
+        sentiments={sentiments}
+      />
 
       <Card title="Symbol summary and conflicts">
         <p>

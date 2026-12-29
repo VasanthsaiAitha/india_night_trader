@@ -17,7 +17,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from backend.api.dependencies import dashboard_json, require_dashboard
+from backend.news import NewsRecordNotFound
 from backend.news.config import NewsSettings
+from backend.news.scheduler import SchedulerStateError
 from backend.news.service import (
     NewsAuthorizationError,
     NewsConflictError,
@@ -53,6 +55,10 @@ def _call(fn, *args, **kwargs):
         ) from None
     except NewsConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except SchedulerStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except NewsRecordNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
     except NewsAuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
     except HTTPException:
@@ -203,5 +209,261 @@ def news_research_symbol(
         as_of=as_of,
         window_hours=window_hours,
         event_limit=event_limit,
+    )
+    return _no_store_json(payload)
+
+
+# ------------------------------------------------------------------ permissions
+@router.get("/api/news/permissions")
+def news_permissions(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.permissions))
+
+
+# ------------------------------------------------------------------ scheduler
+@router.get("/api/news/scheduler")
+def news_scheduler_status(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_status))
+
+
+@router.post("/api/news/scheduler/settings")
+async def news_scheduler_settings(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=10_000)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_update_settings, raw))
+
+
+@router.post("/api/news/scheduler/activate")
+async def news_scheduler_activate(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=10_000)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_activate, raw))
+
+
+@router.post("/api/news/scheduler/pause")
+async def news_scheduler_pause(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=10_000)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_pause, raw))
+
+
+@router.post("/api/news/scheduler/resume")
+async def news_scheduler_resume(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=10_000)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_resume, raw))
+
+
+@router.post("/api/news/scheduler/disable")
+async def news_scheduler_disable(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=10_000)
+    service = _service(request)
+    return _no_store_json(_call(service.scheduler_disable, raw))
+
+
+@router.post("/api/news/scheduler/tick")
+async def news_scheduler_tick(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    result = await asyncio.to_thread(lambda: _call(service.scheduler_tick))
+    return _no_store_json(result)
+
+
+# ------------------------------------------------------------------ alerts
+@router.get("/api/news/alerts")
+def news_alerts(
+    request: Request,
+    status: Optional[str] = Query(default=None, max_length=20),
+    severity: Optional[str] = Query(default=None, max_length=20),
+    alert_type: Optional[str] = Query(default=None, max_length=60),
+    symbol: Optional[str] = Query(default=None, max_length=32),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    require_dashboard(request)
+    service = _service(request)
+    payload = _call(
+        service.list_alerts,
+        status=status,
+        severity=severity,
+        alert_type=alert_type,
+        symbol=symbol,
+        limit=limit,
+    )
+    return _no_store_json(payload)
+
+
+@router.get("/api/news/alerts/counts")
+def news_alert_counts(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.alert_counts))
+
+
+@router.get("/api/news/alerts/preferences")
+def news_alert_preferences(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.alert_preferences))
+
+
+@router.post("/api/news/alerts/preferences")
+async def news_alert_preferences_update(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=20_000)
+    service = _service(request)
+    return _no_store_json(_call(service.update_alert_preferences, raw))
+
+
+@router.post("/api/news/alerts/evaluate")
+async def news_alerts_evaluate(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    result = await asyncio.to_thread(lambda: _call(service.evaluate_alerts))
+    return _no_store_json(result)
+
+
+@router.post("/api/news/alerts/{alert_id}/ack")
+def news_alert_ack(alert_id: str, request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.update_alert_status, alert_id, "acknowledged"))
+
+
+@router.post("/api/news/alerts/{alert_id}/dismiss")
+def news_alert_dismiss(alert_id: str, request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.update_alert_status, alert_id, "dismissed"))
+
+
+@router.post("/api/news/alerts/{alert_id}/reopen")
+def news_alert_reopen(alert_id: str, request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.update_alert_status, alert_id, "unread"))
+
+
+# ------------------------------------------------------------------ reports
+@router.get("/api/news/reports")
+def news_reports(
+    request: Request,
+    report_type: Optional[str] = Query(default=None, max_length=20),
+    session_date: Optional[str] = Query(default=None, max_length=20),
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    require_dashboard(request)
+    service = _service(request)
+    payload = _call(
+        service.list_reports,
+        report_type=report_type,
+        session_date=session_date,
+        limit=limit,
+    )
+    return _no_store_json(payload)
+
+
+@router.post("/api/news/reports/generate")
+async def news_report_generate(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=20_000)
+    service = _service(request)
+    result = await asyncio.to_thread(lambda: _call(service.generate_report, raw))
+    return _no_store_json(result)
+
+
+@router.get("/api/news/reports/latest")
+def news_report_latest(
+    request: Request,
+    report_type: Optional[str] = Query(default=None, max_length=20),
+):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.latest_report, report_type=report_type))
+
+
+@router.get("/api/news/reports/{report_id}")
+def news_report_detail(report_id: str, request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.get_report, report_id))
+
+
+# ------------------------------------------------------------------ quality labeling
+@router.get("/api/news/quality/queue")
+def news_quality_queue(
+    request: Request,
+    labeler: str = Query(..., min_length=1, max_length=80),
+    limit: int = Query(default=20, ge=1, le=100),
+    include_duplicates: bool = Query(default=False),
+):
+    require_dashboard(request)
+    service = _service(request)
+    payload = _call(
+        service.quality_queue,
+        labeler=labeler,
+        limit=limit,
+        include_duplicates=include_duplicates,
+    )
+    return _no_store_json(payload)
+
+
+@router.post("/api/news/quality/labels")
+async def news_quality_label_submit(request: Request):
+    require_dashboard(request)
+    raw = await dashboard_json(request, limit=20_000)
+    service = _service(request)
+    return _no_store_json(_call(service.submit_quality_label, raw))
+
+
+@router.get("/api/news/quality/evaluation")
+def news_quality_evaluation(request: Request):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.quality_evaluation))
+
+
+@router.get("/api/news/quality/labels")
+def news_quality_labels(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    require_dashboard(request)
+    service = _service(request)
+    return _no_store_json(_call(service.quality_labels, limit=limit))
+
+
+# ------------------------------------------------------------------ isolated trading-research interface
+@router.get("/api/news/trading-research/context")
+def news_trading_research_context(
+    request: Request,
+    symbol: str = Query(..., min_length=1, max_length=32),
+    decision_time: str = Query(..., min_length=1, max_length=64),
+    phase: str = Query(default="pre_entry", max_length=20),
+    window_hours: Optional[float] = Query(default=None, gt=0.0, le=720.0),
+    pre_entry_hours: Optional[float] = Query(default=None, ge=0.5, le=720.0),
+    during_position_hours: Optional[float] = Query(default=None, ge=0.5, le=720.0),
+    pre_exit_hours: Optional[float] = Query(default=None, ge=0.5, le=720.0),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    require_dashboard(request)
+    service = _service(request)
+    payload = _call(
+        service.trading_research_context,
+        symbol,
+        decision_time=decision_time,
+        phase=phase,
+        window_hours=window_hours,
+        pre_entry_hours=pre_entry_hours,
+        during_position_hours=during_position_hours,
+        pre_exit_hours=pre_exit_hours,
+        limit=limit,
     )
     return _no_store_json(payload)

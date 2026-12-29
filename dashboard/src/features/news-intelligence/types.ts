@@ -125,8 +125,449 @@ export type NewsStatus = {
   settings?: Record<string, unknown>;
   catalog?: NewsCatalog;
   ai?: NewsAiStatus;
+  scheduler?: NewsSchedulerStatus;
+  permissions?: NewsPermissions;
+  alerts?: {
+    counts?: NewsAlertCounts;
+    external_notifications?: string;
+  };
+  latest_reports?: Record<string, NewsReportSummary | null>;
+  integrations?: Record<string, unknown>;
   disclosures?: string[];
   integration?: string;
+};
+
+export type NewsCollectionGate = {
+  eligible: boolean;
+  requested_provider_ids: string[];
+  allowed_provider_ids: string[];
+  blocked_providers: Array<{
+    provider_id: string;
+    name?: string;
+    status?: string;
+    reason?: string;
+    terms_url?: string;
+  }>;
+  reason: string;
+  next_action: string;
+};
+
+export type NewsPermissionRecord = {
+  provider_id: string;
+  name: string;
+  status: string;
+  automated_collection: string;
+  scheduled_archival: string;
+  live_collection_allowed: boolean;
+  terms_url?: string;
+  evidence_url?: string;
+  checked_at?: string;
+  notes?: string;
+  next_action?: string;
+};
+
+export type NewsPermissions = {
+  generated_at: string;
+  read_only?: boolean;
+  triggers_provider_requests?: boolean;
+  checked_at?: string;
+  builtin_provider_ids?: string[];
+  enabled_provider_ids?: string[];
+  providers: NewsPermissionRecord[];
+  collection_gate: NewsCollectionGate;
+  verified_live_collection_provider_ids?: string[];
+  scheduled_collection_ready?: boolean;
+  disclosure?: string;
+};
+
+export type NewsSchedulerSettings = {
+  refresh_enabled: boolean;
+  refresh_interval_minutes: number;
+  alerts_enabled: boolean;
+  alert_interval_minutes: number;
+  generate_reports: boolean;
+  premarket_enabled: boolean;
+  premarket_time_ist: string;
+  intraday_enabled: boolean;
+  intraday_interval_minutes: number;
+  eod_enabled: boolean;
+  eod_time_ist: string;
+  market_open_time_ist: string;
+  market_close_time_ist: string;
+  trading_day_only: boolean;
+  audit_retention_days: number;
+};
+
+export type NewsSchedulerRun = {
+  run_id: string;
+  task_type: string;
+  trigger: string;
+  status: string;
+  started_at: string;
+  finished_at?: string | null;
+  error?: string | null;
+  summary?: Record<string, unknown>;
+};
+
+export type NewsSchedulerWorker = {
+  worker_id?: string | null;
+  this_worker_id: string;
+  lease_expires_at?: string | null;
+  heartbeat_at?: string | null;
+  lease_active: boolean;
+  owned_by_this_worker: boolean;
+  heartbeat_age_seconds?: number | null;
+  stale_lease_detected: boolean;
+  health: string;
+  poll_seconds: number;
+  lease_seconds: number;
+};
+
+export type NewsSchedulerStatus = {
+  generated_at: string;
+  read_only?: boolean;
+  triggers_provider_requests?: boolean;
+  enabled: boolean;
+  paused: boolean;
+  active: boolean;
+  health: string;
+  state?: Record<string, unknown>;
+  settings: NewsSchedulerSettings;
+  worker: NewsSchedulerWorker;
+  permission_gate: NewsCollectionGate;
+  live_collection: {
+    eligible: boolean;
+    status: string;
+    reason: string;
+    next_action: string;
+    requested_provider_ids: string[];
+    blocked_providers: NewsCollectionGate['blocked_providers'];
+  };
+  schedule: {
+    timezone: string;
+    local_date: string;
+    local_time_ist: string;
+    trading_day_today: boolean;
+    trading_day_only: boolean;
+    refresh_due: boolean;
+    next_refresh_at?: string | null;
+    next_premarket_at?: string | null;
+    next_intraday_at?: string | null;
+    next_eod_at?: string | null;
+    next_task_at?: string | null;
+    latest_by_task: Record<string, NewsSchedulerRun>;
+  };
+  recent_runs: NewsSchedulerRun[];
+  permissions?: NewsPermissionRecord[];
+  alerts?: {
+    counts?: NewsAlertCounts;
+    external_notifications?: string;
+  };
+  external_notifications?: string;
+  live_collection_gated_by_permissions?: boolean;
+  disclosure?: string;
+  control?: Record<string, unknown>;
+};
+
+export type NewsAlertCounts = {
+  total: number;
+  unread: number;
+  acknowledged: number;
+  dismissed: number;
+  by_status?: Record<string, number>;
+  by_severity?: Record<string, number>;
+  unread_by_severity?: Record<string, number>;
+};
+
+export type NewsAlertPreferences = {
+  enabled: boolean;
+  event_alerts_enabled: boolean;
+  conflict_alerts_enabled: boolean;
+  provider_alerts_enabled: boolean;
+  min_impact_score: number;
+  high_severity_impact_score: number;
+  min_materiality: number;
+  negative_materiality_threshold: number;
+  conflict_min_event_count: number;
+  scan_window_hours: number;
+  max_scan_events: number;
+  max_alerts_per_scan: number;
+  watched_symbols: string[];
+  muted_symbols: string[];
+};
+
+export type NewsAlert = {
+  alert_id: string;
+  dedupe_key: string;
+  alert_type: string;
+  severity: string;
+  status: string;
+  symbol?: string | null;
+  event_id?: string | null;
+  title: string;
+  message: string;
+  source_name?: string;
+  source_url?: string;
+  evidence: Record<string, unknown>;
+  created_at: string;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  updated_at?: string;
+  acknowledged_at?: string | null;
+  dismissed_at?: string | null;
+  occurrence_count: number;
+};
+
+export type NewsAlertsResponse = {
+  generated_at: string;
+  read_only?: boolean;
+  external_notifications?: string;
+  counts: NewsAlertCounts;
+  filters?: Record<string, unknown>;
+  count: number;
+  alerts: NewsAlert[];
+  preferences: NewsAlertPreferences;
+};
+
+export type NewsReportPayload = {
+  report_type: string;
+  title: string;
+  session_date: string;
+  generated_at: string;
+  as_of: string;
+  trigger: string;
+  window_start: string;
+  window_end: string;
+  window_hours: number;
+  market_open_time_ist?: string;
+  look_ahead_safe?: boolean;
+  is_current_snapshot?: boolean;
+  read_only_source?: boolean;
+  triggers_provider_requests?: boolean;
+  ruleset?: string;
+  score_method?: string;
+  calibrated_probability?: boolean;
+  counts: {
+    events: number;
+    symbol_matched_events?: number;
+    symbols_matched: number;
+    positive: number;
+    negative: number;
+    neutral: number;
+    mixed?: number;
+    by_sentiment?: Record<string, number>;
+    by_category?: Record<string, number>;
+  };
+  market?: Record<string, any>;
+  symbols?: Array<Record<string, any>>;
+  total_symbols?: number;
+  conflicts?: Array<Record<string, any>>;
+  top_events?: Array<Record<string, any>>;
+  sources?: Array<Record<string, any>>;
+  disclosures?: string[];
+  look_ahead_guard?: string;
+  integration?: string;
+};
+
+export type NewsReportSummary = {
+  report_id: string;
+  report_type: string;
+  session_date: string;
+  generated_at: string;
+  as_of: string;
+  trigger: string;
+  title: string;
+  symbols: string[];
+  payload: NewsReportPayload;
+  created_at?: string;
+};
+
+export type NewsReportDetail = NewsReportSummary & {
+  markdown?: string;
+  html?: string;
+  persisted?: boolean;
+  read_only?: boolean;
+  triggers_provider_requests?: boolean;
+};
+
+export type NewsReportsResponse = {
+  generated_at: string;
+  read_only?: boolean;
+  triggers_provider_requests?: boolean;
+  report_types: string[];
+  filters?: Record<string, unknown>;
+  count: number;
+  reports: NewsReportSummary[];
+};
+
+export type NewsClassificationMetrics = {
+  label_count: number;
+  accuracy: number;
+  correct: number;
+  macro_f1: number;
+  macro_basis?: string;
+  per_class: Record<string, {
+    precision: number;
+    recall: number;
+    f1: number;
+    support: number;
+    predicted: number;
+  }>;
+  confusion_matrix: Record<string, Record<string, number>>;
+};
+
+export type NewsQualityEvaluation = {
+  generated_at: string;
+  metrics_available: boolean;
+  eligible_label_count: number;
+  stored_label_count?: number;
+  excluded_non_independent_count?: number;
+  distinct_labelers?: string[];
+  small_sample_warning?: boolean;
+  recommended_independent_labels?: number;
+  metrics: null | {
+    sentiment: NewsClassificationMetrics;
+    category: NewsClassificationMetrics;
+    materiality: {
+      mae: number;
+      max_absolute_error: number;
+      within_0_2_count: number;
+      within_0_2_rate: number;
+    };
+  };
+  note?: string;
+  disclosures?: string[];
+};
+
+export type NewsQualityQueueEvent = {
+  event_id: string;
+  provider_id: string;
+  source_name: string;
+  url?: string | null;
+  source_url?: string | null;
+  title: string;
+  summary?: string;
+  published_at: string;
+  published_at_inferred?: boolean;
+  published_at_clamped?: boolean;
+  first_observed_at: string;
+  fetched_via?: string;
+};
+
+export type NewsQualityQueueResponse = {
+  generated_at: string;
+  read_only?: boolean;
+  labeler: string;
+  algorithm_predictions_hidden: boolean;
+  hidden_prediction_fields: string[];
+  labeling_instructions?: string;
+  pending_count: number;
+  count: number;
+  limit?: number;
+  events: NewsQualityQueueEvent[];
+};
+
+export type NewsQualityLabel = {
+  label_id: string;
+  event_id: string;
+  labeler: string;
+  labeled_at: string;
+  human_sentiment: string;
+  human_category: string;
+  human_materiality: number;
+  notes?: string;
+  independent_confirmed: boolean;
+  algorithm_sentiment: string;
+  algorithm_category: string;
+  algorithm_materiality: number;
+  algorithm_relevance?: number;
+  algorithm_confidence?: number;
+  [key: string]: unknown;
+};
+
+export type NewsQualityLabelResult = {
+  generated_at: string;
+  label: NewsQualityLabel;
+  pending_count: number;
+  algorithm_predictions_revealed: boolean;
+  agreement: {
+    sentiment_match: boolean;
+    category_match: boolean;
+    materiality_absolute_error: number;
+  };
+  trading_disclosure?: string;
+  read_only?: boolean;
+};
+
+export type NewsTradingResearchEvent = {
+  event_id: string;
+  title: string;
+  summary?: string;
+  source_name?: string;
+  url?: string | null;
+  published_at: string;
+  first_observed_at: string;
+  effective_time: string;
+  event_age_hours: number;
+  category?: string;
+  sentiment?: string;
+  sentiment_score?: number;
+  materiality?: number;
+  relevance?: number;
+  match_confidence?: number;
+  heuristic_confidence?: number;
+  review_required?: boolean;
+  impact_score?: number;
+  signed_score?: number;
+  symbol_signed_score?: number;
+  symbol_impact_score?: number;
+  corrections_applied?: number;
+  look_ahead_safe?: boolean;
+};
+
+export type NewsTradingResearchContext = {
+  interface: string;
+  phase: string;
+  symbol: string;
+  decision_time: string;
+  window_start: string;
+  window_hours: number;
+  windows: {
+    pre_entry_hours: number;
+    during_position_hours: number;
+    pre_exit_hours: number;
+  };
+  look_ahead_safe: boolean;
+  read_only: boolean;
+  triggers_provider_requests: boolean;
+  advisory_context_only: boolean;
+  connected_to_strategy_or_paper: boolean;
+  paper_state_accessed: boolean;
+  strategy_state_accessed: boolean;
+  fixture_validated: boolean;
+  event_count: number;
+  events: NewsTradingResearchEvent[];
+  events_truncated?: boolean;
+  decision_context: {
+    event_count: number;
+    oldest_event_age_hours?: number | null;
+    newest_event_age_hours?: number | null;
+    mean_event_age_hours?: number | null;
+    positive_event_count: number;
+    negative_event_count: number;
+    neutral_event_count: number;
+    conflict_detected: boolean;
+    net_signed_score: number;
+    gross_impact_score: number;
+    heuristic_confidence: number;
+    calibrated_probability?: boolean;
+  };
+  aggregate?: Record<string, any>;
+  score_method?: string;
+  guard?: string;
+  disclosures?: string[];
+  integration?: string;
+  generated_at?: string;
 };
 
 export type NewsSymbolScore = {

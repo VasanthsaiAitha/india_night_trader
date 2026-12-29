@@ -24,11 +24,18 @@ from typing import Any, Callable, Mapping
 from backend.core.market_time import IST, UTC
 from backend.news import RULESET_VERSION, SCORE_METHOD
 from backend.news.ai import LocalHTTPAnalyzer, NewsAnalyzer, NullAnalyzer
+from backend.news.alerts import AlertService
 from backend.news.classification import CATEGORIES, SCOPES, SENTIMENTS, classify_event
 from backend.news.config import NewsSettings
 from backend.news.grouping import STRUCTURED_CATEGORIES, contract_signature, same_contract
 from backend.news.formatting import DISCLOSURES, format_event
 from backend.news.matching import is_known_symbol, known_symbols, match_symbols
+from backend.news.permissions import (
+    BUILTIN_PERMISSION_IDS,
+    PERMISSION_CHECK_DATE,
+    collection_gate,
+    provider_permission_records,
+)
 from backend.news.providers import (
     BUILTIN_BY_ID,
     BUILTIN_PROVIDERS,
@@ -37,7 +44,10 @@ from backend.news.providers import (
     NewsItem,
     ProviderFetchError,
 )
+from backend.news.quality import QualityService
+from backend.news.reports import REPORT_TYPES, ReportService
 from backend.news.research import ResearchService, normalize_symbol
+from backend.news.scheduler import Scheduler, SchedulerStateError
 from backend.news.scoring import (
     RECENCY_HALF_LIFE_HOURS,
     aggregate_events_for_symbol,
@@ -60,6 +70,7 @@ from backend.news.text import (
     titles_near_duplicate,
     url_dedupe_key,
 )
+from backend.news.trading_research import TradingResearchService
 from backend.persistence.news_journal import NewsJournal
 
 logger = logging.getLogger(__name__)
@@ -128,6 +139,7 @@ class NewsService:
         fetcher: NewsHTTPFetcher | None = None,
         analyzer: NewsAnalyzer | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        permission_lookup: Callable[[str], Mapping[str, Any]] | None = None,
     ) -> None:
         self.journal = journal
         self.settings = settings or NewsSettings.from_env()
@@ -153,7 +165,95 @@ class NewsService:
         else:
             self.analyzer = NullAnalyzer()
         self._refresh_lock = threading.Lock()
+        self._permission_lookup = permission_lookup
         self.research = ResearchService(self.journal)
+        dynamic_now = lambda: self._now()
+        self.alerts = AlertService(self.journal, now_fn=dynamic_now)
+        self.reports = ReportService(self.journal, now_fn=dynamic_now)
+        self.quality = QualityService(self.journal, now_fn=dynamic_now)
+        self.trading_research = TradingResearchService(self.journal, now_fn=dynamic_now)
+        self.scheduler = Scheduler(self, permission_lookup=permission_lookup)
+        self._sync_provider_permissions()
+
+    # ----------------------------------------------------------- permissions
+    def _sync_provider_permissions(self) -> None:
+        try:
+            self.journal.sync_provider_permissions(
+                provider_permission_records(),
+                updated_at=iso_utc(self._reference_now()),
+            )
+        except Exception:
+            logger.exception("Failed to mirror provider permissions into the news journal")
+
+    def permissions(self) -> dict[str, Any]:
+        now_iso = iso_utc(self._reference_now())
+        records = self.journal.list_provider_permissions()
+        gate = collection_gate(
+            self.settings.enabled_provider_ids,
+            lookup=self._permission_lookup,
+        )
+        return {
+            "generated_at": now_iso,
+            "read_only": True,
+            "triggers_provider_requests": False,
+            "checked_at": PERMISSION_CHECK_DATE,
+            "builtin_provider_ids": list(BUILTIN_PERMISSION_IDS),
+            "enabled_provider_ids": list(self.settings.enabled_provider_ids),
+            "providers": records,
+            "by_id": {str(item["provider_id"]): item for item in records},
+            "collection_gate": gate,
+            "verified_live_collection_provider_ids": [
+                str(item["provider_id"]) for item in records if item.get("live_collection_allowed")
+            ],
+            "scheduled_collection_ready": bool(gate.get("eligible")),
+            "disclosure": (
+                "Providers marked live_collection_allowed=true require documented written permission "
+                "covering automated scheduled collection, excerpt storage and archival retention. "
+                "All built-in feeds remain disabled for scheduled live collection until verified."
+            ),
+        }
+
+    @staticmethod
+    def _compact_alert_evaluation(evaluation: Mapping[str, Any]) -> dict[str, Any]:
+        evaluation = evaluation or {}
+        error = evaluation.get("error")
+        return {
+            "evaluated": error is None,
+            "enabled": bool(evaluation.get("enabled", True)),
+            "scanned_events": int(evaluation.get("scanned_events") or 0),
+            "created_count": int(evaluation.get("created_count") or 0),
+            "updated_count": int(evaluation.get("updated_count") or 0),
+            "unread": int((evaluation.get("counts") or {}).get("unread") or 0),
+            "error": error,
+        }
+
+    def _evaluate_alerts_after_write(
+        self,
+        reference: datetime,
+        *,
+        providers: list[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            provider_alerts = []
+            if providers:
+                provider_alerts = self.alerts.record_provider_failures(providers, at=reference)
+            evaluation = self.alerts.evaluate(as_of=reference)
+            summary = self._compact_alert_evaluation(evaluation)
+            summary["provider_alerts_recorded"] = len(provider_alerts)
+            return summary
+        except Exception as exc:
+            logger.exception("News alert evaluation failed after news write")
+            error = clean_label(str(exc), max_length=200) or exc.__class__.__name__
+            return {
+                "evaluated": False,
+                "enabled": True,
+                "scanned_events": 0,
+                "created_count": 0,
+                "updated_count": 0,
+                "unread": 0,
+                "provider_alerts_recorded": 0,
+                "error": error,
+            }
 
     # ----------------------------------------------------------- time/state
     def _reference_now(self) -> datetime:
@@ -525,6 +625,13 @@ class NewsService:
             result = self._refresh_locked(trigger=trigger, reference=check_dt)
         finally:
             self._refresh_lock.release()
+        # Evaluate dashboard alerts after stored events change; failures never
+        # turn a completed refresh into an HTTP failure.
+        finished_at = self._reference_now()
+        result["alert_evaluation"] = self._evaluate_alerts_after_write(
+            finished_at,
+            providers=list(result["run"].get("providers") or []),
+        )
         # Compute status after releasing the lock so ``in_progress`` reflects reality.
         result["status"] = self.status()
         return result
@@ -977,12 +1084,14 @@ class NewsService:
             "summary": summary,
         }
         self.journal.record_import(audit)
+        alert_evaluation = self._evaluate_alerts_after_write(now)
         return {
             "import": audit,
             "counts": self.journal.counts(now_iso=imported_iso),
             "score_method": SCORE_METHOD,
             "calibrated_probability": False,
             "disclosures": list(DISCLOSURES),
+            "alert_evaluation": alert_evaluation,
         }
 
     # ----------------------------------------------------------- reads
@@ -1043,6 +1152,10 @@ class NewsService:
                 "has_cached_validators": bool(state.get("etag") or state.get("last_modified")),
             })
         remaining, next_allowed = self._global_cooldown(now)
+        latest_reports: dict[str, Any] = {}
+        for report_type in REPORT_TYPES:
+            stored = self.journal.list_reports(report_type=report_type, limit=1)
+            latest_reports[report_type] = stored[0] if stored else None
         return {
             "generated_at": now_iso,
             "read_only": True,
@@ -1073,9 +1186,23 @@ class NewsService:
                 "recency_half_life_hours": RECENCY_HALF_LIFE_HOURS,
                 "ai_max_items_per_refresh": self.settings.ai_max_items_per_refresh,
                 "provider_override_configured": bool(self.settings.enabled_provider_ids),
+                "scheduler_poll_seconds": self.settings.scheduler_poll_seconds,
+                "scheduler_lease_seconds": self.settings.scheduler_lease_seconds,
             },
             "catalog": _catalog(),
             "ai": self._ai_status(),
+            "scheduler": self.scheduler.status(),
+            "permissions": self.permissions(),
+            "alerts": {
+                "counts": self.journal.alert_counts(),
+                "external_notifications": "disabled_dashboard_only",
+            },
+            "latest_reports": latest_reports,
+            "integrations": {
+                "trading_research_interface": "isolated_read_only_not_connected_to_strategy_or_paper",
+                "external_notifications": "disabled_dashboard_only",
+                "scheduled_live_collection_permission_gated": True,
+            },
             "disclosures": list(DISCLOSURES),
             "integration": "research_context_only_not_connected_to_strategy_or_execution",
         }
@@ -1264,3 +1391,202 @@ class NewsService:
             "disclosures": list(DISCLOSURES),
             "integration": "research_context_only_not_connected_to_strategy_or_execution",
         }
+
+    # ----------------------------------------------------------- scheduler API
+    def scheduler_status(self) -> dict[str, Any]:
+        return self.scheduler.status()
+
+    def scheduler_update_settings(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self.scheduler.update_settings(payload)
+
+    def scheduler_activate(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self.scheduler.activate(payload)
+
+    def scheduler_pause(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self.scheduler.pause(payload)
+
+    def scheduler_resume(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self.scheduler.resume(payload)
+
+    def scheduler_disable(self, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.scheduler.disable(payload)
+
+    def scheduler_tick(self) -> dict[str, Any]:
+        return self.scheduler.tick()
+
+    # ----------------------------------------------------------- alerts API
+    def list_alerts(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        alert_type: str | None = None,
+        symbol: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        return self.alerts.list_alerts(
+            status=status,
+            severity=severity,
+            alert_type=alert_type,
+            symbol=symbol,
+            limit=limit,
+        )
+
+    def alert_counts(self) -> dict[str, Any]:
+        return {
+            "generated_at": iso_utc(self._reference_now()),
+            "read_only": True,
+            "triggers_provider_requests": False,
+            "counts": self.journal.alert_counts(),
+            "preferences": self.alerts.preferences(),
+            "external_notifications": "disabled_dashboard_only",
+        }
+
+    def update_alert_status(self, alert_id: str, status: str) -> dict[str, Any]:
+        result = self.alerts.set_status(alert_id, status)
+        result["generated_at"] = iso_utc(self._reference_now())
+        result["read_only"] = False
+        result["external_notifications"] = "disabled_dashboard_only"
+        return result
+
+    def alert_preferences(self) -> dict[str, Any]:
+        return {
+            "generated_at": iso_utc(self._reference_now()),
+            "read_only": True,
+            "preferences": self.alerts.preferences(),
+            "external_notifications": "disabled_dashboard_only",
+            "disclosure": (
+                "Alerts are shown only in the authenticated local dashboard. No email, SMS, "
+                "push, webhook or broker notification is sent; alerts never place orders."
+            ),
+        }
+
+    def update_alert_preferences(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        preferences = self.alerts.update_preferences(payload)
+        return {
+            "generated_at": iso_utc(self._reference_now()),
+            "read_only": False,
+            "updated": True,
+            "preferences": preferences,
+            "external_notifications": "disabled_dashboard_only",
+            "disclosure": (
+                "Alerts are shown only in the authenticated local dashboard. No email, SMS, "
+                "push, webhook or broker notification is sent; alerts never place orders."
+            ),
+        }
+
+    def evaluate_alerts(self) -> dict[str, Any]:
+        result = dict(self.alerts.evaluate())
+        result["evaluated"] = True
+        result["read_only"] = False
+        result["external_notifications"] = "disabled_dashboard_only"
+        return result
+
+    # ----------------------------------------------------------- reports API
+    def generate_report(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, Mapping):
+            raise ValueError("Report request must be a JSON object.")
+        allowed = {"report_type", "as_of", "window_hours"}
+        unknown = [str(key) for key in payload if key not in allowed]
+        if unknown:
+            raise ValueError(f"Unknown report request field: {unknown[0]}.")
+        report_type = str(payload.get("report_type") or "").strip().lower()
+        if not report_type:
+            raise ValueError("report_type is required (premarket, intraday or eod).")
+        as_of = payload.get("as_of")
+        if as_of is not None and not isinstance(as_of, str):
+            raise ValueError("as_of must be an ISO-8601 timestamp with a UTC offset.")
+        raw_window = payload.get("window_hours")
+        window_hours = None
+        if raw_window is not None:
+            if isinstance(raw_window, bool) or not isinstance(raw_window, (int, float)):
+                raise ValueError("window_hours must be a number.")
+            window_hours = float(raw_window)
+        report = self.reports.generate(
+            report_type,
+            as_of=as_of,
+            trigger="manual",
+            window_hours=window_hours,
+        )
+        report["read_only"] = False
+        report["triggers_provider_requests"] = False
+        return report
+
+    def list_reports(
+        self,
+        *,
+        report_type: str | None = None,
+        session_date: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        return self.reports.list_reports(
+            report_type=report_type,
+            session_date=session_date,
+            limit=limit,
+        )
+
+    def get_report(self, report_id: str) -> dict[str, Any]:
+        report = self.reports.get_report(report_id)
+        if report is None:
+            raise NewsNotFound("News report was not found.")
+        return report
+
+    def latest_report(self, *, report_type: str | None = None) -> dict[str, Any]:
+        normalized_type = None
+        if report_type is not None and str(report_type).strip():
+            normalized_type = str(report_type).strip().lower()
+            if normalized_type not in REPORT_TYPES:
+                raise ValueError(f"report_type must be one of: {', '.join(REPORT_TYPES)}.")
+        stored = self.journal.list_reports(report_type=normalized_type, limit=1)
+        if not stored:
+            raise NewsNotFound("News report was not found.")
+        return self.get_report(str(stored[0]["report_id"]))
+
+    # ----------------------------------------------------------- quality API
+    def quality_queue(
+        self,
+        *,
+        labeler: str,
+        limit: int = 20,
+        include_duplicates: bool = False,
+    ) -> dict[str, Any]:
+        return self.quality.queue(
+            labeler=labeler,
+            limit=limit,
+            include_duplicates=include_duplicates,
+        )
+
+    def submit_quality_label(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        result = dict(self.quality.submit_label(payload))
+        result["read_only"] = False
+        return result
+
+    def quality_evaluation(self) -> dict[str, Any]:
+        return self.quality.evaluation()
+
+    def quality_labels(self, *, limit: int = 100) -> dict[str, Any]:
+        return self.quality.list_labels(limit=limit)
+
+    # ----------------------------------------------------------- trading research API
+    def trading_research_context(
+        self,
+        symbol: str,
+        *,
+        decision_time: str,
+        phase: str = "pre_entry",
+        window_hours: float | None = None,
+        pre_entry_hours: float | None = None,
+        during_position_hours: float | None = None,
+        pre_exit_hours: float | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        return self.trading_research.decision_context(
+            symbol,
+            decision_time=decision_time,
+            phase=phase,
+            window_hours=window_hours,
+            pre_entry_hours=pre_entry_hours,
+            during_position_hours=during_position_hours,
+            pre_exit_hours=pre_exit_hours,
+            limit=limit,
+        )
