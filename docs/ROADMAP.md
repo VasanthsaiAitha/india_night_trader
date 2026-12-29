@@ -1,10 +1,10 @@
 # Development roadmap
 
-Keep the [research merge gate](testing/dec-29-pre-merge.md) open pending the December 29 independent PAPER evidence.
+Strategy Research is integrated into `main`. Follow up on quote observation during serial scans, cutoff execution timing and measured broker pacing before marking the operational gate passed. See the [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge).
 
 ## Current gate
 
-The next full-close prospective PAPER run is prepared for December 28. Offline preflight on December 27 passed in the main checkout (14/14 symbols in the dated local master, 6.5-second pacing) with the target output directory absent; the research worktree still lacks `.venv` and the dated master, and its full-day launcher ignores `PAPER_PYTHON`. The main checkout is on `main` (`a9b6a01`) without the Phase 5/5.5 changes. Same-day live startup, measured pacing, worker ownership and final results remain pending; choose and provision the intended checkout before launch. Follow the [Windows runbook](guides/paper-full-day.md).
+The December 29 independent PAPER run completed through close. The operational timing findings remain open under the operator-authorized software merge. Follow the [Windows runbook](guides/paper-full-day.md) for future dated runs.
 
 Supervised MIS entry and exit have been verified with Kotak.
 
@@ -134,18 +134,18 @@ Verify revised dashboard buy confirmation in a supervised live round trip.
 
 Supply an authentic dated NSE master and complete cached candles for the pre-holdout signal date before validating an automated PAPER session with live Kotak quotes.
 
-The [modular monolith refactor](architecture/modular-monolith-migration.md) packages the existing trading application. Upcoming trading verification continues to use the prerequisites above. The offline GitHub Actions workflow awaits its first hosted run.
-Complete independent PAPER evaluation by verifying an independent-mode PAPER session against live read-only market data through close. Offline/mock-tested implementation is described in [strategy research](architecture/strategy-research.md); contract-note charges remain pending and the December 28 runbook/December 4 holdout remain untouched.
-Same-day restart and risk-counter protection have offline evidence, including the dashboard process-restart check. The financial reference checks, nine synthetic full-day market regimes, a four-size synthetic resource profile, one-hour and 6 h 15 min synthetic wall-clock soaks and a combined synthetic fault campaign now have offline evidence. Continue with prospective live-market verification, measured broker pacing, launcher/worker ownership validation and separately authorized live PAPER validation.
+The [modular monolith refactor](architecture/modular-monolith-migration.md) packages the existing trading application. Upcoming trading verification continues to use the prerequisites above.
+Independent PAPER completed through close on December 29 using live read-only market data. The [research architecture](architecture/strategy-research.md) describes the implementation. Contract-note charges remain pending.
+Same-day restart and risk-counter protection have offline evidence, including the dashboard process-restart check. The financial reference checks, nine synthetic full-day market regimes, a four-size synthetic resource profile, one-hour and 6 h 15 min synthetic wall-clock soaks and a combined synthetic fault campaign now have offline evidence.
 
 ## Phase 5.5 follow-up
 
 The synthetic wall-clock presets and combined fault campaign are complete (December 27, 2026); results and limits are in the [performance investigation](testing/phase-5-5-performance.md). Recommended next tasks, in order:
 
-1. **Monday launch provisioning:** choose the intended checkout. Either review/merge the feature branch into `main` after CI and offline gates, or provision the research worktree with its own `.venv` and dated NSE master and copy/validate the dated discovery cache. Keep `config.paper-full-day.json` and `start-paper-full-day.cmd` unchanged; confirm target output directory absence and dashboard worker ownership. Do not treat the main-checkout validation as validation of feature-branch code.
-2. **Live read-only pacing measurement (PAPER only):** run the 6.5-second pacing against real consumer-key quotes/candles over a full session; record accepted timestamps, observed request spacing, peak rolling-minute request starts, 429 cooldown counts and whether any cooldown occurs. Keep the current spacing and shared cooldown until measured.
-3. **Open-position observation gap:** evaluate interleaving quote batches between candle requests or decoupling quote polling from serial scans so a position's observation gap stays near 6.5 seconds rather than the modeled 97.5 seconds at 14 symbols. Prototype in `scripts/utilities/simulate_paper_pacing.py` and add controller tests before changing behavior; preserve quote validation, scan stop and cutoff handling. Also assess read-only SFeed quote updates as a longer-term option without assuming unverified permissions.
+1. **Cutoff timing:** investigate the two simulated exits recorded 185.714 ms after 15:05 IST and verify cutoff behavior under scheduler and feed delays.
+2. **Live read-only pacing measurement (PAPER only):** investigate the 15 ms discrepancy between the 6.485-second observed minimum and 6.500-second configured spacing. Preserve the shared cooldown and capture peak rolling-minute starts and rate-limit events in the next authorized verification.
+3. **Open-position observation gap:** evaluate interleaving quote batches between candle requests or decoupling quote polling from serial scans so a position's observation gap stays near 6.5 seconds and measure the result against the December 29 maximum of 104.973 seconds. Prototype in `scripts/utilities/simulate_paper_pacing.py` and add controller tests before changing behavior; preserve quote validation, scan stop and cutoff handling. Also assess read-only SFeed quote updates as a longer-term option without assuming unverified permissions.
 4. **Candle-age guard for live signals:** verify whether a stale same-day candle window can drive signals; add an explicit candle-age freshness threshold or health warning with regression tests, preserving quote freshness and the rule that fills/exits require accepted fresh quotes. Do not weaken safeguards.
 5. **Observability:** expose per-symbol quote observation lag, candle-bar age/limit, peak rolling-minute request starts and cooldown/recovery counts in report/health without contacting the broker on status reads.
 6. **Incremental candle contract probe:** separately authorized read-only check to determine whether a narrower intraday request contract is supported before changing the date-range refetch; do not assume parameters or alter recovery/freshness semantics without evidence.
-7. **External evidence still pending:** live-market independent-mode PAPER session through close, launcher startup and dashboard worker ownership, and contract-note charges/actual net P&L.
+7. **External evidence still pending:** full-session verification for the dashboard-managed worker and contract-note charges/actual net P&L.

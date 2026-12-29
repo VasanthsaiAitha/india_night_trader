@@ -106,3 +106,56 @@ revert the merge with main as first parent or revert the squash commit.
 Run the main offline suite and preserve dated evidence. After acceptance
 and worker exit, archive the evidence outside the worktree before pruning
 the branch or removing a worktree.
+
+## December 29 closeout and merge
+
+The scheduled launcher stopped when Windows PowerShell treated normal Python
+stderr logging as a terminating error. The recovered supervisor launched
+one logical independent PAPER worker at 09:11:06 IST before market open.
+The worker completed through 15:30 IST with candle coverage for 14/14
+watchlist symbols and live-market evaluations for all three strategies.
+The session ended flat, SQLite quick check returned `ok`, database write
+failures were zero, and the morning export included the December 28
+shared baseline. All fills were simulated and the audit recorded zero
+real orders.
+
+| Open issue | December 29 observation |
+| --- | --- |
+| Accepted quote gap | Maximum 104.973 seconds (about 105 seconds). The maximum age of an accepted quote was 3.675 seconds. The gap measures time between accepted observations. |
+| Cutoff delay | Two opening-range positions remained open at 15:05 IST. Both simulated exits were stamped at 15:05:00.185714 IST, about 185 ms after cutoff. |
+| API pacing discrepancy | Minimum observed transport interval was 6.485 seconds over 3,411 intervals, 15 ms below the configured 6.500 seconds. Zero rate-limit events were recorded. |
+
+The archived closeout audit recommended HOLD due to the cutoff and pacing
+checks. The operator reviewed the findings and authorized the software
+merge subject to offline regression verification. The timing issues remain
+open.
+
+The supervisor logging fix is recorded at `81e9d71` in the
+[dated supervisor](../../scripts/utilities/supervise-paper-dec-29.ps1).
+It captures stdout and stderr separately and checks the native exit code.
+The source passed PowerShell parsing without starting a worker. The
+operational instance and scheduled task used for the session were left
+in place.
+
+The original operations and session directories were copied to the local
+`india_night_trader_evidence/2026-12-29` directory beside the worktrees.
+All 24 copied file hashes matched the originals. The archive contains the
+closeout audit, both startup attempts, logs, health samples, SQLite
+artifacts and morning exports. The repository records the closeout
+summary.
+
+Merge `eff3db9` integrates the research tip `81e9d71` (fetched tip
+`f2d1889` plus the supervisor fix). The annotated backup tag
+`backup/main-before-strategy-research-2026-12-29` points to pre-merge main
+`a9b6a01`.
+
+### Merged-main offline regression
+
+| Check | Result |
+| --- | --- |
+| Backend unittest discovery | 463 passed in 250.309 seconds |
+| Standalone architecture checks | 4 passed |
+| TypeScript and Vite production build | Passed |
+| Playwright on Edge, one worker | 26 passed |
+| PAPER default and LIVE_AUTO guard | Offline smoke passed with no broker attached |
+| Windows supervisor logging | PowerShell parser passed. A disposable Python child verified separate stdout/stderr capture and native nonzero exit-code reporting. |

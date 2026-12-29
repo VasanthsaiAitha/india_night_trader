@@ -1,5 +1,7 @@
 # Test results
 
+See the [December 29 merge verification](dec-29-pre-merge.md#december-29-closeout-and-merge) for merged-main regression results and independent PAPER closeout evidence.
+
 The [December 29 pre-merge verification](dec-29-pre-merge.md) records the
 463-test backend rerun, 26 Playwright cases, isolated readiness checks and
 the remaining prospective PAPER measurements.

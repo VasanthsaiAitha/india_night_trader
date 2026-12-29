@@ -1,6 +1,6 @@
 # Last session
 
-See the [December 29 pre-merge review](../testing/dec-29-pre-merge.md) for the current research worktree handoff.
+December 29 integration used main base `a9b6a01`, backed up by `backup/main-before-strategy-research-2026-12-29`. The supervisor logging correction is committed at `81e9d71` and included in merge `eff3db9`. The local archive preserves the session and operations artifacts with 24 file hashes verified against the originals. See the [closeout and merge record](../testing/dec-29-pre-merge.md#december-29-closeout-and-merge) for open issues and regression results.
 
 Phase 5.5 continuation verified the detached soak summaries, stdout and per-minute monitor samples, and recovered the detached backend wrapper result (463 tests, exit 0). Both saved fault scenarios passed the checked-in validator. The pacing model reproduced 97.5 s between quote observations and 150.5 s candle age at first quote for 14 symbols. All four architecture checks passed again. The original main checkout passed Monday's launcher preflight again with 14/14 symbols, and the target report directory was absent. The prepared config, launcher and runner match the feature branch. GitHub Actions passed backend unittest, dashboard build and Playwright for the prior feature tip, [56cd8bf](https://github.com/VasanthsaiAitha/india_night_trader/actions/runs/52126366872).
 

@@ -1,6 +1,6 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
-The [December 29 pre-merge review](testing/dec-29-pre-merge.md) records the current research worktree handoff.
+Strategy Research merged into `main` at `eff3db9`. The [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) records the unresolved quote, cutoff and pacing findings. PAPER remains the default and LIVE_AUTO remains disabled.
 
 For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
 

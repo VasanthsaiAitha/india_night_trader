@@ -1,5 +1,10 @@
 # Changelog
 
+## December 29, 2026 — Strategy Research integration
+
+- Integrated the independent PAPER portfolios, recovery, health telemetry and research dashboard into `main`. Preserved the dated Windows supervisor fix with separate stdout and stderr capture and native exit-code checking.
+- Recorded the [December 29 PAPER closeout](testing/dec-29-pre-merge.md#december-29-closeout-and-merge), including the outstanding quote gap, cutoff delay and pacing discrepancy.
+
 The dated PAPER launcher supports independent portfolios, an explicit local credential source, a per-run research journal, timing telemetry and morning exports with an optional shared baseline.
 
 ## December 27, 2026 — Phase 5.5 operational verification
