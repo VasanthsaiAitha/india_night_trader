@@ -1,5 +1,15 @@
 # Last session
 
+## December 29, 2026 — Phase 6.3 monitoring
+
+Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](../testing/news-phase63-verification.md).
+
+## December 29, 2026 — News observation readiness
+
+Verified the news branch at `b40139e`. Phase 6.3 has no persistent scheduler. The dated PAPER configuration supplied 14 distinct watchlist symbols through a read-only file read. The research supervisor logged that it was waiting for its 09:10 IST launch. No news listener or collection worker was started.
+
+The offline review copied the December 28 journal into the ignored `output/news/observation-2026-12-29` directory. SQLite quick check and 24 targeted provider/research tests passed. The report and JSON record 245 prior articles, 12 watchlist articles across 10 symbols, zero new requests, and the conservative timestamp boundary for later trade comparisons. ET and CNBC-TV18 authorization for this workflow remains unconfirmed. Mint restricts automated access and caching. RBI supports RSS aggregation and accurate attributed reproduction, with transformed excerpt use still unconfirmed. See the observation directory for the permission review and coverage limits.
+
 Phase 6.2 local verification passed 550 backend tests (751.621 s), 85 targeted news tests (22.887 s in the final targeted rerun), six standalone architecture checks (2.187 s), TypeScript and the production Vite build (68 modules), and 29 Edge Playwright tests (1.7 minutes). The three targeted News Intelligence browser cases also passed.
 
 Phase 6.1 recovered one isolated live refresh with 245 articles and verified the saved point-in-time API responses. Phase 6.2 implements receipt-time observation, deterministic business/price evidence, company role attribution, conservative contract grouping and dashboard detail improvements. The 245-row replay is an offline diagnostic. Human accuracy adjudication and provider permissions for broader use remain open. See the [live verification](../testing/news-live-verification.md) and [quality evaluation](../testing/news-quality-evaluation.md).

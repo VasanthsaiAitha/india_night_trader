@@ -1,5 +1,9 @@
 # Breaking News Intelligence dashboard guide
 
+## Phase 6.3 monitoring
+
+Open **News Intelligence** to view scheduler health, permission review, alerts, reports, and quality labeling. Use a decision timestamp for trading research. Check the [monitoring runbook](news-monitoring-runbook.md) before activating stored-data monitoring. Scheduled live collection remains permission-blocked for all built-in feeds.
+
 Phase 6.2 event explanations show business sentiment, contextual risks, price direction, company roles, publication age and time since first observation. Grouped contract coverage appears under related sources with each original link and timestamps. Older articles retain their stored ruleset. The dashboard is for research review. See the [verification](../testing/news-live-verification.md) and [offline quality evaluation](../testing/news-quality-evaluation.md).
 
 The **NEWS INTELLIGENCE** section is research context only. It never changes
@@ -40,7 +44,7 @@ starting the backend:
 ## Refresh news feeds
 
 Click **Refresh news feeds** (or `POST /api/news/refresh`) to fetch the enabled
-public RSS feeds explicitly. There is no background scheduler.
+public RSS feeds explicitly.
 
 - Enabled providers are fetched with conditional GET (`ETag`/`Last-Modified`);
   HTTP 304 counts as success and preserves cached validators.

@@ -1,5 +1,9 @@
 # Test results
 
+## Phase 6.3 news monitoring
+
+Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](news-phase63-verification.md).
+
 Phase 6.2 local verification passed 550 backend tests (751.621 s), 85 targeted news tests (22.887 s in the final targeted rerun), six standalone architecture checks (2.187 s), TypeScript and the production Vite build (68 modules), and 29 Edge Playwright tests (1.7 minutes). The three targeted News Intelligence browser cases also passed.
 
 The [December 29 pre-merge verification](dec-29-pre-merge.md) records the

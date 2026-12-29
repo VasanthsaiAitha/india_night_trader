@@ -1,5 +1,9 @@
 # SQLite storage
 
+## News schema v2
+
+The isolated news database uses transactional additive initialization and migration. The schema version is recorded in `news_meta` and SQLite `user_version`. Version 2 adds provider permission audit records, singleton scheduler state with worker lease and heartbeat, scheduler settings and run history, dashboard alerts and preferences, saved reports, and independent quality labels. Version 1 event data is retained. The news database has its own lifecycle and path.
+
 ## Paper state
 
 Each paper run owns a separate `state.sqlite3` under its output directory. Dashboard-managed runs use `output/dashboard/session-<revision>/`. A saved change creates a new revision. A configuration fingerprint prevents an incompatible config from reusing an existing run's state.

@@ -1,5 +1,24 @@
 # Breaking News Intelligence (Phase 6)
 
+## Phase 6.3 monitoring
+
+The FastAPI lifespan polls the scheduler in a worker thread and waits for an in-flight tick on shutdown before releasing its SQLite lease. A heartbeat renews the lease during long ticks. Pause and disable preserve lease ownership until shutdown or expiry, so a rapid resume cannot start a second worker while the first is finishing. Tasks consult persisted controls at task start. A stale lease permits takeover and old unfinished runs are marked abandoned. Daily reports can retry a failed run within the scheduling window. Late premarket reports cap their data cutoff at the configured market open.
+
+The scheduler uses the code-owned provider permission gate before refresh. Its dashboard status distinguishes permission blocks from disabled or paused operation. Reports reconstruct stored events at the requested cutoff. Bounded candidate selection orders by immutable first observation. Research reads the event rows, matches and correction history from a single SQLite snapshot. Quality labels are operator-provided and the labeling queue omits the model's classification. Trading research reads from the news database and accepts a decision time and window. News has no strategy or execution integration.
+
+The Phase 6.3 routes use the existing same-origin loopback dashboard control and return `Cache-Control: no-store`.
+
+| Route group under `/api/news` | Purpose |
+| --- | --- |
+| `/permissions` | Read the code-owned permission gate and evidence |
+| `/scheduler` | Read health and recent runs. POST settings, activate, pause, resume, disable or tick under this path |
+| `/alerts` | List and filter alerts, inspect counts, edit preferences and acknowledge, dismiss or reopen |
+| `/reports` | List, generate and read saved premarket, intraday and end-of-day reports |
+| `/quality` | Get the blind queue, submit a label and review agreement |
+| `/trading-research/context` | Query a read-only symbol decision window at an explicit time |
+
+See the [operator runbook](../guides/news-monitoring-runbook.md) and [provider permission matrix](../guides/news-provider-permissions.md).
+
 Implemented and offline-tested on branch `feature/news-intelligence` (December 28, 2026). News intelligence is **research context only**. It never imports strategy, broker, order or execution modules, its scores are deterministic heuristics (not validated probabilities) and no news score can affect PAPER signals, entry/exit rules, risk limits or order placement. PAPER remains the default and `LIVE_AUTO` remains disabled. The deterministic engine works with no AI and no paid, authenticated or cloud dependency.
 
 ## Boundaries and modules
@@ -56,7 +75,7 @@ Only public, free feeds verified live on December 28, 2026 are registered. Built
 
 Excluded sources: Business Standard and Moneycontrol returned HTTP 403 during live checks; NSE terms prohibit systematic/automated collection; the PIB RSS URL redirected to a Hindi feed and was not registered.
 
-All enabled providers are fetched on an explicit `POST /api/news/refresh` (there is no background scheduler). Fetch safeguards:
+All enabled providers are fetched on an explicit `POST /api/news/refresh`. Fetch safeguards:
 
 - Fixed identifying user agent and RSS/Atom `Accept` header; timeouts and maximum response bytes from settings; redirects are not followed; DNS/connection failures are sanitized.
 - Feed parsing strips HTML to plain text, bounds title/summary/label/URL lengths, rejects `DOCTYPE`/`ENTITY` declarations, accepts RSS and Atom link forms, caps items per provider and records rejected/truncated counts.
@@ -196,7 +215,7 @@ The Playwright harness (`dashboard/playwright.config.ts`) starts the backend wit
 
 - Deterministic classification, matching, scoring, persistence, service orchestration, research reconstruction, API validation/authorization/errors, architecture isolation and the dashboard are covered by offline tests with fake fetchers/analyzers and temporary SQLite databases; see [test results](../testing/test-results.md) for exact counts.
 - Live Phase 6.1 verification recovered the four-provider browser refresh, journal, research API results and dashboard screenshots. Phase 6.2 was exercised offline on the saved feeds and synthetic fixtures. No live local AI endpoint was verified; `LocalHTTPAnalyzer` is mock-tested only.
-- There is no background refresh scheduler; refreshes are explicit operator actions with cooldown/backoff.
+- Scheduled refresh is permission-blocked for every built-in provider. Manual refresh remains an explicit operator action with cooldown and backoff.
 - Symbol matching uses a curated 81-symbol NSE universe, not the full listed universe. Ambiguous tokens/flags should be reviewed in the explanation panel.
 - Heuristic sentiment/materiality labels are keyword-based and not calibrated or validated against returns; news content is untrusted external input and may be incomplete, duplicated or corrected by sources (corrections are preserved as append-only history).
 - Imported records require explicit operator authorization and are attributed to `authorized_import`; no external news text is executed or interpreted as instructions.

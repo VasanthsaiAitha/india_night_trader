@@ -1,5 +1,9 @@
 # India Night Trader
 
+## Phase 6.3 news monitoring
+
+Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](docs/testing/news-phase63-verification.md).
+
 Phase 6.1 recovered one isolated live refresh with 245 articles and verified the saved point-in-time API responses. Phase 6.2 implements receipt-time observation, deterministic business/price evidence, company role attribution, conservative contract grouping and dashboard detail improvements. The 245-row replay is an offline diagnostic. Human accuracy adjudication and provider permissions for broader use remain open. See the [live verification](docs/testing/news-live-verification.md) and [quality evaluation](docs/testing/news-quality-evaluation.md).
 
 See the [December 29 independent PAPER verification](docs/testing/dec-29-pre-merge.md) for the dated session and shared baseline.

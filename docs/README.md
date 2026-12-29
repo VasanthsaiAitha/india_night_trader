@@ -1,5 +1,10 @@
 # Documentation index
 
+## Phase 6.3 news monitoring
+
+Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](testing/news-phase63-verification.md).
+
+- [Phase 6.3 verification](testing/news-phase63-verification.md), [monitoring runbook](guides/news-monitoring-runbook.md), [provider permission matrix](guides/news-provider-permissions.md)
 - [Phase 6.1 live verification](testing/news-live-verification.md)
 - [Phase 6.2 quality evaluation](testing/news-quality-evaluation.md)
 
