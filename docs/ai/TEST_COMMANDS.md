@@ -1,5 +1,7 @@
 # Test commands
 
+For Phase 6.3, use `python -B -m unittest discover -s tests -p "test_news*.py" -q`. The news Playwright spec includes one real-backend case using an authorized synthetic import, provider collection disabled, and the lifespan scheduler. Set `NIGHT_TRADER_NEWS_SCHEDULER_POLL_SECONDS=5` when running the browser suite.
+
 The [December 29 pre-merge review](../testing/dec-29-pre-merge.md) records verification results. Pass the dated config to the offline readiness check with `--config config.paper-full-day-2026-12-29.json`.
 
 Use [local setup](../guides/local-setup.md) to install Python and dashboard dependencies. Tests use disposable state and mocks. Clear inherited `NIGHT_TRADER_*` variables in your test shell.
@@ -14,6 +16,8 @@ Use [local setup](../guides/local-setup.md) to install Python and dashboard depe
 | Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=2` (config sets `workers: 2`; use `--workers=1` on a slow or contended host when 5-second action timeouts occur under parallel workers). Set `E2E_PYTHON` to an external venv Python and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |
 | Synthetic full-day regimes and profile CLI | From root, `python -B -m unittest tests.test_paper_full_day_regimes -q` runs the nine-regime matrix. For a JSON resource profile, run as a module from the repo root: `python -B -m tests.test_paper_full_day_regimes --symbols 5 --poll-seconds 30` (direct script paths fail to import `backend`). |
 | Strategy research browser spec only | From dashboard, set `E2E_PYTHON` if needed then `npx playwright test e2e/strategy-research.spec.ts` |
+| Breaking news intelligence modules | From root, `python -B -m unittest tests.test_news_providers tests.test_news_persistence tests.test_news_matching tests.test_news_intelligence tests.test_news_service tests.test_news_research tests.test_news_api tests.test_news_quality tests.test_news_automation tests.test_news_monitoring -q` (offline: fake fetcher/analyzer and temporary SQLite; no provider network requests). |
+| News intelligence browser spec only | From dashboard, set `E2E_PYTHON` if needed then `npx playwright test e2e/news-intelligence.spec.ts` (the harness sets an isolated `NIGHT_TRADER_NEWS_ROOT` and `NIGHT_TRADER_NEWS_PROVIDERS=none`). |
 | Offline PAPER replay | From root, `python -B night_trader.py replay --config config.example.json --input data/demo_quotes.jsonl --output output/refactor-smoke` |
 | Diagnostic usage | From root, `python -B trace_historical_candles.py --help` or `python -B overnight_demo.py --help` |
 
@@ -30,3 +34,6 @@ For the interactive Windows launcher see [local setup](../guides/local-setup.md)
 - Run `python -B -m scripts.utilities.fault_campaign_paper` for combined synthetic quote/candle/rate-limit/missing-cutoff faults; use `--scenario combined_day` or `cutoff_missing` and `--output <temp-path>` for one case or a JSON file. Results are temporary evidence unless an operator explicitly saves them.
 - Run `start-paper-full-day.cmd --validate-only` from the provisioned main checkout for dated-master validation. The research worktree has no `.venv` or dated master, and `start-paper-full-day.cmd` does not honor `PAPER_PYTHON`.
 - Set `E2E_API_PORT` and `E2E_DASHBOARD_PORT` to unused loopback ports if the Playwright defaults are occupied.
+- Set `NIGHT_TRADER_NEWS_ROOT` to a disposable directory and `NIGHT_TRADER_NEWS_PROVIDERS=none` for offline news work. Do not run live provider refreshes against the default `output/news/news.sqlite3` from tests; live feed checks are explicit operator actions, and the optional local AI analyzer is mock-tested with a fake HTTP transport.
+- For the targeted migration and portfolio regression, run `python -B -m unittest tests.test_accounting tests.test_news_persistence tests.test_news_monitoring.SchemaMigrationTests tests.test_independent_portfolios -q`. Use disposable journals for `PRAGMA integrity_check` and `PRAGMA foreign_key_check`.
+- For a serial browser run on Windows, invoke `node ./node_modules/@playwright/test/cli.js test --workers=1` from `dashboard` after selecting the test Python. The suite starts isolated loopback services and uses synthetic news.

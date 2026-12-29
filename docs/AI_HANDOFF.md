@@ -2,6 +2,16 @@
 
 Strategy Research merged into `main` at `eff3db9`. The [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) records the unresolved quote, cutoff and pacing findings. PAPER remains the default and LIVE_AUTO remains disabled.
 
+## Phase 6.3 news monitoring
+
+Phase 6.3 development is complete and offline-verified. It adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. Live automated provider permissions remain pending. See the [integration verification](testing/news-phase63-verification.md#strategy-research-and-news-intelligence-integration).
+
+Phase 6.2 local verification passed 550 backend tests (751.621 s), 85 targeted news tests (22.887 s in the final targeted rerun), six standalone architecture checks (2.187 s), TypeScript and the production Vite build (68 modules), and 29 Edge Playwright tests (1.7 minutes). The three targeted News Intelligence browser cases also passed.
+
+Phase 6.1 recovered one isolated live refresh with 245 articles and verified the saved point-in-time API responses. Phase 6.2 implements receipt-time observation, deterministic business/price evidence, company role attribution, conservative contract grouping and dashboard detail improvements. The 245-row replay is an offline diagnostic. Human accuracy adjudication and provider permissions for broader use remain open. See the [live verification](testing/news-live-verification.md) and [quality evaluation](testing/news-quality-evaluation.md).
+
+**Phase 6 Breaking News Intelligence (December 28, 2026)** was initially implemented and offline-tested on isolated branch `feature/news-intelligence` in worktree `india_night_trader_news` (before integration). It adds research-only news ingestion from four live-verified free RSS feeds with isolated `output/news/news.sqlite3` persistence, deterministic NSE symbol matching/classification/heuristic scoring, an optional loopback-only AI abstraction (disabled by default, mock-tested only), authenticated `/api/news/*` routes, look-ahead-safe point-in-time research and the six-section `NEWS INTELLIGENCE` dashboard view. News scores never affect PAPER signals, risk controls or orders; PAPER remains default and `LIVE_AUTO` disabled. Verification: 545 backend tests OK (456.333 s), 6 architecture checks, dashboard production build and 29 Edge Playwright tests (3 news spec) passed. See [architecture](architecture/news-intelligence.md), [guide](guides/news-intelligence.md) and [last session](ai/LAST_SESSION.md).
+
 For current agent navigation and verification, see the [rolling handoff](ai/LAST_SESSION.md). This page preserves historical context.
 
 **Purpose:** Record the completed supervised one-share MIS BUY and SELL against Kotak Neo, and document the remaining work for strategy-driven PAPER monitoring. PAPER remains the default, LIVE_AUTO remains disabled. Every live write still requires explicit operator authorization via a one-time challenge.

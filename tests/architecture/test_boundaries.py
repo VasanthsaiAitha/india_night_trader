@@ -73,6 +73,30 @@ class ArchitectureTests(unittest.TestCase):
         attributes = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
         self.assertFalse(attributes & sdk_writes)
 
+    def test_news_package_is_isolated_from_trading_and_http_layers(self):
+        blocked = (
+            "backend.execution", "backend.brokers", "backend.strategies",
+            "backend.risk", "backend.api", "backend.persistence.live_journal",
+            "fastapi", "neo_api_client",
+        )
+        reachable = self.reachable_imports("backend.news")
+        self.assertFalse(sorted(name for name in reachable if name.startswith(blocked)))
+
+    def test_trading_packages_do_not_import_news(self):
+        packages = (
+            "backend.strategies", "backend.execution", "backend.brokers",
+            "backend.risk", "backend.market_data", "backend.backtesting",
+            "backend.research", "backend.analytics", "backend.accounting",
+            "backend.reporting",
+        )
+        violations = []
+        for module, imports in self.graph.items():
+            if any(module.startswith(prefix) for prefix in packages):
+                for name in imports:
+                    if name == "backend.news" or name.startswith("backend.news."):
+                        violations.append((module, name))
+        self.assertEqual(violations, [])
+
     def test_legacy_paths_and_entry_points(self):
         import live_execution
         import night_trader

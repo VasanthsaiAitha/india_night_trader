@@ -33,6 +33,7 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | Strategy research | `opening_range.py`, `historical_opening_range.py`, `trace_historical_candles.py` |
 | Strategy research platform | `backend/research/service.py`, `backend/analytics/strategy_research.py`, `backend/persistence/research_journal.py`, `backend/reporting/strategy_morning.py`, `backend/api/routes/strategy_research.py` | Independent/shared PAPER portfolios, Decimal analytics, SQLite research journal, 15-section morning reports and read/control API; dashboard `STRATEGY RESEARCH` section. See [strategy research](strategy-research.md). |
 | Automated PAPER strategy and live validation | `paper_strategy_bridge.py`, `paper_strategy_controller.py`, `live_market_data.py` (read-only consumer-key 1-minute bars and quotes; no sign-in or order endpoints) |
+| Breaking news intelligence | `backend/news/providers.py`, `backend/news/service.py`, `backend/news/research.py`, `backend/persistence/news_journal.py`, `backend/api/routes/news.py` | Research-only news ingestion from verified free RSS feeds, isolated `output/news/news.sqlite3` storage, deterministic symbol matching/classification/scoring, optional loopback-only AI (mock-tested only) and look-ahead-safe point-in-time research. Not connected to strategies or execution; dashboard `NEWS INTELLIGENCE` section. See [news intelligence](news-intelligence.md). |
 
 ## Local API
 
@@ -51,6 +52,7 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 | POST `/api/live-test/halt` | Persist the emergency stop latch. |
 | POST `/api/live-test/orders/{order_id}/request-cancel` | Save cancellation intent for an eligible open order. Broker cancellation requires a separate confirmed action. |
 | `/api/strategy-research/*` | 17 paths / 19 operations for strategy configuration, live/persisted portfolio monitoring, Decimal metrics/comparison, equity history, trades/explain, signals, rejections, historical sessions, market-data health and 15-section JSON/CSV/HTML morning report exports/downloads. PAPER-only; reuses dashboard access controls; never a broker order path. See [strategy research](strategy-research.md). |
+| `/api/news/*` | 8 paths: read-only GET `/api/news/status`, `/api/news/feed`, `/api/news/events/{event_id}`, `/api/news/summary`, `/api/news/research/events`, `/api/news/research/symbols/{symbol}` (never contact providers), plus explicit POST `/api/news/refresh` (cooldown 429/conflict 409) and operator-authorized POST `/api/news/import` (`authorized: true`). Reuses dashboard loopback/header/origin checks and returns `Cache-Control: no-store`. Research context only; see [news intelligence](news-intelligence.md). |
 
 Browser configuration and broker endpoints require the dashboard control header and loopback. Their POST actions also require the same origin. Local live control POST routes require the live-test control header. The default API bind is loopback in the documented launch command. Order previews and confirmations require an armed backend and an authenticated dashboard session.
 

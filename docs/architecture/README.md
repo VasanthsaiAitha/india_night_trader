@@ -11,7 +11,12 @@ Start with the [system overview and API map](system-overview.md). See the [docum
 
 - [Inventory and charges](accounting.md)
 - [Strategy research platform](strategy-research.md)
+- [Breaking news intelligence](news-intelligence.md)
 - [Intraday controls](../guides/supervised-mis.md)
+
+### December 28, 2026 · Breaking News Intelligence (Phase 6)
+
+A separate `backend/news` package and `output/news/news.sqlite3` journal provide research-only breaking news intelligence: four verified free RSS providers with conditional GET and backoff, bounded untrusted-content ingestion, duplicate/correction provenance, curated NSE symbol matching with ambiguity guards, deterministic explainable classification and heuristic scoring (no calibrated probabilities), optional loopback-only AI assessment disabled by default, authenticated `/api/news/*` routes, look-ahead-safe point-in-time research, and the `NEWS INTELLIGENCE` dashboard section. News code imports no trading or HTTP layers and trading packages never import news; scores never affect PAPER signals or orders. See [news intelligence](news-intelligence.md) and the [user guide](../guides/news-intelligence.md).
 
 ### December 24, 2026 · Strategy research platform (Phase 5)
 

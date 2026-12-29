@@ -2,6 +2,14 @@
 
 See the [December 29 independent PAPER closeout](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) for measured timings and merge evidence.
 
+## Phase 6.3 news monitoring
+
+Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](testing/news-phase63-verification.md).
+
+- [Phase 6.3 verification](testing/news-phase63-verification.md), [monitoring runbook](guides/news-monitoring-runbook.md), [provider permission matrix](guides/news-provider-permissions.md)
+- [Phase 6.1 live verification](testing/news-live-verification.md)
+- [Phase 6.2 quality evaluation](testing/news-quality-evaluation.md)
+
 - [Project status](PROJECT_STATUS.md), [development roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
 - [System overview and API map](architecture/system-overview.md), [architecture decisions](architecture/decisions.md)
 - [Market data](architecture/market-data.md), [session management](architecture/session-management.md), [database schema](architecture/database-schema.md)
@@ -9,6 +17,7 @@ See the [December 29 independent PAPER closeout](testing/dec-29-pre-merge.md#dec
 - [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [MIS policy verification](guides/mis-policy-verification.md), [troubleshooting](guides/troubleshooting.md)
 - [Test results](testing/test-results.md), [strategy validation and holdout](testing/strategy-validation.md)
 - [Strategy research platform architecture](architecture/strategy-research.md), [strategy research user guide](guides/strategy-research.md)
+- [Breaking news intelligence architecture](architecture/news-intelligence.md), [news intelligence user guide](guides/news-intelligence.md)
 - [Oracle Cloud deployment plan](deployment/cloud-deployment-plan.md)
 - [AI handoff for supervised MIS testing](AI_HANDOFF.md)
 
@@ -16,6 +25,10 @@ See the [December 29 independent PAPER closeout](testing/dec-29-pre-merge.md#dec
 
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
+
+### December 28, 2026 · Breaking News Intelligence (Phase 6)
+
+Breaking News Intelligence is implemented and offline-tested on isolated branch `feature/news-intelligence`: four live-verified free RSS providers (Economic Times Markets, Mint Markets, CNBC-TV18 Markets, RBI Press Releases) with conditional GET/backoff/cooldown, isolated `output/news/news.sqlite3` storage with duplicate provenance and correction history, deterministic NSE symbol matching (`news-match-v1`, 81 profiles with ambiguity guards), explainable deterministic classification/scoring (`news-rules-v1`, `deterministic_heuristic_v1`, 24 h half-life decay, conflict dampening, explicit non-probability disclosures), optional loopback-only AI abstraction (disabled by default, mock-tested only), authenticated `/api/news/*` routes, a look-ahead-safe point-in-time research interface, and the six-section `NEWS INTELLIGENCE` dashboard view. News scores are research context only and are never connected to PAPER signals, risk controls or orders; PAPER remains default and `LIVE_AUTO` disabled. Verification: 545 backend tests OK (456.333 s; 80 new news tests + 2 architecture guards on the 463 baseline), 6 architecture checks, dashboard production build (68 modules) and 29 Edge Playwright tests (3 news spec) passed; live checks fetched the four public feeds only and local AI remains mock-tested. See [architecture](architecture/news-intelligence.md), [user guide](guides/news-intelligence.md) and [test results](testing/test-results.md).
 
 ### December 27, 2026 · Phase 5.5 operational verification
 
