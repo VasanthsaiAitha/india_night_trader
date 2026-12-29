@@ -490,6 +490,7 @@ class StrategyPaperSessionController:
             "market_data_source": self._quote_source,
             "stream": self.market_stream.health() if self.market_stream is not None else None,
             "rest_fallback_active": self._stream_fallback,
+            "rest_requests_started": getattr(self._live_provider, "requests_started", None),
             "rest_spacing": self._live_provider.request_spacing()
             if callable(getattr(self._live_provider, "request_spacing", None)) else {},
             "maximum_quote_gap_seconds": self._max_accepted_quote_gap,

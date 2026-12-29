@@ -88,6 +88,10 @@ class KotakReadOnlyMarketData:
     def minimum_request_interval(self) -> float:
         return self._min_request_interval
 
+    @property
+    def requests_started(self) -> int:
+        return self._request_intervals + int(self._last_request_at is not None)
+
     # ------------------------------------------------------------- transport
     def _key(self) -> str:
         if self._consumer_key is None:
@@ -160,7 +164,6 @@ class KotakReadOnlyMarketData:
         return {
             "cooldown_seconds_remaining": max(0, self._cooldown_until - self._monotonic()),
             "rate_limit_occurrences": self._rate_limit_count,
-            "requests_started": self._request_intervals + int(self._last_request_at is not None),
             "candle_http_failures": self._candle_http_failures,
         }
 
