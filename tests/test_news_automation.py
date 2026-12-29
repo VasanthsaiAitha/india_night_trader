@@ -385,6 +385,9 @@ class SchedulerExecutionTests(NewsAutomationTestCase):
         task_types = [task["task_type"] for task in tick["tasks_run"]]
         self.assertIn("refresh", task_types)
         self.assertIn("premarket_report", task_types)
+        premarket = service.latest_report(report_type="premarket")
+        self.assertEqual(premarket["as_of"], ist(2026, 12, 29, 9, 15).isoformat())
+        self.assertEqual(premarket["payload"]["counts"]["events"], 0)
         self.assertEqual(tick["summary"]["alerts"]["status"], "evaluated_with_refresh")
         # Refresh evaluated alerts through the service and the scheduler recorded
         # an alerts run slot without double-counting occurrences.

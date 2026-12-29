@@ -231,6 +231,25 @@ class ResearchServiceTests(NewsServiceTestCase):
         self.assertEqual(current["count"], 2)
         self.assertEqual(fetcher.calls, calls_before_research)
 
+    def test_later_publication_correction_cannot_change_bounded_candidates(self):
+        journal = NewsJournal(self.db_path)
+        initial = make_payload("nw_initial")
+        newer = make_payload(
+            "nw_newer",
+            first_observed_at="2026-12-28T15:15:00+00:00",
+        )
+        for payload in (initial, newer):
+            journal.save_event(payload, [], observed_at=payload["first_observed_at"])
+        cutoff = "2026-12-28T15:30:00+00:00"
+        before = journal.research_events(as_of=cutoff, limit=1)
+        self.assertEqual([event["event_id"] for event in before], ["nw_newer"])
+
+        corrected = dict(initial, published_at="2026-12-28T17:00:00+00:00",
+                         content_hash="corrected-hash")
+        journal.save_event(corrected, [], observed_at="2026-12-28T17:00:00+00:00")
+        after = journal.research_events(as_of=cutoff, limit=1)
+        self.assertEqual([event["event_id"] for event in after], ["nw_newer"])
+
     def test_future_publication_and_stored_matches_are_respected(self):
         journal = NewsJournal(self.db_path)
         future_payload = make_payload(

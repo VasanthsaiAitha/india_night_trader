@@ -778,12 +778,13 @@ class Scheduler:
         reference: datetime,
         *,
         market_open_time: str = "09:15",
+        as_of: datetime | None = None,
     ) -> dict[str, Any]:
         run_id = self._begin_task(task_type, reference)
         try:
             report = self.service.reports.generate(
                 report_type,
-                as_of=reference,
+                as_of=as_of or reference,
                 trigger="scheduler",
                 market_open_time=market_open_time,
             )
@@ -1084,6 +1085,7 @@ class Scheduler:
                         "premarket",
                         "premarket_report",
                         reference,
+                        as_of=min(reference, datetime.combine(local_date, open_time, tzinfo=IST)),
                         market_open_time=settings["market_open_time_ist"],
                     )
                     tasks_run.append(task)

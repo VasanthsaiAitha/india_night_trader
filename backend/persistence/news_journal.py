@@ -674,13 +674,14 @@ class NewsJournal:
         # filtered by the research layer after reconstruction at ``as_of``.
         where = ["e.first_observed_at <= ?"]
         params: list[Any] = [as_of]
-        effective = "(CASE WHEN e.published_at > e.first_observed_at THEN e.published_at ELSE e.first_observed_at END)"
         bounded_limit = max(1, min(int(limit), 50_000))
+        # Keep event rows, matches and corrections in one SQLite snapshot.
         with self.connect() as db:
+            db.execute("BEGIN")
             rows = db.execute(
                 f"""SELECT e.* FROM news_events e
                     WHERE {' AND '.join(where)}
-                    ORDER BY {effective} DESC, e.event_id ASC
+                    ORDER BY e.first_observed_at DESC, e.event_id ASC
                     LIMIT ?""",
                 params + [bounded_limit],
             ).fetchall()
