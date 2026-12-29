@@ -1,5 +1,11 @@
 # Changelog
 
+## Phase 7 · Execution reliability
+
+- Separate live PAPER candle scanning from the portfolio decision loop, reserve time before cutoff and report unresolved exposure when quotes are missing.
+- Serialize and prioritize PAPER REST transport with deadline rechecks and Retry-After cooldown. Add an opt-in Kotak SFeed cache, research-only diagnostics and shadow trade candles.
+- Show feed state, pacing, processing and unresolved position health in Strategy Research. [Execution reliability](architecture/execution-reliability.md)
+
 ## Phase 6.3 news monitoring
 
 Phase 6.3 development is complete and offline-verified. It adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. Live automated provider permissions remain pending. See the [integration verification](testing/news-phase63-verification.md#strategy-research-and-news-intelligence-integration).

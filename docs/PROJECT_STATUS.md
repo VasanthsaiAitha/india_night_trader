@@ -1,5 +1,9 @@
 # Project status
 
+## Phase 7 execution reliability
+
+The isolated feature branch implements background live candle scans, prioritized monotonic REST pacing, a configurable PAPER cutoff buffer and System Health feed diagnostics. Kotak depth streaming is opt-in and locally mocked. End-to-end live cutoff, market-data gap, broker timestamps and stream entitlement are pending supervised verification. [Phase 7 architecture](architecture/execution-reliability.md) [Performance](testing/phase-7-performance.md)
+
 Strategy Research is integrated into `main` at merge commit `eff3db9`. The December 29 independent PAPER session completed through close with all three strategies evaluated, 14/14 watchlist symbols with candles, and zero real orders. The 104.973-second quote gap, the two simulated cutoff exits recorded 185.714 ms late and the 15 ms API pacing discrepancy remain open. See the [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge).
 
 ## Phase 6.3 news monitoring

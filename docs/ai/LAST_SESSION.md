@@ -1,5 +1,9 @@
 # Last session
 
+## Phase 7
+
+See the [rolling Phase 7 checkpoint](../AI_HANDOFF.md#phase-7-checkpoint), the [timing investigation](../architecture/execution-reliability.md) and the [supervised validation runbook](../testing/phase-7-live-validation.md).
+
 December 29 integration used main base `a9b6a01`, backed up by `backup/main-before-strategy-research-2026-12-29`. The supervisor logging correction is committed at `81e9d71` and included in merge `eff3db9`. The local archive preserves the session and operations artifacts with 24 file hashes verified against the originals. See the [closeout and merge record](../testing/dec-29-pre-merge.md#december-29-closeout-and-merge) for open issues and regression results.
 
 ## December 29, 2026 — Phase 6.3 monitoring

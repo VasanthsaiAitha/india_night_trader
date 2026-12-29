@@ -1,5 +1,7 @@
 # Documentation index
 
+Phase 7 references include the [execution architecture](architecture/execution-reliability.md), [market-data streaming guide](guides/market-data-streaming.md), [offline performance](testing/phase-7-performance.md), [December 29 diagnostics](testing/phase-7-dec-29-diagnostics.md) and [supervised PAPER runbook](testing/phase-7-live-validation.md).
+
 See the [December 29 independent PAPER closeout](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) for measured timings and merge evidence.
 
 ## Phase 6.3 news monitoring

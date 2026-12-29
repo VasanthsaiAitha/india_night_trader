@@ -1,5 +1,7 @@
 # Architecture index
 
+- [PAPER execution reliability](execution-reliability.md)
+
 Start with the [system overview and API map](system-overview.md). See the [documentation index](../README.md) for operational guides, status and testing.
 
 - [Decisions and history](decisions.md)

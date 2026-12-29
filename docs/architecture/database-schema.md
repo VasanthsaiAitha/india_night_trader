@@ -1,5 +1,7 @@
 # SQLite storage
 
+Phase 7 uses the existing PAPER checkpoint and research journal schema. The SFeed cache and shadow trade candles are in memory. Simulated fill and unresolved position persistence stay with the controller. [Execution reliability](execution-reliability.md)
+
 ## News schema v2
 
 The isolated news database uses transactional additive initialization and migration. The schema version is recorded in `news_meta` and SQLite `user_version`. Version 2 adds provider permission audit records, singleton scheduler state with worker lease and heartbeat, scheduler settings and run history, dashboard alerts and preferences, saved reports, and independent quality labels. Version 1 event data is retained. The news database has its own lifecycle and path.

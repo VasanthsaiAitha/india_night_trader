@@ -1,5 +1,7 @@
 # Test commands
 
+For Phase 7, run `python -B -m unittest tests.test_execution_reliability tests.test_live_market_data tests.test_paper_strategy_session tests.test_independent_portfolios -q` and `python -B -m scripts.utilities.benchmark_execution_reliability`. Use the [performance record](../testing/phase-7-performance.md) and [supervised validation runbook](../testing/phase-7-live-validation.md).
+
 For Phase 6.3, use `python -B -m unittest discover -s tests -p "test_news*.py" -q`. The news Playwright spec includes one real-backend case using an authorized synthetic import, provider collection disabled, and the lifespan scheduler. Set `NIGHT_TRADER_NEWS_SCHEDULER_POLL_SECONDS=5` when running the browser suite.
 
 The [December 29 pre-merge review](../testing/dec-29-pre-merge.md) records verification results. Pass the dated config to the offline readiness check with `--config config.paper-full-day-2026-12-29.json`.

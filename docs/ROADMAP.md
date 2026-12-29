@@ -1,5 +1,9 @@
 # Development roadmap
 
+## Phase 7 readiness gate
+
+The feature branch contains offline-tested PAPER timing and monitoring changes. Keep REST as the default for the next supervised validation. Measure cutoff exits, per-symbol quote cadence, REST starts and scheduler contention before promoting streaming. Validate shadow candle data with a verified trade feed and authorized broker bars. [Supervised validation](testing/phase-7-live-validation.md)
+
 Strategy Research is integrated into `main`. Follow up on quote observation during serial scans, cutoff execution timing and measured broker pacing before marking the operational gate passed. See the [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge).
 
 ## Phase 6.3 news monitoring

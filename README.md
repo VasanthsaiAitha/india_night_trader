@@ -1,5 +1,7 @@
 # India Night Trader
 
+Phase 7 adds offline-tested PAPER candle scan isolation, a deadline buffer, a shared REST pacing gate and local health metrics. Kotak streaming is opt-in and requires supervised verification. See the [architecture](docs/architecture/execution-reliability.md) and [PAPER validation runbook](docs/testing/phase-7-live-validation.md).
+
 Strategy Research is available on `main`. See the [December 29 independent PAPER closeout](docs/testing/dec-29-pre-merge.md#december-29-closeout-and-merge) for live-market evidence and open timing issues.
 
 ## Phase 6.3 news monitoring

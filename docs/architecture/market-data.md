@@ -1,5 +1,7 @@
 # Kotak market data
 
+The prospective PAPER adapter gates quotes and minute candles through one monotonic REST pacer. The opt-in SFeed adapter uses an authenticated client and an in-memory generation-aware depth cache. Shadow trade candles have no strategy or historical-cache consumer. [Execution reliability](execution-reliability.md) [Streaming guide](../guides/market-data-streaming.md)
+
 ## Current paths
 
 - Dashboard-managed external paper quotes use the authenticated backend. It maps configured NSE cash symbols to instrument tokens, requests REST depth in batches, preserves `lstup_time`, and writes complete atomic snapshots. A failed request publishes a disconnect marker when the file can be written. Synthetic mode generates local sample quotes.

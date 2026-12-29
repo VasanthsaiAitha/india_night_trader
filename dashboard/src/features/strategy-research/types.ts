@@ -109,6 +109,21 @@ export type ResearchStatus = {
     last_checkpoint_at?: string | null;
     last_report_at?: string | null;
     cutoff_at?: string | null;
+    seconds_until_cutoff?: number | null;
+    market_data_source?: string | null;
+    maximum_quote_gap_seconds?: number | null;
+    quote_processing_ms?: number | null;
+    positions_awaiting_quotes?: string[];
+    rest_fallback_active?: boolean;
+    rest_spacing?: { request_intervals_measured?: number; minimum_request_interval_seconds?: number | null };
+    stream?: {
+      state: string;
+      subscribed: string[];
+      reconnects: number;
+      quote_age_by_symbol: Record<string, number>;
+      quote_interval_percentiles: Record<string, number | null>;
+      maximum_quote_gap_seconds?: number | null;
+    } | null;
     rate_limit?: { cooldown_seconds_remaining?: number; rate_limit_occurrences?: number };
     feed_recoveries?: number;
     recent_feed_events?: { at: string; level: string; message: string }[];

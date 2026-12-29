@@ -145,12 +145,14 @@ function SystemHealth({ health }: { health: NonNullable<ResearchStatus['system_h
   const time = (value?: string | null) => value
     ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
     : 'Unavailable';
+  const seconds = (value?: number | null) => value == null ? 'Unavailable' : `${value.toFixed(3)} s`;
   return <>
     <p><strong style={{ color }}>{health.status}</strong> · {health.message}</p>
     <dl className="research-metrics">
       <Metric label="PAPER session">{health.session_id ?? 'Unavailable'}</Metric>
       <Metric label="Portfolios">{health.portfolios.join(', ') || 'Unavailable'}</Metric>
       <Metric label="Outstanding positions">{health.open_positions ?? 'Unavailable'}</Metric>
+      <Metric label="Positions awaiting quotes">{health.positions_awaiting_quotes?.join(', ') || 'None reported'}</Metric>
       <Metric label="Strategy worker">{health.worker_active ? 'Active' : 'Idle'}</Metric>
       <Metric label="SQLite">{health.sqlite_status}</Metric>
       <Metric label="Process CPU">{health.process?.cpu_percent == null
@@ -164,12 +166,38 @@ function SystemHealth({ health }: { health: NonNullable<ResearchStatus['system_h
       <Metric label="Last checkpoint">{time(health.last_checkpoint_at)}</Metric>
       <Metric label="Last report">{time(health.last_report_at)}</Metric>
       <Metric label="Exit cutoff">{time(health.cutoff_at)}</Metric>
+      <Metric label="Time until cutoff">{seconds(health.seconds_until_cutoff)}</Metric>
+      <Metric label="Market-data source">{health.market_data_source ?? 'Unavailable'}</Metric>
+      <Metric label="WebSocket">{health.stream?.state ?? 'Disabled'}</Metric>
+      <Metric label="REST fallback">{health.rest_fallback_active ? 'Active' : 'Idle'}</Metric>
+      <Metric label="Maximum accepted quote gap">{seconds(health.maximum_quote_gap_seconds)}</Metric>
+      <Metric label="Latest quote processing">{health.quote_processing_ms == null
+        ? 'Unavailable' : `${health.quote_processing_ms.toFixed(2)} ms`}</Metric>
+      <Metric label="REST intervals measured">{health.rest_spacing?.request_intervals_measured ?? 'Unavailable'}</Metric>
+      <Metric label="Minimum REST spacing">{seconds(health.rest_spacing?.minimum_request_interval_seconds)}</Metric>
+      <Metric label="Rate-limit events">{health.rate_limit?.rate_limit_occurrences ?? 'Unavailable'}</Metric>
+      {health.stream && <>
+        <Metric label="Acknowledged symbols">{health.stream.subscribed.join(', ') || 'None'}</Metric>
+        <Metric label="Reconnect attempts">{health.stream.reconnects}</Metric>
+        <Metric label="Maximum streaming quote gap">{seconds(health.stream.maximum_quote_gap_seconds)}</Metric>
+        {Object.entries(health.stream.quote_interval_percentiles).map(([percentile, value]) => (
+          <Metric key={percentile} label={`Quote interval ${percentile.toUpperCase()}`}>{seconds(value)}</Metric>
+        ))}
+      </>}
       <Metric label="Feed recoveries">{health.feed_recoveries ?? 'Unavailable'}</Metric>
       <Metric label="Rate-limit cooldown">
         {health.rate_limit?.cooldown_seconds_remaining == null ? 'Unavailable'
           : `${Math.ceil(health.rate_limit.cooldown_seconds_remaining)} s remaining`}
       </Metric>
     </dl>
+    {!!Object.keys(health.stream?.quote_age_by_symbol ?? {}).length && <details>
+      <summary>Streaming quote ages by symbol</summary>
+      <dl className="research-metrics">
+        {Object.entries(health.stream?.quote_age_by_symbol ?? {}).map(([symbol, age]) => (
+          <Metric key={symbol} label={symbol}>{seconds(age)}</Metric>
+        ))}
+      </dl>
+    </details>}
     {!!health.recent_feed_events?.length && <>
       <h4>Recent feed events</h4>
       <ul>{health.recent_feed_events.slice(-4).reverse().map(event => (

@@ -1,5 +1,11 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+## Phase 7 checkpoint
+
+The feature worktree starts from fetched main `49504c1`, which includes News Intelligence. The December 29 archive was unavailable at the specified path. See the [timing investigation](architecture/execution-reliability.md), [aggregate trade diagnostics](testing/phase-7-dec-29-diagnostics.md) and [measured cache performance](testing/phase-7-performance.md). No live broker calls were made. Real market validation still requires a supervised PAPER session.
+
+Verified so far on Windows: fetched-main backend baseline 579 passed in 946.861 s, Phase 7 focused suite 56 passed, architecture 6 passed, TypeScript and production build passed, full Edge Playwright 30 passed and the final dashboard spec rerun 3 passed. Full Phase 7 backend discovery is running.
+
 Strategy Research merged into `main` at `eff3db9`. The [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) records the unresolved quote, cutoff and pacing findings. PAPER remains the default and LIVE_AUTO remains disabled.
 
 ## Phase 6.3 news monitoring
