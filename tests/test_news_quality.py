@@ -15,6 +15,7 @@ from backend.news.matching import match_symbols
 from backend.news.providers import NewsHTTPFetcher
 from backend.news.service import NewsService
 from backend.persistence.news_journal import NewsJournal
+from backend.persistence.news_schema import SCHEMA_VERSION
 from tests.news_helpers import BASE_NOW, FakeFetcher, MutableClock, fetch_result, make_item
 
 
@@ -149,6 +150,6 @@ class NewsQualityTests(unittest.TestCase):
         with self.journal.connect() as db:
             db.execute("UPDATE news_ingest_runs SET finished_at = ?", ((BASE_NOW + timedelta(seconds=10)).isoformat(),))
         reopened = NewsJournal(self.journal.path)
-        self.assertEqual(reopened.schema_version(), 1)
+        self.assertEqual(reopened.schema_version(), SCHEMA_VERSION)
         self.assertEqual(service.research.events(as_of=BASE_NOW.isoformat())["count"], 0)
         self.assertEqual(service.research.events(as_of=(BASE_NOW + timedelta(seconds=10)).isoformat())["count"], 1)

@@ -13,6 +13,7 @@ import html
 import secrets
 from datetime import date, datetime, time, timedelta
 from typing import Any, Callable, Mapping
+from urllib.parse import quote
 
 from backend.core.market_time import IST, UTC
 from backend.news import RULESET_VERSION, SCORE_METHOD
@@ -83,13 +84,8 @@ def _compact_aggregate(aggregate: Mapping[str, Any], *, contributions_limit: int
 
 def _md(value: Any) -> str:
     text = " ".join(str(value if value is not None else "").split())
-    return (
-        text.replace("|", "\\|")
-        .replace("[", "\\[")
-        .replace("]", "\\]")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    text = html.escape(text, quote=False)
+    return text.translate(str.maketrans({char: "\\" + char for char in "\\|`[]*_~!"}))
 
 
 def _safe_url(value: Any) -> str:
@@ -161,7 +157,6 @@ def _build_payload(
             window = max(1.0, (reference - session_open).total_seconds() / 3600.0)
         else:
             window = 24.0
-    window = min(168.0, max(1.0, window))
     window_start = reference - timedelta(hours=window)
     raw_events = _visible_reconstructed_events(
         journal,
@@ -341,7 +336,8 @@ def _markdown_report(payload: Mapping[str, Any]) -> str:
             headline = _md(event.get("title"))
             url = _safe_url(event.get("url"))
             if url:
-                headline = f"[{headline}]({url})"
+                destination = quote(url, safe=":/?#@!$&'*+,;=%-._~")
+                headline = f"[{headline}]({destination})"
             published = str(event.get("published_at_ist") or event.get("published_at") or "")
             lines.append(
                 f"| {_md(published)} | {_md(event.get('source_name'))} | {headline} | "
@@ -389,7 +385,7 @@ def _markdown_report(payload: Mapping[str, Any]) -> str:
             terms = source.get("terms_url")
             link = f" ([terms]({terms}))" if terms else ""
             lines.append(
-                f"- {_md(source.get('source_name'))} (`{_md(source.get('provider_id'))}`): "
+                f"- {_md(source.get('source_name'))} ({_md(source.get('provider_id'))}): "
                 f"{source.get('event_count', 0)} event(s), attribution: {_md(source.get('attribution'))}{link}"
             )
     else:
