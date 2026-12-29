@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Mapping, Optional, Sequence
 
@@ -69,7 +69,12 @@ class KotakReadOnlyMarketData:
         self._sleep = sleep
         self._monotonic = monotonic
         self._last_request_at: Optional[float] = None
+        self._request_intervals = 0
+        self._min_observed_interval = None
+        self._max_observed_interval = None
         self._cooldown_until = 0.0
+        self._rate_limit_count = 0
+        self._candle_http_failures = 0
         self._quotes_client = None
 
     # ------------------------------------------------------------- transport
@@ -95,13 +100,36 @@ class KotakReadOnlyMarketData:
                 self._sleep(wait)
         started = self._monotonic()
         if self._last_request_at is not None:
+            interval = started - self._last_request_at
+            self._request_intervals += 1
+            low = self._min_observed_interval
+            high = self._max_observed_interval
+            self._min_observed_interval = interval if low is None else min(low, interval)
+            self._max_observed_interval = interval if high is None else max(high, interval)
             log.debug("Read-only Kotak request spacing %.3fs (target %.3fs)",
-                      started - self._last_request_at, self._min_request_interval)
+                      interval, self._min_request_interval)
         self._last_request_at = started
 
     def _start_cooldown(self, seconds: Optional[float] = None) -> None:
         wait = self._cooldown_seconds if seconds is None else max(1.0, float(seconds))
         self._cooldown_until = self._monotonic() + wait
+        self._rate_limit_count += 1
+
+    def pacing_status(self) -> dict:
+        """Return local scheduler state without touching the transport."""
+        return {
+            "cooldown_seconds_remaining": max(0, self._cooldown_until - self._monotonic()),
+            "rate_limit_occurrences": self._rate_limit_count,
+            "candle_http_failures": self._candle_http_failures,
+        }
+
+    def request_spacing(self) -> dict:
+        """Report observed intervals between requests entering the transport."""
+        return {
+            "request_intervals_measured": self._request_intervals,
+            "minimum_request_interval_seconds": self._min_observed_interval,
+            "maximum_request_interval_seconds": self._max_observed_interval,
+        }
 
     def _observed_at(self) -> str:
         value = self._now()
@@ -150,6 +178,8 @@ class KotakReadOnlyMarketData:
 
         status_code = getattr(response, "status_code", None)
         observed_at = self._observed_at()
+        if isinstance(status_code, int) and status_code >= 400:
+            self._candle_http_failures += 1
         if status_code == 429:
             self._start_cooldown(self._retry_after(response))
             raise LiveMarketDataError(
@@ -178,6 +208,7 @@ class KotakReadOnlyMarketData:
             raise LiveMarketDataError("Kotak read-only live minute response had no candle list.")
 
         opening, closing = _session_bounds(trade_date)
+        observed_time = datetime.fromisoformat(observed_at)
         candles: list[Candle] = []
         skipped = 0
         seen: set[datetime] = set()
@@ -205,6 +236,8 @@ class KotakReadOnlyMarketData:
                     raise ValueError("invalid candle")
                 if not (opening <= normalized.trade_timestamp < closing):
                     raise ValueError("outside session")
+                if normalized.trade_timestamp + timedelta(minutes=1) > observed_time:
+                    raise ValueError("unfinished or future minute")
                 if normalized.trade_timestamp in seen:
                     raise ValueError("duplicate timestamp")
                 seen.add(normalized.trade_timestamp)
@@ -317,13 +350,18 @@ class KotakReadOnlyMarketData:
         if not isinstance(rows, list):
             raise LiveMarketDataError("Kotak read-only live quote response was not a list.")
         parsed: dict[str, dict] = {}
+        seen: set[str] = set()
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
             token = str(row.get("exchange_token"))
             symbol = symbol_by_token.get(token)
-            if symbol is None or symbol in parsed:
+            if symbol is None:
                 continue
+            if symbol in seen:
+                parsed.pop(symbol, None)
+                continue
+            seen.add(symbol)
             try:
                 if row.get("exchange") != "nse_cm" or row.get("display_symbol") != symbol:
                     raise ValueError("identity mismatch")
@@ -343,8 +381,8 @@ class KotakReadOnlyMarketData:
                 }
             except Exception:
                 continue
-        if set(parsed) != set(requested):
+        if not parsed:
             raise LiveMarketDataError(
                 "Kotak read-only live quote snapshot was incomplete or malformed."
             )
-        return [parsed[symbol] for symbol in requested]
+        return [parsed[symbol] for symbol in requested if symbol in parsed]

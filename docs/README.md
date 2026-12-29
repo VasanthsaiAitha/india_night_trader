@@ -1,11 +1,14 @@
 # Documentation index
 
+See the [December 29 independent PAPER verification](testing/dec-29-pre-merge.md) for launcher, baseline and merge evidence.
+
 - [Project status](PROJECT_STATUS.md), [development roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
 - [System overview and API map](architecture/system-overview.md), [architecture decisions](architecture/decisions.md)
 - [Market data](architecture/market-data.md), [session management](architecture/session-management.md), [database schema](architecture/database-schema.md)
 - [Live execution runbook](architecture/live-execution.md), [risk management](architecture/risk-management.md), [strategy integration plan](architecture/strategy-integration-plan.md)
 - [Local setup](guides/local-setup.md), [dashboard guide](guides/dashboard-guide.md), [Kotak authentication and IPv4](guides/kotak-authentication.md), [MIS policy verification](guides/mis-policy-verification.md), [troubleshooting](guides/troubleshooting.md)
 - [Test results](testing/test-results.md), [strategy validation and holdout](testing/strategy-validation.md)
+- [Strategy research platform architecture](architecture/strategy-research.md), [strategy research user guide](guides/strategy-research.md)
 - [Oracle Cloud deployment plan](deployment/cloud-deployment-plan.md)
 - [AI handoff for supervised MIS testing](AI_HANDOFF.md)
 
@@ -13,6 +16,18 @@
 
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
+
+### December 27, 2026 · Phase 5.5 operational verification
+
+Offline synthetic verification completed: one-hour and 6 h 15 min wall-clock soaks exited 0 with `status: complete`, zero database write failures, 0 open positions, blocked duplicate owner-lease locks and `quick_check=ok` on all samples (peak working sets 56.6 MiB / 69.4 MiB); the new repeatable `scripts/utilities/fault_campaign_paper.py` validated `combined_day` (`complete`, 10 injected fault kinds, 7 recoveries) and `cutoff_missing` (expected `incomplete`, 2 open positions). The 14-symbol serial-scan model yields a 97.5-second worst quote gap and 150.5-second oldest candle age; live-mode signal evaluation lacks a candle-age threshold and pacing improvements are documented but not implemented. Offline readiness checks passed and main-checkout December 28 validation passed (14/14 symbols), while the research worktree lacks `.venv`/dated master and its full-day launcher ignores `PAPER_PYTHON`; live startup, measured broker pacing, dashboard worker ownership and full-close evidence remain pending. See the [Phase 5.5 performance investigation](testing/phase-5-5-performance.md) and [operational readiness guide](guides/paper-operational-readiness.md).
+
+### December 26, 2026 · Phase 5 independent verification follow-up
+
+Independent review fixed stale quote marks after fully rejected batches, independent portfolio inputs for newly added strategies, report-export/SQLite equity reconciliation and optional checkpoint timestamp decoding; it also added a nine-regime synthetic full-day matrix and a four-size synthetic resource profile. Offline backend, build and browser gates pass; live-market independent PAPER validation, long-duration soak and contract-note charges remain pending. See the [independent review](testing/phase-5-independent-review.md).
+
+### December 24, 2026 · Strategy research platform (Phase 5)
+
+The PAPER-only Strategy Research platform is implemented and offline-tested: isolated per-strategy virtual portfolios (`evaluation_mode: shared|independent`, shared default), one immutable market-data snapshot per update, Decimal analytics, SQLite research persistence with dedupe/classification, 15-section JSON/CSV/HTML morning reports and `/api/strategy-research/*`. The dashboard `STRATEGY RESEARCH` section has eight panels. Real-backend offline browser flows (recorded sessions, exports, independent setup inputs and process-restart recovery) passed; live-market independent-mode PAPER validation and contract-note charges remain pending. No broker writes or strategy auto-promotion exist. See [architecture](architecture/strategy-research.md), [user guide](guides/strategy-research.md) and [test results](testing/test-results.md).
 
 
 See the [December 10 MIS readiness report](MIS_READINESS.md). Live entry remains blocked. The updated backend stops MIS placements and modifications at 15:05 IST. Resolve exposure earlier and check Kotak directly if an exit fails.
@@ -48,3 +63,6 @@ The strategy integration guide covers starting an automated PAPER session and th
 The [full-day prospective PAPER runbook](guides/paper-full-day.md) covers the Windows launcher and live evidence.
 
 - [Agent entry point](../AGENTS.md), [task routing](ai/TASK_ROUTING.md), [rolling handoff](ai/LAST_SESSION.md)
+- [Phase 5 independent review](testing/phase-5-independent-review.md)
+- [PAPER operational readiness and recovery](guides/paper-operational-readiness.md)
+- [Phase 5.5 performance evidence](testing/phase-5-5-performance.md)

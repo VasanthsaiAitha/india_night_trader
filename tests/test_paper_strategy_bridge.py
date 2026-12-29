@@ -954,6 +954,42 @@ class TestDecisionEngine(unittest.TestCase):
         self.assertNotIn(SYMBOL, engine.open_positions)
         self.assertEqual(len(engine.closed_trades), 1)
 
+    def test_closed_trades_record_entry_and_exit_timestamps(self):
+        engine = make_engine()
+        entered_at = datetime(2026, 12, 15, 10, 0, tzinfo=IST)
+        proposal = engine.process_signal(
+            make_signal(side="BUY", entry_inr=10.0, stop_inr=9.5, target_inr=11.0),
+            now=entered_at,
+        )
+        self.assertIsNotNone(proposal)
+        position = engine.execute_proposal(proposal)
+        self.assertIsNotNone(position)
+        exited_at = datetime(2026, 12, 15, 10, 30, tzinfo=IST)
+        trade = engine.close_position(
+            SYMBOL, 1100, exited_at, SESSION_DATE,
+            reason="target", exit_reason="target",
+        )
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade.entry_at, entered_at)
+        self.assertEqual(trade.exit_at, exited_at)
+        self.assertEqual(trade.entry_at, position.entry_timestamp)
+
+        engine.open_positions[SYMBOL] = open_position()
+        closed = engine.check_exits({SYMBOL: 940}, now=exited_at)
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed[0].entry_at, open_position().entry_timestamp)
+        self.assertEqual(closed[0].exit_at, exited_at)
+
+        legacy = ClosedPaperTrade(
+            symbol=SYMBOL, token=TOKEN, strategy="momentum", side="BUY",
+            quantity=10, entry_price_paise=1000, exit_price_paise=1100,
+            entry_date=SESSION_DATE, exit_date=SESSION_DATE,
+            entry_fee_paise=5, exit_fee_paise=7, gross_pnl_paise=1000,
+            exit_reason="target", signal_confidence=0.7,
+        )
+        self.assertIsNone(legacy.entry_at)
+        self.assertIsNone(legacy.exit_at)
+
     def test_check_exits_stop_target_cutoff_and_schedule(self):
         base_now = datetime(2026, 12, 15, 14, 0, tzinfo=IST)
 
@@ -1234,6 +1270,52 @@ class TestPaperStrategySession(unittest.TestCase):
         )
         self.assertEqual(result["fills"], [])
         self.assertEqual(result["open_positions"], 0)
+
+    def test_process_quotes_skips_malformed_quotes_without_error_or_fills(self):
+        bad_quotes = [
+            {},
+            {SYMBOL: {}},
+            {SYMBOL: {"bid_paise": None, "ask_paise": 1050}},
+            {SYMBOL: {"bid_paise": 1049, "ask_paise": None}},
+            {SYMBOL: {"bid_paise": "abc", "ask_paise": "xyz"}},
+            {SYMBOL: {"bid_paise": True, "ask_paise": True}},
+            {SYMBOL: {"bid_paise": 0, "ask_paise": 0}},
+            {SYMBOL: {"bid_paise": -1, "ask_paise": -2}},
+            {SYMBOL: {"bid_paise": 1049.5, "ask_paise": 1050}},
+            {SYMBOL: {"bid_paise": 1050, "ask_paise": 1049}},
+            {SYMBOL: {"bid_paise": {"value": 1049}, "ask_paise": [1050]}},
+            {SYMBOL: "not-a-quote"},
+            {SYMBOL: None},
+            None,
+        ]
+        now = datetime(2026, 12, 15, 10, 0, tzinfo=IST)
+        session = build_strategy_session()
+        session.run_scan()
+        for quotes in bad_quotes:
+            with self.subTest(quotes=quotes):
+                result = session.process_quotes(quotes, now)
+                self.assertEqual(result["fills"], [])
+                self.assertEqual(result["open_positions"], 0)
+                self.assertEqual(session.decision_engine.open_positions, {})
+                self.assertEqual(
+                    session.decision_engine.cash_paise,
+                    session.decision_engine.starting_capital_paise,
+                )
+
+        # Malformed quotes did not consume the actionable signal.
+        entered = session.process_quotes(
+            {SYMBOL: {"bid_paise": 1049, "ask_paise": 1050}}, now
+        )
+        self.assertEqual(len(entered["fills"]), 1)
+        self.assertEqual(entered["open_positions"], 1)
+
+        # An open position is held (never priced or stopped) on malformed quotes.
+        for quotes in bad_quotes:
+            with self.subTest(open_position_quotes=quotes):
+                result = session.process_quotes(quotes, now)
+                self.assertEqual(result["fills"], [])
+                self.assertEqual(result["open_positions"], 1)
+                self.assertIn(SYMBOL, session.decision_engine.open_positions)
 
 
 class TestLiveSignalFeed(unittest.TestCase):

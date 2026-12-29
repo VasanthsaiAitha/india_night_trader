@@ -10,7 +10,12 @@ Start with the [system overview and API map](system-overview.md). See the [docum
 - [Supervised live execution runbook](live-execution.md)
 
 - [Inventory and charges](accounting.md)
+- [Strategy research platform](strategy-research.md)
 - [Intraday controls](../guides/supervised-mis.md)
+
+### December 24, 2026 · Strategy research platform (Phase 5)
+
+`evaluation_mode` selects legacy `shared` PAPER books (default) or isolated per-strategy `independent` portfolios with separate cash, positions, limits and counters. A single market-data fetch and immutable quote snapshot are shared by all books; no broker code is imported and no account is pooled. Decimal analytics over integer paise, SQLite `research.sqlite3` persistence with dedupe/classification, 15-section non-overwriting morning reports and `/api/strategy-research/*` are implemented and offline-tested. The eight-panel `STRATEGY RESEARCH` dashboard section reuses existing components and is verified with mocked-API Playwright tests; real-backend offline browser flows (recorded sessions, exports, setup inputs and process-restart recovery), nine synthetic full-day market regimes, one-hour and 6 h 15 min synthetic wall-clock soaks and a combined synthetic fault campaign also pass. Live-market independent verification, measured broker pacing and statement-backed charges remain pending. See [strategy research](strategy-research.md) and the [user guide](../guides/strategy-research.md).
 
 ### December 24, 2026 · Prospective live PAPER strategy validation
 
@@ -63,3 +68,5 @@ See live execution for the dashboard MIS confirmation order and broker IP check.
 The strategy integration guide records the PAPER controller, data boundary and reporting design.
 - [Modular monolith refactor](modular-monolith.md)
 - [Directory and file migration report](modular-monolith-migration.md)
+
+- [Automated PAPER checkpoint and recovery](paper-checkpoint.md)

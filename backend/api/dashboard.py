@@ -572,7 +572,7 @@ class DashboardPaper:
 
     def __init__(self, root, settings, broker_quotes, *, cache_factory=None,
                  instruments=None, now_fn=None, poll_seconds=5.0,
-                 live_market_data=None):
+                 live_market_data=None, research_journal=None):
         self.root, self.settings = root, settings
         self.broker_quotes = broker_quotes
         self.cache_factory = cache_factory
@@ -580,6 +580,7 @@ class DashboardPaper:
         self.now_fn = now_fn
         self.poll_seconds = poll_seconds
         self.live_market_data = live_market_data
+        self.research_journal = research_journal
         self.controller = None
         self.config = None
         self.lock = Lock()
@@ -602,6 +603,7 @@ class DashboardPaper:
                 cache_factory=self.cache_factory,
                 instruments=self.instruments, now_fn=self.now_fn,
                 poll_seconds=self.poll_seconds,
+                research_journal=self.research_journal,
             )
         else:
             self.controller = PaperSession(path, output / "quotes.json", output, browser_config=config,
@@ -627,6 +629,47 @@ class DashboardPaper:
                 self._configure(config, revision)
                 self.settings.save(db, "paper_setup", {"config": config, "revision": revision})
         return config
+
+    def strategy_configuration(self) -> dict:
+        """Return the effective strategy/evaluation configuration read-only."""
+        raw = (self.config or {}).get("strategy")
+        if raw is None:
+            resolved = validate_strategy_config(None)
+            resolved["enabled"] = False
+        else:
+            resolved = validate_strategy_config(raw)
+        return resolved
+
+    def update_strategy(self, update):
+        """Update only the strategy block of the saved PAPER setup."""
+        with self.lock:
+            if (self.controller is not None
+                    and self.controller.status()["state"] in {"running", "stopping"}):
+                raise SessionConflict("Stop the paper session before changing its settings.")
+            if not self.config:
+                raise SessionConflict(
+                    "Save a paper session setup before configuring strategy research."
+                )
+            current = json.loads(json.dumps(self.config))
+            strategy = dict(current.get("strategy") or {})
+            for key in ("enabled", "strategies", "max_concurrent_positions",
+                        "signal_mode", "live_symbols", "evaluation_mode"):
+                if key in update:
+                    strategy[key] = update[key]
+            if "portfolios" in update:
+                if update["portfolios"]:
+                    strategy["portfolios"] = update["portfolios"]
+                else:
+                    strategy.pop("portfolios", None)
+            if strategy.get("evaluation_mode", "shared") == "shared":
+                strategy.pop("portfolios", None)
+            if strategy.get("signal_mode", "historical") != "live":
+                strategy.pop("live_symbols", None)
+            if "enabled" not in strategy:
+                strategy["enabled"] = True
+            validate_strategy_config(strategy)
+            current["strategy"] = strategy
+        return self.save(current)
 
     def action(self, action):
         with self.lock:

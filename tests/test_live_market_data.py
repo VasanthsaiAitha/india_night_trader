@@ -128,6 +128,19 @@ class MinuteCandlesTests(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["Authorization"], "test-consumer-key")
         self.assertNotIn("order", url.lower())
 
+    def test_only_completed_minutes_reach_strategy_evaluation(self):
+        rows = [minute_row(f"2026-12-24T09:{minute}:00+05:30") for minute in (15, 16, 17)]
+        provider = KotakReadOnlyMarketData(
+            consumer_key="test-consumer-key",
+            http_get=lambda *args, **kwargs: FakeHTTPResponse(
+                {"status": "SUCCESS", "data": {"candles": rows}}
+            ),
+            now=lambda: datetime(2026, 12, 24, 3, 46, 30, tzinfo=UTC),
+        )
+        bars, provenance = provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual([bar.trade_timestamp.minute for bar in bars], [45])
+        self.assertEqual(provenance["skipped_rows"], 2)
+
     def test_minute_candles_reject_malformed_rows_without_fabricating(self):
         rows = [
             minute_row("2026-12-24T09:15:00+05:30"),
@@ -153,7 +166,8 @@ class MinuteCandlesTests(unittest.TestCase):
 
     def test_minute_candles_reject_failed_or_malformed_responses(self):
         cases = [
-            FakeHTTPResponse({}, status_code=500),
+            FakeHTTPResponse({}, status_code=424),
+            FakeHTTPResponse({}, status_code=503),
             FakeHTTPResponse({"status": "FAILURE", "data": {}}),
             FakeHTTPResponse({"status": "SUCCESS", "data": {}}),
             FakeHTTPResponse({"status": "SUCCESS", "data": {"candles": None}}),
@@ -170,10 +184,34 @@ class MinuteCandlesTests(unittest.TestCase):
                 with self.assertRaises(LiveMarketDataError):
                     provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
 
+    def test_minute_candles_recovers_after_transport_error(self):
+        for failure in (TimeoutError(), ConnectionError()):
+            with self.subTest(failure=type(failure).__name__):
+                attempts = iter([failure, FakeHTTPResponse({
+                    "status": "SUCCESS", "data": {"candles": [
+                        minute_row("2026-12-24T09:15:00+05:30")
+                    ]},
+                })])
+
+                def get(*args, **kwargs):
+                    answer = next(attempts)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+
+                provider = KotakReadOnlyMarketData(
+                    consumer_key="test-key", http_get=get, min_request_interval=0,
+                    now=lambda: datetime(2026, 12, 24, 4, 0, tzinfo=UTC),
+                )
+                with self.assertRaisesRegex(LiveMarketDataError, type(failure).__name__):
+                    provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+                self.assertEqual(len(provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)[0]), 1)
+
     def test_minute_candles_429_starts_cooldown_without_further_requests(self):
         calls = []
         responses = [
             FakeHTTPResponse({}, status_code=429, headers={"Retry-After": "30"}),
+            FakeHTTPResponse({}, status_code=429, headers={"Retry-After": "45"}),
             FakeHTTPResponse({
                 "status": "SUCCESS",
                 "data": {"candles": [minute_row("2026-12-24T09:15:00+05:30")]},
@@ -198,10 +236,25 @@ class MinuteCandlesTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveMarketDataError, "cooldown active"):
             provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(provider.pacing_status(), {
+            "cooldown_seconds_remaining": 30, "rate_limit_occurrences": 1,
+            "candle_http_failures": 1,
+        })
         clock.now += 31
+        with self.assertRaisesRegex(LiveMarketDataError, "429"):
+            provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual(provider.pacing_status(), {
+            "cooldown_seconds_remaining": 45, "rate_limit_occurrences": 2,
+            "candle_http_failures": 2,
+        })
+        with self.assertRaisesRegex(LiveMarketDataError, "cooldown active"):
+            provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
+        self.assertEqual(len(calls), 2)
+        clock.now += 46
         bars, _ = provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(len(bars), 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(provider.pacing_status()["cooldown_seconds_remaining"], 0)
 
     def test_minute_candles_pace_request_interval(self):
         clock = FakeMonotonic()
@@ -218,6 +271,11 @@ class MinuteCandlesTests(unittest.TestCase):
         provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         provider.minute_candles(SYMBOL, TOKEN, TRADE_DATE)
         self.assertEqual(clock.sleeps, [0.75])
+        self.assertEqual(provider.request_spacing(), {
+            "request_intervals_measured": 1,
+            "minimum_request_interval_seconds": 0.75,
+            "maximum_request_interval_seconds": 0.75,
+        })
 
     def test_default_pacing_stays_below_historical_rate_limit(self):
         clock = FakeMonotonic()
@@ -322,10 +380,10 @@ class QuoteTests(unittest.TestCase):
             quotes_client_factory=lambda key: fake,
             min_request_interval=0,
         )
-        rows = provider.quotes([SYMBOL], INSTRUMENTS)
-        self.assertEqual(rows[0]["symbol"], SYMBOL)
+        with self.assertRaisesRegex(LiveMarketDataError, "incomplete or malformed"):
+            provider.quotes([SYMBOL], INSTRUMENTS)
 
-    def test_quotes_reject_duplicate_only_when_other_symbol_missing(self):
+    def test_quotes_discard_duplicate_symbol_without_fabricating_missing_quotes(self):
         instruments = {
             "1": {"symbol": "AAA-EQ", "token": "1"},
             "2": {"symbol": "BBB-EQ", "token": "2"},
@@ -342,6 +400,12 @@ class QuoteTests(unittest.TestCase):
         )
         with self.assertRaises(LiveMarketDataError):
             provider.quotes(["AAA-EQ", "BBB-EQ"], instruments)
+        fake.rows.append(self.make_quote_row(exchange_token="2", display_symbol="BBB-EQ"))
+        accepted = provider.quotes(["AAA-EQ", "BBB-EQ"], instruments)
+        self.assertEqual([row["symbol"] for row in accepted], ["BBB-EQ"])
+        fake.rows = fake.rows[-1:]
+        accepted = provider.quotes(["AAA-EQ", "BBB-EQ"], instruments)
+        self.assertEqual([row["symbol"] for row in accepted], ["BBB-EQ"])
 
     def test_quotes_throttle_error_starts_cooldown(self):
         fake = FakeQuotesClient([])

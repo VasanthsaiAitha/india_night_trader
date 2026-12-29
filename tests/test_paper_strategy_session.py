@@ -22,7 +22,7 @@ from live_execution import IST, Journal
 from live_market_data import LIVE_QUOTE_SOURCE
 from night_trader import ROOT
 from paper_session import PaperSession, SessionConflict
-from paper_strategy_bridge import validate_strategy_config
+from paper_strategy_bridge import PaperStrategySession, validate_strategy_config
 from paper_strategy_controller import StrategyPaperSessionController
 from tests.test_paper_strategy_bridge import (
     FakeCache,
@@ -616,6 +616,41 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.stop()
                 controller.close()
             self.assertEqual(controller.status()["state"], "stopped")
+
+    def test_live_rescan_failure_still_allows_target_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+            config = strategy_config(
+                data_label="external", signal_mode="live", live_symbols=[SYMBOL],
+            )
+            controller = self.make_controller(
+                Path(folder), config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=Mock(), live_market_data=provider,
+            )
+            original_scan = PaperStrategySession.run_scan
+
+            def scan(session, **kwargs):
+                if clock().minute > 0:
+                    raise RuntimeError("Synthetic rescan failure")
+                return original_scan(session, **kwargs)
+
+            with patch.object(PaperStrategySession, "run_scan", scan):
+                try:
+                    controller.start()
+                    wait_for(lambda: (read_report(controller.report) or {}).get("state", {}).get("positions"))
+                    clock.set(datetime(2026, 12, 15, 10, 2, tzinfo=IST))
+                    provider.quote_bid, provider.quote_ask = "20.00", "20.01"
+                    report = wait_for(lambda: (
+                        (current := read_report(controller.report))
+                        and any(row["side"] == "SELL" for row in current["fills"])
+                        and current
+                    ))
+                    self.assertEqual([row["side"] for row in report["fills"]], ["BUY", "SELL"])
+                    self.assertTrue(any("Synthetic rescan failure" in event["detail"]
+                                        for event in report["events"]))
+                finally:
+                    controller.close()
 
     def test_live_hold_only_reports_entry_and_exit_unverified(self):
         with tempfile.TemporaryDirectory() as folder:

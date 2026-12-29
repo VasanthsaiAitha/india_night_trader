@@ -324,3 +324,85 @@ test('strategy report renders point-in-time scan, metrics, rejections and decisi
   await expect(card.getByRole('cell', { name: 'Selected rank #1 score 67.91.' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Simulated fills' })).toContainText('TEST-EQ');
 });
+
+test('independent PAPER portfolio limits are shown for strategies added to a saved setup', async ({ page }) => {
+  let saved: Record<string, any> | undefined;
+  await page.route('**/api/report', route => route.fulfill({
+    status: 503, json: { detail: 'No paper report available yet.' },
+  }));
+  await page.route('**/api/dashboard/paper', async route => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        json: {
+          config: {
+            mode: 'paper',
+            data_label: 'external',
+            starting_cash_inr: 1000000,
+            max_position_inr: 250000,
+            risk_per_entry_inr: 10000,
+            daily_loss_inr: 20000,
+            max_entries_per_day: 5,
+            sessions: {
+              '2026-12-15': {
+                open: '09:15', entries_until: '14:30', exit_after: '15:05', close: '15:30',
+              },
+            },
+            rules: {},
+            strategy: {
+              enabled: true,
+              strategies: ['opening_range'],
+              max_concurrent_positions: 1,
+              evaluation_mode: 'shared',
+              portfolios: { opening_range: { starting_capital_inr: 120000 } },
+            },
+          },
+        },
+      });
+      return;
+    }
+    saved = route.request().postDataJSON();
+    await route.fulfill({ json: saved });
+  });
+  await page.route('**/api/session**', route => route.fulfill({
+    json: {
+      enabled: true, state: 'idle', paused: false, error: null,
+      capital: { allocated: 1000000, reserved: 0, deployed: 0, remaining: 1000000 },
+      strategy: null,
+    },
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Paper Session Setup' }).click();
+  await expect(page.getByText('Automated strategy session', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Momentum (EMA/RSI)' }).check();
+  await page.getByLabel('Evaluation mode').selectOption('independent');
+  const momentumCapital = page.getByLabel('Momentum (EMA/RSI) starting capital (INR)', { exact: true });
+  await expect(momentumCapital).toBeVisible();
+  await expect(momentumCapital).toHaveValue('100000');
+  await momentumCapital.fill('111111');
+  await page.getByRole('button', { name: 'Save paper session' }).click();
+  await expect(page.getByText('Paper session settings saved.')).toBeVisible();
+  expect(saved?.strategy).toEqual({
+    enabled: true,
+    strategies: ['opening_range', 'momentum'],
+    max_concurrent_positions: 1,
+    evaluation_mode: 'independent',
+    portfolios: {
+      opening_range: {
+        starting_capital_inr: 120000,
+        max_position_inr: 25000,
+        risk_per_entry_inr: 1000,
+        daily_loss_inr: 2000,
+        max_entries_per_day: 5,
+        max_concurrent_positions: 2,
+      },
+      momentum: {
+        starting_capital_inr: 111111,
+        max_position_inr: 25000,
+        risk_per_entry_inr: 1000,
+        daily_loss_inr: 2000,
+        max_entries_per_day: 5,
+        max_concurrent_positions: 2,
+      },
+    },
+  });
+});

@@ -1,5 +1,51 @@
 # Test results
 
+The [December 29 pre-merge verification](dec-29-pre-merge.md) records the
+463-test backend rerun, 26 Playwright cases, isolated readiness checks and
+the remaining prospective PAPER measurements.
+
+## Phase 5.5 operational verification (December 27, 2026)
+
+| Check | Result |
+| --- | --- |
+| Full backend unittest discovery | **463 tests OK**, 0 failed, 0 skipped (`python -B -m unittest discover -s tests -q`, 226.504 s; wrapper exit 0 at 228.741 s). Ran after the 6 h 15 min soak ended and with no soak/fault process active. |
+| Architecture checks | **4 passed** separately (`python -B -m unittest discover -s tests/architecture -q`, 0.966 s), also included in backend discovery. |
+| One-hour synthetic wall-clock soak | **Completed**, exit 0, `status: complete` (detached external process-tree monitor around `python -B -m scripts.utilities.soak_paper --seconds 3600 --symbols 5 --mode independent --regime failed_breakout`). Internal elapsed 3,600.342 s; monitor elapsed 3,602.079 s; 61 monitor samples / 60 live worker samples; 378 checkpoint commits and research transactions; 6,560 research row changes; 1,740 candle calls; 360 quote batches; injected disconnect 1 + stale 1; 120-synthetic-second interruption with 1 recovery; 0 consecutive feed failures at end; 0 database write failures; 4 fills, 2 closed trades, 0 open positions; all 60 duplicate owner-lease attempts blocked (`OperationalError: database is locked`); all 60 checkpoint and research `quick_check` samples `ok`; peak working set 59,392,000 bytes, 2 threads, 49.719 CPU s internal / 49.406 s tree; SQLite write mean/max 53.243/410.866 ms; report publish mean/max 180.635/811.044 ms; final checkpoint 2,830,336 B, research DB 3,891,200 B; workspace removed. |
+| 6 h 15 min synthetic wall-clock soak | **Completed**, exit 0, `status: complete` (`--seconds 22500 --symbols 5 --mode independent --regime failed_breakout`, detached). Internal elapsed 22,500.196 s; monitor elapsed 22,501.532 s; 376 monitor samples / 375 live worker samples; 378 checkpoint commits and research transactions; 6,560 research row changes; 1,740 candle calls; 360 quote batches; injected disconnect 1 + stale 1; 120-synthetic-second interruption with 1 recovery; 0 consecutive feed failures at end; 0 database write failures; 4 fills, 2 closed trades, 0 open positions; all 375 duplicate owner-lease attempts blocked; all 375 checkpoint and research `quick_check` samples `ok`; peak working set 72,802,304 bytes (~69.4 MiB), 2 threads, 32.156 CPU s internal / 32.594 s tree; SQLite write mean/max 27.209/406.746 ms; report publish mean/max 103.566/1,321.518 ms; final checkpoint 2,830,336 B, research DB 3,891,200 B; workspace removed. Only the pre-existing Starlette/httpx deprecation warning appeared on stderr in both soaks. |
+| Combined synthetic fault campaign | `python -B -m scripts.utilities.fault_campaign_paper --output <temp-json>` **exit 0** with assertions passed. `combined_day`: `complete`; 4 fills; 2 `mis_cutoff` exits; 0 open; 244 attempted/237 accepted batches (97.13% availability, 97.20% coverage); 10 injected fault kinds; 5 provider failures; 7 recoveries; 615 s synthetic interruption; max accepted quote age 0.5 s; 2 rate-limit occurrences; 2 candle HTTP failures; 227 scans; 0 DB write failures; 257 checkpoint commits; checkpoint 1,441,792 B / research 2,011,136 B both `quick_check=ok`; write mean/max 21.409/98.446 ms; publish mean/max 62.381/146.949 ms; 22.194 s. `cutoff_missing`: expected `incomplete`; 2 fills; 0 exits; 2 open; 244 attempted/219 accepted (89.75% availability); 25 consecutive feed failures; 0 recoveries; 1,454 s interruption; 227 scans; 0 DB write failures; 257 checkpoint commits; checkpoint 1,433,600 B / research 1,978,368 B both `quick_check=ok`; write mean/max 15.158/75.740 ms; publish mean/max 44.218/100.109 ms; 15.746 s. No broker calls, real orders, production databases or holdout reads; results written outside the repository. |
+| Standalone soak launcher | `run-paper-soak.cmd --seconds 0 --symbols 5 --mode independent --regime failed_breakout` with `PAPER_PYTHON` set **exited 0**: `status: complete`, synthetic/independent, elapsed 20.996 s, 8 samples, 378 checkpoint commits, 360 quote batches, 4 fills, 2 trades, injected disconnect 1 + stale 1, peak working set 70,647,808 B, research DB 3,895,296 B, checkpoint 2,830,336 B; workspace removed. |
+| Offline readiness probe | `check-paper-readiness.cmd` with `PAPER_PYTHON` **exit 0** (December 27): dependency imports (fastapi, httpx, uvicorn, neo_api_client), dashboard build, config/schedule validation, disposable SQLite, 332.57 GiB free disk and holdout-date guard all `PASS`; 0 standalone watchers; broker/dated master, target report directory and dashboard worker ownership `NOT VERIFIED` (separate live/ownership evidence). |
+| December 28 preflight (offline) | Main checkout `start-paper-full-day.cmd --validate-only` **exit 0** for `2026-12-28`: 14/14 symbols in dated local master, 6.5-second pacing, schedule 09:15/14:30/15:05/15:30; target `output/paper-full-day-2026-12-28` absent; prepared config/launcher/runner blobs match the feature branch. Main is at `a9b6a01` without Phase 5/5.5 changes. Research worktree's full-day launcher fails (missing `.venv`; does not honor `PAPER_PYTHON`) and its `run_paper_full_day.py --validate-only` with external Python fails for missing cached NSE master. No prepared session started. |
+| Scope and safety | Offline synthetic fixtures and disposable SQLite only; no live broker requests, orders, production state or holdout reads. Prepared December 28 config/launcher unchanged; PAPER remains default and `LIVE_AUTO` disabled. Live-market independent PAPER validation, measured 6.5-second broker pacing, full-close verification, launcher startup/worker ownership and contract-note charges remain pending. |
+
+Details are in the [Phase 5.5 performance investigation](phase-5-5-performance.md) and [operational readiness guide](../guides/paper-operational-readiness.md).
+
+## Phase 5 independent verification follow-up (December 26, 2026)
+
+| Check | Result |
+| --- | --- |
+| Full backend unittest discovery | **459 tests OK** (`python -B -m unittest discover -s tests -q`; Ran 459 tests in 408.302s, OK). Adds three focused regressions (stale quote marks after a fully rejected batch, persisted equity history preferred in morning reports, optional checkpoint timestamps absent) on top of the 456-test baseline (262.043s). The host was slower during and after the browser slowdown noted below; no failures or skips. |
+| Architecture checks | **4 passed** separately (`python -B -m unittest discover -s tests/architecture -v`; Ran 4 tests in 4.727s, OK), also included in backend discovery. |
+| Dashboard TypeScript and Vite production build | **Passed** (`npm run build`: `tsc --noEmit && vite build`; 66 modules transformed, Vite 6.4.6, 3.89s; baseline 1.10s). |
+| Playwright with one Edge worker | **26 passed, 0 failed, 0 skipped** (`npx playwright test --workers=1 --reporter=line`, 6.7 min), including the new independent-portfolio setup test, real-backend research integration and process-restart recovery. Earlier baseline: 25 passed in 48.8s with two workers. |
+| Review fixes | Fully rejected quote batches clear stale marks; independent portfolio fields render for every strategy row while submission keeps overrides to checked strategies; morning-report exports prefer persisted `research_equity` history and reconcile exactly with SQLite in the lifecycle test; absent optional checkpoint timestamps decode as unavailable without accepting malformed or naive timestamps. Details and non-blocking observations are in the [Phase 5 review](phase-5-independent-review.md). |
+| Synthetic full-day regimes | **Nine regimes passed** (`uptrend`, `downtrend`, `sideways`, `failed_breakout` with disconnect/stale quote, `volatile`, `illiquid`, `wide_spread`, `cutoff_recovery`, `cutoff_missing`) through the real PAPER controller, synthetic minute bars/quotes and disposable SQLite. |
+| Synthetic resource profile | Module CLI (`python -B -m tests.test_paper_full_day_regimes --symbols N --poll-seconds 30`) completed a synthetic volatile day for 1/5/14/20 symbols: 32.699/65.224/144.769/178.531 s; research DB 1,597,440/3,973,120/9,314,304/12,890,112 bytes; checkpoint 819,200/2,809,856/7,299,072/10,297,344 bytes; peak working set 64,499,712/73,150,464/92,778,496/104,624,128 bytes. Every size: status `complete`, 753 checkpoint commits and research transactions, 2,160 `research_equity` rows, 10 fills, 5 trades, 719 quote batches, no injected faults. |
+| Browser host contention | During the follow-up, isolated mocked tests slowed far beyond baseline (for example `dashboard-management.spec.ts` 2 passed in 29.6s; trace assets/actions took 0.5–2s) and two-worker runs hit 30s timeouts in unrelated mocked specs. A single-worker run passed 25/26; only `paper-recovery.spec.ts` failed its fixed 5s backend readiness poll while Python import alone took ~2.4s. That test-only readiness poll was raised to 30s without changing assertions or product timeouts; the recovery test passed alone (50.1s) and the final full run passed 26/26. |
+| Scope and safety | Offline fixtures only; no broker requests, real orders, production state or holdout reads. `config.paper-full-day.json` and `start-paper-full-day.cmd` remain byte-identical to `main`. PAPER stays default and `LIVE_AUTO` disabled. Live-market independent-mode PAPER validation, long-duration resource behavior and statement-backed actual charges remain pending. |
+
+## Phase 5 dashboard restart and financial audit
+
+Final verification passed 455 backend tests, all 25 Playwright tests with Edge, four standalone architecture checks, TypeScript and the production build. The recovery test used the real dashboard and restarted FastAPI over disposable state. The independent Decimal ledger, research SQLite migration and cross-format export checks ran offline. See the [Phase 5 review](phase-5-independent-review.md#dashboard-and-financial-follow-up).
+
+## Phase 5 PAPER restart verification
+
+Final backend discovery passed 452 tests in 113.237 seconds. The four architecture checks, TypeScript/Vite and 24 Playwright cases passed. The recovery tests covered a worker kill with open independent positions, an interrupted SQLite transaction, a fresh FastAPI lifespan with shared positions and two synthetic market closes. See [Phase 5 findings and outstanding checks](phase-5-independent-review.md).
+
+## Phase 5 independent verification
+
+445 backend tests and 24 Edge/Playwright tests passed. Four architecture checks and the TypeScript/Vite build passed. See the [independent review](phase-5-independent-review.md) for baseline comparison, elapsed times, real-backend evidence and the merge gate.
+
 ## December 24, 2026 · Modular monolith
 
 | Check | Result |
@@ -39,6 +85,20 @@ New and updated regressions are in `tests/test_live_market_data.py`, `tests/test
 | Live verification boundary | Read-only existing journal/cache only; no new real orders, modifications, cancellations or historical requests. PAPER remains default; LIVE_AUTO disabled; all funding and holdout safeguards intact. |
 
 New regression tests are in `tests/test_paper_strategy_bridge.py`. The strategy bridge module (`paper_strategy_bridge.py`) is PAPER-only with no broker imports or order placement functions. All existing safeguards remain intact.
+
+## December 24, 2026 — Strategy research platform (Phase 5)
+
+Implemented on feature branch `feature/strategy-research-platform` (working tree separate from the main checkout). No push or merge to `main`; no production journal, live broker session, credentials or holdout reads. PAPER remains the default and `LIVE_AUTO` is disabled. Existing shared PAPER behavior is preserved; independent mode is opt-in `strategy.evaluation_mode: "independent"`.
+
+| Check | Result |
+|---|---|
+| Full backend unittest discovery | **436 tests OK** (`python -B -m unittest discover -s tests -q`; Ran 436 tests in 149.380s, OK). Includes 58 new tests: `test_independent_portfolios.py` 14, `test_strategy_research_analytics.py` 18, `test_strategy_research_journal.py` 12, `test_strategy_morning_report.py` 10, `test_strategy_research_api.py` 4. No baseline test was skipped or weakened. |
+| Architecture checks | **4 passed** (`tests/architecture`: acyclic backend import graph, strategy signal isolation, PAPER/live/broker-write isolation, legacy entry-point and path identity). |
+| Dashboard TypeScript and Vite production build | **Passed** (`npm run build`: `tsc --noEmit && vite build`; 66 modules transformed). |
+| Playwright browser regressions | **23 passed** (20 baseline + 3 new in `dashboard/e2e/strategy-research.spec.ts`) using `npx playwright test --workers=2` with `E2E_PYTHON` pointing at the main repo venv; run ~1.2 min. `dashboard/playwright.config.ts` sets `workers: 2` after local parallel-worker timeouts at 6 workers. New spec has a 90 s file timeout. |
+| Covered offline | Shared/independent configuration validation and defaults; isolated per-strategy cash/positions/orders/limits/counters/realized losses; same-symbol coexistence; one scan + frozen immutable quote snapshot; missing/unpriced data handled without fabrication; Decimal metric formulas/fees counted once/no double slippage/explicit unavailable metrics; comparison insufficient-evidence ranking withholding and no auto-promotion; SQLite schema/dedupe/update semantics/session filters/export records/restart; exactly 15 report sections in JSON/CSV/HTML, escaping, incomplete banners, estimated-charge disclosures, no recommendations, non-overwriting writes and path sanitization; API auth, validation, error mapping, config save, independent lifecycle, restart persistence, exports/downloads and route inventory; Playwright UI panels, validation/save, filters/explain/export/download/session switch, empty/insufficient states and explicit 503 error states with mocked API responses. |
+| Safety and boundary | New modules import no broker/order path; API reuses `require_dashboard`/`dashboard_json`; no LIVE_AUTO; no real orders; no account pooling; no strategy auto-promotion; no holdout/December 28 config changes; report files use disposable/unique paths and tests use temporary SQLite state. |
+| Not verified / pending | Live-market PAPER session in `evaluation_mode: independent` through a full scan sequence/close; statement-backed actual charges. (The December 26 follow-up closed the real-backend browser-flow gap offline; see the top section.) |
 
 ## December 21, 2026 (later update) — External change reconciliation, reusable capital, coverage Phase A and minute investigation
 
@@ -222,3 +282,6 @@ Five targeted execution tests passed with mocks, including no buy intent or brok
 ## Automated PAPER integration verification
 
 The full backend suite passed 353 tests and the full Playwright suite passed 18 tests. The production dashboard build passed. After adding the unresolved-report safeguard, all 11 strategy session backend tests passed, including the new safeguard regression. Automated tests use synthetic fixtures or mocked market data. Live market-hours verification remains pending.
+## Phase 5.5 research branch
+
+The final complete backend rerun passed 463 tests in 662.825 seconds. The production TypeScript and Vite build passed, as did all four architecture checks and 26 Edge Playwright cases, including the real FastAPI dashboard, export and recovery cases. The crash fixture's follow-up test passed independently after adding an early-exit diagnostic and a 30-second readiness window. The isolated readiness report, deterministic pacing model, timing profiles, exact replay comparison and 900.508-second synthetic soak evidence are recorded in the [Phase 5.5 performance investigation](phase-5-5-performance.md).

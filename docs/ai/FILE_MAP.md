@@ -13,6 +13,7 @@
 | Backtesting | `backend/backtesting/engine.py`, `backend/backtesting/comparison.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |
 | PAPER | `backend/execution/paper/engine.py`, `backend/execution/paper/session.py` | Simulate fills and manage watcher | `PaperEngine`, `PaperSession` |
 | Automated PAPER | `backend/execution/paper/strategy_bridge.py`, `backend/execution/paper/controller.py` | Signal decisions and worker | `DecisionEngine`, `StrategyPaperSessionController` |
+| Strategy research platform | `backend/execution/paper/independent.py`, `backend/execution/paper/independent_session.py`, `backend/analytics/strategy_research.py`, `backend/persistence/research_journal.py`, `backend/persistence/research_schema.py`, `backend/reporting/strategy_morning.py`, `backend/research/models.py`, `backend/research/service.py`, `backend/api/routes/strategy_research.py` | Isolated per-strategy PAPER portfolios, Decimal metrics, research SQLite journal, 15-section reports and read/control API | `INDEPENDENT_PORTFOLIO_DEFAULTS`, `IndependentPaperSession`, `compute_metrics`, `compare_portfolios`, `ResearchJournal`, `build_morning_report`, `ResearchService` |
 | Supervised execution | `backend/execution/live/engine.py`, `backend/api/orders.py` | Revalidate and reconcile approved actions | `SupervisedExecution` |
 | Accounting | `backend/accounting/charges.py` | Charge estimates and statement reconciliation | `estimate_charges`, `record_statement_charges` |
 | Dashboard | `dashboard/src/main.tsx` | UI composition | `App` |
@@ -20,5 +21,13 @@
 | Live journal | `backend/persistence/live_journal.py` | SQLite connect, schema migration, capital and order views | `Journal`, `LIVE_DB` |
 | Funding and policy | `backend/risk/funding.py`, `backend/risk/policy.py` | Cash evidence, limits and MIS risk assessment | `verified_cash`, `Policy`, `mis_risk` |
 | Dashboard features | `dashboard/src/features/` | PAPER, live trading, research and report contracts | `PaperSessionSetup`, `LiveExecutionTest`, `StrategyIntelligence`, `HistoricalData` |
+| Strategy Research UI | `dashboard/src/features/strategy-research/`, `dashboard/e2e/strategy-research.spec.ts` | Eight-panel research dashboard (config, monitor, comparison, analytics, trades/explain, sessions, market-data health) | `StrategyResearch`, `StrategyConfigPanel`, `LiveStrategyMonitor`, `ResearchComparison`, `VisualAnalytics`, `TradeExplorer`, `SessionExplorer`, `MarketDataHealthPanel` |
+| Strategy research tests | `tests/test_independent_portfolios.py`, `tests/test_strategy_research_analytics.py`, `tests/test_strategy_research_journal.py`, `tests/test_strategy_morning_report.py`, `tests/test_strategy_research_api.py` | Offline coverage of independent portfolios, Decimal analytics, persistence, reports and API | `IndependentConfigTests`, `IndependentSessionTests`, `IndependentControllerTests`, `ComputeMetricsTests`, `ComparePortfoliosTests`, `MorningReportBuilderTests`, `StrategyResearchApiTests` |
 | Offline utilities | `scripts/diagnostics/trace_historical_candles.py`, `scripts/utilities/overnight_demo.py` | Trace supplied candles and replay a synthetic demo | `main` |
+| PAPER operational utilities | `scripts/utilities/check_paper_readiness.py`, `scripts/utilities/soak_paper.py`, `scripts/utilities/simulate_paper_pacing.py`, `scripts/utilities/fault_campaign_paper.py` | Offline readiness probe, wall-clock synthetic soak, deterministic pacing model and combined synthetic fault campaign | `main`, `run_scenario`, `validate_result` |
 | Dependency regression | `tests/architecture/test_boundaries.py` | Imports and path compatibility | `ArchitectureTests` |
+| Real research browser regression | `dashboard/e2e/strategy-research-integration.spec.ts` | Compare synthetic controller-derived SQLite evidence with actual API and exports | `research_replay.py` fixture |
+
+| PAPER checkpoint recovery | `backend/execution/paper/checkpoint.py`, `tests/test_paper_checkpoint.py` | Durable books, risk counters, process ownership and restart | `PaperCheckpoint`, `save_books`, `restore_books` |
+
+| Dashboard crash recovery | `dashboard/e2e/paper-recovery.spec.ts`, `dashboard/e2e/fixtures/recovery_backend.py` | Browser start, real backend process kill, restart and finance display verification | `launch`, `run` |
