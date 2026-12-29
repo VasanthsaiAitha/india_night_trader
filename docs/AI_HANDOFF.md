@@ -10,6 +10,8 @@ The Linux CI failure on `aef390a` changed the established pacing status response
 
 Strategy Research merged into `main` at `eff3db9`. The [December 29 closeout and merge record](testing/dec-29-pre-merge.md#december-29-closeout-and-merge) records the unresolved quote, cutoff and pacing findings. PAPER remains the default and LIVE_AUTO remains disabled.
 
+A later workflow saw a transient 503 on the first research status read immediately after PAPER start. The controller now initializes the configured journal schema before starting the worker. The Windows controller, API and independent portfolio group passed 41 tests, including a regression that pauses the worker and reads the initialized journal.
+
 ## Phase 6.3 news monitoring
 
 Phase 6.3 development is complete and offline-verified. It adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. Live automated provider permissions remain pending. See the [integration verification](testing/news-phase63-verification.md#strategy-research-and-news-intelligence-integration).

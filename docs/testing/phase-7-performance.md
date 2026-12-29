@@ -56,3 +56,5 @@ The five-symbol missing-cutoff fault case exercised 257 checkpoint commits, reta
 | Architecture and build | Six architecture checks and the Windows TypeScript and Vite build passed. |
 | Deterministic fault campaign | Both scenarios passed. The recoverable scenario closed both positions and the missing-cutoff scenario preserved both positions without simulated exits. |
 | Corrected feature CI at `aede332` | 593 backend tests ran in 146.016 s with 3 skips. TypeScript, the production build and 30 Chromium browser tests passed. [GitHub Actions](https://github.com/VasanthsaiAitha/india_night_trader/actions/runs/52593553003) |
+
+The head-workflow retry followed a transient HTTP 503 in the first research status read after starting PAPER. After moving journal schema initialization ahead of worker startup, the Windows controller, research API and independent portfolio group passed 41 tests. The new regression held the worker before its first report and verified a read-only query against the initialized schema.

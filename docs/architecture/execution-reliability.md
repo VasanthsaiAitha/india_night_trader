@@ -19,3 +19,5 @@ A shadow candle builder accepts only verified trade updates with sufficient cumu
 | 6.485 s minimum across 3,411 intervals | The old pacer called sleep once and sampled immediately afterwards without rechecking the monotonic deadline. An early wake could admit a request below 6.5 s. The local Python runtime also reports 15.625 ms resolution for GetTickCount64 and 100 ns for its monotonic QueryPerformanceCounter timer. The coarse clock and one-shot wait are concrete failure modes. The summary alone cannot establish the exact cause of the archived sample. |
 
 The closeout recorded zero database write failures. Inline reporting and checkpoint I/O can contribute latency, but the available evidence does not quantify their contribution. The timing defects do not establish why the PAPER trades lost money. See the [December 29 closeout](../testing/dec-29-pre-merge.md#december-29-closeout-and-merge).
+
+The PAPER controller initializes the configured research journal before launching its worker so the first dashboard status read can query the schema before the first persisted report. Journal initialization errors are counted in System Health.

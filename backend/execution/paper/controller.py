@@ -595,6 +595,14 @@ class StrategyPaperSessionController:
         self._last_evaluation_at = None
         self._research_write_failures = 0
         self._research_write_failed = False
+        if self.research_journal is not None:
+            try:
+                # The status endpoint can read the journal as soon as start returns.
+                self.research_journal.ensure_schema()
+            except (OSError, sqlite3.Error) as exc:
+                self._research_write_failures += 1
+                self._research_write_failed = True
+                log.warning("PAPER research journal initialization failed (%s)", type(exc).__name__)
         self._reset_feed_health()
         self._live_symbol_evidence = {}
         self._strategy_observations = {}

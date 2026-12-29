@@ -617,6 +617,28 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.close()
             self.assertEqual(controller.status()["state"], "stopped")
 
+    def test_journal_schema_is_readable_before_the_worker_publishes(self):
+        from threading import Event
+
+        from backend.persistence.research_journal import ResearchJournal
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            controller = self.make_controller(root, strategy_config(), clock=clock, cache=FakeCache())
+            journal = ResearchJournal(root / "research.sqlite3")
+            controller.research_journal = journal
+            release_worker = Event()
+            with patch.object(controller, "_run", lambda: release_worker.wait(5)):
+                try:
+                    controller.start()
+                    self.assertTrue(journal.path.is_file())
+                    with journal.connect(read_only=True) as connection:
+                        self.assertEqual(connection.execute("SELECT count(*) FROM research_sessions").fetchone()[0], 0)
+                finally:
+                    release_worker.set()
+                    controller.close()
+
     def test_background_candle_scan_cannot_hold_open_position_exit(self):
         from threading import Event
 

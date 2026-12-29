@@ -75,3 +75,5 @@ The strategy controller stores a single versioned checkpoint transaction in `str
 ### Planned PAPER risk evidence
 
 The research writer migrates older `research_trades` tables by adding nullable `planned_risk_paise`. It stores the original fee-inclusive position risk recorded by the PAPER entry check. Older records remain readable with unavailable risk evidence. Trade identity and fill deduplication stay unchanged. Open and closed risk evidence is optional in the version-one PAPER checkpoint so earlier checkpoints remain readable.
+
+At PAPER startup, the controller initializes the configured research journal before launching the worker. The first status request can read an empty initialized journal while the first report is pending. Initialization errors still reach the existing health counters.
