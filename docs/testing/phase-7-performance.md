@@ -11,6 +11,24 @@ Run from the feature worktree with `python -B -m scripts.utilities.benchmark_exe
 | 50 | 331.5 | 13.0 | 0.2890 | 0 | 0.938 | 4.137 | 23.7 |
 | 100 | 656.5 | 13.0 | 0.1500 | 0 | 2.000 | 6.564 | 24.7 |
 
-The serial model applies one 6.5 s slot per symbol plus one quote slot. The interleaved model illustrates one candle and one quote request per two slots. It is neither a runtime observation nor a guaranteed bound. A slow network call or SQLite/reporting contention can produce a larger gap. There is no end-to-end comparative CPU, memory, SQLite-write or scheduler-delay measurement.
+The serial model applies one 6.5 s slot per symbol plus one quote slot. The interleaved model illustrates one candle and one quote request per two slots. It is neither a runtime observation nor a guaranteed bound. A slow network call or SQLite/reporting contention can produce a larger gap. End-to-end comparative CPU, memory, SQLite-write and scheduler-delay measurements remain open.
 
 The cache stage alone met the 100 ms 14-symbol target. The virtual one-second input cadence establishes fixture coverage only. The under-two-second streaming observation target and no-late-exit target still require end-to-end validation.
+
+## Measured scheduler comparison with mocked REST
+
+Run `python -B -m scripts.utilities.benchmark_execution_reliability --rest`. The same fixed quote payloads and three scans per cohort exercise the serial and interleaved scheduling policies through the hardened adapter. The mock uses a 6.5 ms request interval and a 1 ms transport sleep. These are scaled offline measurements on the Intel Core 7 150U host with 15.7 GiB available to Windows.
+
+| Symbols | Serial max gap (ms) | Interleaved max gap (ms) | Interleaved min actual transport spacing (ms) | CPU serial / interleaved (s) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 22.069 | 22.316 | 8.543 | 0.000 / 0.016 |
+| 5 | 87.071 | 23.384 | 8.303 | 0.031 / 0.078 |
+| 14 | 166.711 | 23.090 | 8.123 | 0.031 / 0.172 |
+| 25 | 277.892 | 23.407 | 8.339 | 0.047 / 0.266 |
+| 50 | 522.825 | 26.646 | 8.272 | 0.172 / 0.703 |
+| 100 | 1048.979 | 36.668 | 7.883 | 0.203 / 1.984 |
+
+The interleaved 14-symbol fixture sampled 44 quote batches against four in the serial schedule. Its greater dispatch and processing work increased CPU use. None of these twelve scaled trials had a transport start below 6.5 ms. An earlier trial with the coarse Windows clock reported 15 ms at the gate while one interleaved mock transport interval measured 2.138 ms. The hardened gate now uses a high-resolution clock and reserves spacing from the previous transport completion.
+
+The full-day deterministic fault campaign retains its synchronous virtual-clock scheduler and existing assertion thresholds. Dedicated controller tests exercise the background scan and deadline buffer. The dashboard poll wake metric measures sleep overshoot. Network and inline database or reporting delays are tracked separately or require measurement in supervised validation.
+A separate three-request concurrency probe using the default 6.5 s setting measured mock transport starts 6.513047 s and 6.511955 s apart.

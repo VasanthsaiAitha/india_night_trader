@@ -33,12 +33,12 @@ import hashlib
 import json
 import logging
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, RLock, Thread
-from time import monotonic, process_time
-from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter, process_time
 from typing import Mapping, Optional, Sequence
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
@@ -311,6 +311,7 @@ class StrategyPaperSessionController:
         self._max_accepted_quote_gap = None
         self._last_quote_monotonic = None
         self._quote_processing_ms = None
+        self._max_poll_wake_delay_ms = None
         self._positions_awaiting_quotes = []
         self._max_first_quote_candle_age = None
         self._last_sampled_scan = 0
@@ -320,7 +321,7 @@ class StrategyPaperSessionController:
         self._process_sample = None
 
     def _sample_process_health(self, *, final=False):
-        wall, cpu = monotonic(), process_time()
+        wall, cpu = perf_counter(), process_time()
         previous = self._process_sample
         if previous and wall - previous[0] < 30 and not final:
             return
@@ -348,7 +349,7 @@ class StrategyPaperSessionController:
                 self._record_feed_health_event(now, "WARNING", "A requested batch yielded no accepted quotes.")
             return
         self._quote_batches_accepted += 1
-        received = monotonic()
+        received = perf_counter()
         if self._last_quote_monotonic is not None:
             gap = received - self._last_quote_monotonic
             self._max_accepted_quote_gap = max(self._max_accepted_quote_gap or 0, gap)
@@ -493,6 +494,7 @@ class StrategyPaperSessionController:
             if callable(getattr(self._live_provider, "request_spacing", None)) else {},
             "maximum_quote_gap_seconds": self._max_accepted_quote_gap,
             "quote_processing_ms": self._quote_processing_ms,
+            "max_poll_wake_delay_ms": self._max_poll_wake_delay_ms,
             "positions_awaiting_quotes": list(self._positions_awaiting_quotes),
             "recent_feed_events": list(self._recent_feed_events),
             "process": dict(self._process_health),
@@ -1591,7 +1593,8 @@ class StrategyPaperSessionController:
                     max_quote_age_seconds=int(config["max_quote_age_seconds"]),
                     entry_start=max(open_time, ENTRY_WINDOW_START),
                     entry_end=min(entries_until, ENTRY_WINDOW_END),
-                    exit_after=execution_exit.time(),
+                    exit_after=exit_deadline.time(),
+                    advance_exit_start=execution_exit.time() if execution_exit < exit_deadline else None,
                     close_time=close_time,
                 )
             else:
@@ -1612,7 +1615,8 @@ class StrategyPaperSessionController:
                     max_quote_age_seconds=int(config["max_quote_age_seconds"]),
                     entry_start=max(open_time, ENTRY_WINDOW_START),
                     entry_end=min(entries_until, ENTRY_WINDOW_END),
-                    exit_after=execution_exit.time(),
+                    exit_after=exit_deadline.time(),
+                    advance_exit_start=execution_exit.time() if execution_exit < exit_deadline else None,
                     close_time=close_time,
                     signal_mode=strategy_cfg["signal_mode"],
                     live_candles=live_candles,
@@ -1787,7 +1791,7 @@ class StrategyPaperSessionController:
                             self._last_at, last_health,
                         )
                     else:
-                        processing_started = monotonic()
+                        processing_started = perf_counter()
                         valid, reasons, snapshot_errors = validate_quote_snapshot(
                             raw_quotes, needed, now,
                             max_quote_age_seconds=int(config["max_quote_age_seconds"]),
@@ -1836,7 +1840,7 @@ class StrategyPaperSessionController:
                         self._positions_awaiting_quotes = [
                             symbol for symbol in session.open_symbols() if symbol not in fresh_symbols
                         ]
-                        self._quote_processing_ms = (monotonic() - processing_started) * 1000
+                        self._quote_processing_ms = (perf_counter() - processing_started) * 1000
                         rejected_text = ""
                         if reasons:
                             rejected_text = "; rejected " + ", ".join(
@@ -1849,7 +1853,7 @@ class StrategyPaperSessionController:
                             f"{today.isoformat()}{rejected_text}."
                         )
                         self._last_health = last_health
-                        report_at = monotonic()
+                        report_at = perf_counter()
                         if (
                             not stream_started or result["fills"] or last_stream_report is None
                             or report_at - last_stream_report >= self.poll_seconds
@@ -1891,11 +1895,15 @@ class StrategyPaperSessionController:
                     wait_seconds = max(wait_seconds, provider.minimum_request_interval + 0.25)
                 if background_scans and now < execution_exit:
                     wait_seconds = min(wait_seconds, max(0, (execution_exit - self._now()).total_seconds()))
+                wake_due = perf_counter() + wait_seconds
                 if stream_started and needed and not self._stream_fallback:
                     self.market_stream.changed.wait(wait_seconds)
                     self.market_stream.changed.clear()
                 else:
                     self.stop_event.wait(wait_seconds)
+                wake_delay = (perf_counter() - wake_due) * 1000
+                if wake_delay >= 0:
+                    self._max_poll_wake_delay_ms = max(self._max_poll_wake_delay_ms or 0, wake_delay)
 
             if reached_close:
                 close_dt = datetime.combine(today, close_time, IST)

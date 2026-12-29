@@ -41,6 +41,24 @@ class ExecutionReliabilityTests(unittest.TestCase):
             self.assertGreaterEqual(current, 6.5)
         self.assertGreaterEqual(provider.request_spacing()["minimum_request_interval_seconds"], 6.5)
 
+    def test_spacing_remains_safe_under_preemption_before_transport(self):
+        current = 0.0
+
+        def clock():
+            return current
+
+        def sleep_for(seconds):
+            nonlocal current
+            current += seconds
+
+        provider = KotakReadOnlyMarketData(monotonic=clock, sleep=sleep_for)
+        with provider._request_slot():
+            current += 1.0
+            first_transport_start = current
+            current += 0.25
+        with provider._request_slot(quote=True):
+            self.assertGreaterEqual(current - first_transport_start, 6.5)
+
     def test_waiting_quote_precedes_next_candle(self):
         provider = KotakReadOnlyMarketData(min_request_interval=0)
         order = []

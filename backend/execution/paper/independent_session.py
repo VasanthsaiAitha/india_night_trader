@@ -83,6 +83,7 @@ class IndependentPaperSession:
         entry_start: time = ENTRY_WINDOW_START,
         entry_end: time = ENTRY_WINDOW_END,
         exit_after: time = MIS_BROKER_CUTOFF,
+        advance_exit_start: Optional[time] = None,
         close_time: time = SESSION_CLOSE,
     ):
         self.as_of = as_of or date.today()
@@ -120,6 +121,7 @@ class IndependentPaperSession:
                 entry_start=entry_start,
                 entry_end=entry_end,
                 exit_after=exit_after,
+                advance_exit_start=advance_exit_start,
                 close_time=close_time,
                 session_date=self.session_date,
             )

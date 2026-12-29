@@ -167,6 +167,9 @@ def run_scenario(root, scenario):
         path, root / "quotes.json", root / "session", clock=clock, profile=True,
         poll_seconds=60, instruments=instruments, live_market_data=provider,
         research_journal=journal, wall_seconds=0,
+        # This virtual-clock campaign advances on synchronous work and waits.
+        # Real worker interleaving and the advance buffer have separate tests.
+        background_live_scans=False,
     )
     start = perf_counter()
     controller.start()

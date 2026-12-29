@@ -173,6 +173,9 @@ function SystemHealth({ health }: { health: NonNullable<ResearchStatus['system_h
       <Metric label="Maximum accepted quote gap">{seconds(health.maximum_quote_gap_seconds)}</Metric>
       <Metric label="Latest quote processing">{health.quote_processing_ms == null
         ? 'Unavailable' : `${health.quote_processing_ms.toFixed(2)} ms`}</Metric>
+      <Metric label="Maximum poll wake delay">{health.max_poll_wake_delay_ms == null
+        ? 'Unavailable' : `${health.max_poll_wake_delay_ms.toFixed(2)} ms`}</Metric>
+      <Metric label="REST requests started">{health.rate_limit?.requests_started ?? 'Unavailable'}</Metric>
       <Metric label="REST intervals measured">{health.rest_spacing?.request_intervals_measured ?? 'Unavailable'}</Metric>
       <Metric label="Minimum REST spacing">{seconds(health.rest_spacing?.minimum_request_interval_seconds)}</Metric>
       <Metric label="Rate-limit events">{health.rate_limit?.rate_limit_occurrences ?? 'Unavailable'}</Metric>

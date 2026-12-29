@@ -469,6 +469,17 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
     system_health: {
       status: 'RECOVERING',
       message: 'The feed resumed.',
+      market_data_source: 'kotak_sfeed_depth_and_rest',
+      stream: {
+        state: 'connected',
+        subscribed: ['RELIANCE-EQ'],
+        reconnects: 1,
+        quote_age_by_symbol: { 'RELIANCE-EQ': 0.981 },
+        quote_interval_percentiles: { p50: 1.125, p95: 1.543, p99: 1.713 },
+      },
+      rest_fallback_active: true,
+      rest_spacing: { request_intervals_measured: 19, minimum_request_interval_seconds: 6.5 },
+      positions_awaiting_quotes: ['HDFCBANK-EQ'],
       portfolios: ['opening_range', 'momentum', 'vwap'],
       worker_active: true,
       sqlite_status: 'AVAILABLE',
@@ -1051,7 +1062,14 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
   );
 
   // 4. Visual analytics: SVG equity curve, net P&L bars, explicit unavailable metrics.
-  await expect(page.getByRole('region', { name: 'System Health' })).toContainText('RECOVERING');
+  const systemHealth = page.getByRole('region', { name: 'System Health' });
+  await expect(systemHealth).toContainText('RECOVERING');
+  await expect(systemHealth).toContainText('kotak_sfeed_depth_and_rest');
+  await expect(systemHealth).toContainText('HDFCBANK-EQ');
+  await expect(systemHealth).toContainText('6.500 s');
+  await expect(systemHealth).toContainText('1.543 s');
+  await systemHealth.getByText('Streaming quote ages by symbol').click();
+  await expect(systemHealth.getByText('0.981 s')).toBeVisible();
   const equityChart = page.getByRole('img', { name: 'Equity curve chart for each PAPER strategy portfolio' });
   await expect(equityChart.getByText('10:00 IST')).toBeVisible();
   await expect(equityChart.getByText('10:31 IST')).toBeVisible();

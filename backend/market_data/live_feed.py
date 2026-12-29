@@ -17,10 +17,10 @@ import logging
 import os
 import time
 from contextlib import contextmanager
-from email.utils import parsedate_to_datetime
-from threading import Condition
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from threading import Condition
 from typing import Callable, Mapping, Optional, Sequence
 
 import httpx
@@ -61,7 +61,7 @@ class KotakReadOnlyMarketData:
         min_request_interval: float = 6.5,
         cooldown_seconds: float = 60.0,
         sleep: Callable[[float], None] = time.sleep,
-        monotonic: Callable[[], float] = time.monotonic,
+        monotonic: Callable[[], float] = time.perf_counter,
     ):
         self._consumer_key = consumer_key
         self._http_get = http_get
@@ -72,6 +72,7 @@ class KotakReadOnlyMarketData:
         self._sleep = sleep
         self._monotonic = monotonic
         self._last_request_at: Optional[float] = None
+        self._last_transport_finished: Optional[float] = None
         self._request_intervals = 0
         self._min_observed_interval = None
         self._max_observed_interval = None
@@ -115,14 +116,16 @@ class KotakReadOnlyMarketData:
                             f"Kotak read-only live data cooldown active ({remaining:.0f}s remaining)."
                         )
                     wait = 0.0
-                    if self._last_request_at is not None:
-                        interval = now - self._last_request_at
-                        wait = self._min_request_interval - interval
+                    if self._last_transport_finished is not None:
+                        # Completion is a conservative bound on the previous actual
+                        # transport start, even if its caller was descheduled.
+                        elapsed = now - self._last_transport_finished
+                        wait = self._min_request_interval - elapsed
                     if wait <= 0:
                         self._record_request_start(now)
                         self._in_flight = True
                         break
-                self._sleep(wait)
+                self._sleep(max(wait, 0.000001))
         finally:
             with self._transport:
                 self._quote_waiters -= int(quote)
@@ -131,6 +134,7 @@ class KotakReadOnlyMarketData:
             yield
         finally:
             with self._transport:
+                self._last_transport_finished = self._monotonic()
                 self._in_flight = False
                 self._transport.notify_all()
 
@@ -156,6 +160,7 @@ class KotakReadOnlyMarketData:
         return {
             "cooldown_seconds_remaining": max(0, self._cooldown_until - self._monotonic()),
             "rate_limit_occurrences": self._rate_limit_count,
+            "requests_started": self._request_intervals + int(self._last_request_at is not None),
             "candle_http_failures": self._candle_http_failures,
         }
 

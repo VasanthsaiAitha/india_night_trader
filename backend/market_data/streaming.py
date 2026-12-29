@@ -7,7 +7,7 @@ import random
 from collections import deque
 from datetime import datetime, timezone
 from threading import Event, Lock, Thread
-from time import monotonic
+from time import perf_counter
 
 from backend.core.money import paise
 
@@ -17,7 +17,7 @@ UTC = timezone.utc
 
 
 class QuoteCache:
-    def __init__(self, symbols, max_age, *, now=lambda: datetime.now(UTC), clock=monotonic):
+    def __init__(self, symbols, max_age, *, now=lambda: datetime.now(UTC), clock=perf_counter):
         self.symbols = frozenset(symbols)
         self.max_age = max_age
         self.now = now
@@ -176,7 +176,7 @@ class KotakStream:
                 await asyncio.to_thread(self.stop_event.wait, delay)
 
     async def _read_messages(self, ws, generation):
-        last_usable = monotonic()
+        last_usable = perf_counter()
         pending = asyncio.create_task(anext(ws))
         try:
             while not self.stop_event.is_set():
@@ -184,10 +184,10 @@ class KotakStream:
                 if done:
                     update = self._normalize(pending.result())
                     if update is not None and self.cache.publish(update, generation):
-                        last_usable = monotonic()
+                        last_usable = perf_counter()
                         self.changed.set()
                     pending = asyncio.create_task(anext(ws))
-                if monotonic() - last_usable >= self.silence_seconds:
+                if perf_counter() - last_usable >= self.silence_seconds:
                     raise TimeoutError("No fresh executable market data from SFeed")
         finally:
             pending.cancel()

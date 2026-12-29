@@ -113,6 +113,7 @@ export type ResearchStatus = {
     market_data_source?: string | null;
     maximum_quote_gap_seconds?: number | null;
     quote_processing_ms?: number | null;
+    max_poll_wake_delay_ms?: number | null;
     positions_awaiting_quotes?: string[];
     rest_fallback_active?: boolean;
     rest_spacing?: { request_intervals_measured?: number; minimum_request_interval_seconds?: number | null };
@@ -124,7 +125,7 @@ export type ResearchStatus = {
       quote_interval_percentiles: Record<string, number | null>;
       maximum_quote_gap_seconds?: number | null;
     } | null;
-    rate_limit?: { cooldown_seconds_remaining?: number; rate_limit_occurrences?: number };
+    rate_limit?: { cooldown_seconds_remaining?: number; rate_limit_occurrences?: number; requests_started?: number };
     feed_recoveries?: number;
     recent_feed_events?: { at: string; level: string; message: string }[];
     process?: { cpu_percent?: number | null; memory_bytes?: number | null; peak_memory_bytes?: number | null };

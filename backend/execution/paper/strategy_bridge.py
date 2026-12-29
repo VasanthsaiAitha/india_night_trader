@@ -1022,6 +1022,7 @@ class DecisionEngine:
         entry_start: time = ENTRY_WINDOW_START,
         entry_end: time = ENTRY_WINDOW_END,
         exit_after: time = MIS_BROKER_CUTOFF,
+        advance_exit_start: Optional[time] = None,
         close_time: time = SESSION_CLOSE,
         session_date: Optional[date] = None,
     ):
@@ -1043,6 +1044,7 @@ class DecisionEngine:
         self.entry_start = entry_start
         self.entry_end = min(entry_end, MIS_ENTRY_END)
         self.exit_after = min(exit_after, MIS_BROKER_CUTOFF)
+        self.advance_exit_start = min(self.exit_after, advance_exit_start) if advance_exit_start else None
         self.close_time = close_time
         self.session_date = session_date or getattr(signal_feed, "as_of", None)
 
@@ -1530,6 +1532,9 @@ class DecisionEngine:
                 elif now_time >= self.exit_after:
                     exit_reason = "session_exit"
                     reason = f"Scheduled intraday exit at {self.exit_after}."
+                elif self.advance_exit_start is not None and now_time >= self.advance_exit_start:
+                    exit_reason = "mis_cutoff" if self.exit_after == MIS_BROKER_CUTOFF else "session_exit"
+                    reason = f"Advance exit buffer before the scheduled {self.exit_after} IST deadline."
                 elif now_time >= self.close_time:
                     exit_reason = "session_close"
                     reason = f"Session close reached at {self.close_time}."
