@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--credential-file", type=Path, default=ROOT / ".env")
     parser.add_argument("--check-feed", action="store_true")
     parser.add_argument("--baseline-report", type=Path)
+    parser.add_argument("--exit-buffer-seconds", type=int, choices=range(121), metavar="0..120", default=30)
     args = parser.parse_args()
     config = validate_config(json.loads(args.config.read_bytes()))
     strategy = validate_strategy_config(config["strategy"])
@@ -134,6 +135,7 @@ def main():
     controller = StrategyPaperSessionController(
         args.config, output / "unused-quotes.jsonl", output,
         live_market_data=provider, instruments=instruments, research_journal=journal,
+        exit_buffer_seconds=args.exit_buffer_seconds,
     )
     controller.start()
     logger.info("Controller started. PID=%s config=%s output=%s symbols=%s",

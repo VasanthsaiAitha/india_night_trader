@@ -38,6 +38,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event, RLock, Thread
 from time import monotonic, process_time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Mapping, Optional, Sequence
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
@@ -47,8 +48,10 @@ from backend.market_data.live_feed import (
     LIVE_MINUTE_SOURCE,
     LIVE_QUOTE_SOURCE,
     KotakReadOnlyMarketData,
+    LiveMarketDataError,
 )
 from backend.market_data.cache import HistoricalCache, SESSION_CLOSE
+from backend.market_data.quote_sources import PaperQuoteSource, SyntheticPaperQuotes
 from backend.core.file_io import atomic_write, canonical
 from backend.core.paths import ROOT
 from backend.execution.paper.checkpoint import PaperCheckpoint, restore_books, save_books
@@ -179,6 +182,10 @@ class StrategyPaperSessionController:
         poll_seconds: float = 5.0,
         live_scan_seconds: float = 60.0,
         research_journal=None,
+        background_live_scans: Optional[bool] = None,
+        exit_buffer_seconds: int = 30,
+        market_stream=None,
+        offline_quotes: Optional[PaperQuoteSource] = None,
     ):
         self.config = Path(config)
         self.feed = Path(feed)
@@ -204,6 +211,13 @@ class StrategyPaperSessionController:
         self.browser_config = browser_config
         self.broker_quotes = broker_quotes
         self.live_market_data = live_market_data
+        self.market_stream = market_stream
+        self.offline_quotes = offline_quotes
+        self._stream_fallback = False
+        self.background_live_scans = background_live_scans
+        self.exit_buffer_seconds = int(exit_buffer_seconds)
+        if not 0 <= self.exit_buffer_seconds <= 120:
+            raise ValueError("Exit buffer must be between 0 and 120 seconds.")
         self.cache_factory = cache_factory or HistoricalCache
         self.instruments = dict(instruments) if instruments is not None else None
         self.now_fn = now_fn
@@ -295,6 +309,9 @@ class StrategyPaperSessionController:
         self._interruption_seconds = 0.0
         self._max_accepted_quote_age = None
         self._max_accepted_quote_gap = None
+        self._last_quote_monotonic = None
+        self._quote_processing_ms = None
+        self._positions_awaiting_quotes = []
         self._max_first_quote_candle_age = None
         self._last_sampled_scan = 0
         self._scan_count = 0
@@ -331,9 +348,11 @@ class StrategyPaperSessionController:
                 self._record_feed_health_event(now, "WARNING", "A requested batch yielded no accepted quotes.")
             return
         self._quote_batches_accepted += 1
-        if self._quote_batches_accepted > 1 and self._last_quote_ok_at:
-            gap = (now - datetime.fromisoformat(self._last_quote_ok_at)).total_seconds()
+        received = monotonic()
+        if self._last_quote_monotonic is not None:
+            gap = received - self._last_quote_monotonic
             self._max_accepted_quote_gap = max(self._max_accepted_quote_gap or 0, gap)
+        self._last_quote_monotonic = received
         if self._scan_count > self._last_sampled_scan:
             self._last_sampled_scan = self._scan_count
             for item in (self._scan or {}).get("candidates", []):
@@ -467,6 +486,14 @@ class StrategyPaperSessionController:
             "feed_recoveries": self._feed_recoveries,
             "consecutive_feed_failures": self._consecutive_feed_failures,
             "rate_limit": pacing,
+            "market_data_source": self._quote_source,
+            "stream": self.market_stream.health() if self.market_stream is not None else None,
+            "rest_fallback_active": self._stream_fallback,
+            "rest_spacing": self._live_provider.request_spacing()
+            if callable(getattr(self._live_provider, "request_spacing", None)) else {},
+            "maximum_quote_gap_seconds": self._max_accepted_quote_gap,
+            "quote_processing_ms": self._quote_processing_ms,
+            "positions_awaiting_quotes": list(self._positions_awaiting_quotes),
             "recent_feed_events": list(self._recent_feed_events),
             "process": dict(self._process_health),
         }
@@ -1415,11 +1442,16 @@ class StrategyPaperSessionController:
 
     def _fetch_quotes(self, symbols: Sequence[str], config: dict, now: datetime):
         label = config.get("data_label")
-        at = now.astimezone(UTC).isoformat()
         live_mode = self._signal_mode == "live"
         if label == "synthetic":
             self._quote_source = "synthetic_paper_rules"
-            quotes = []
+            if self.offline_quotes is not None:
+                self._quote_source = "recorded_paper_quotes"
+                try:
+                    return self.offline_quotes.quotes(symbols, self._instruments), None
+                except (TypeError, KeyError, ValueError) as exc:
+                    return [], f"Invalid offline quote batch ({type(exc).__name__})."
+            prices = {}
             rules = config.get("rules") or {}
             candidate_prices = {
                 candidate.get("symbol"): candidate.get("price_paise")
@@ -1439,17 +1471,18 @@ class StrategyPaperSessionController:
                         ask = candidate_price
                 if ask is None:
                     continue
-                bid = max(1, ask - 1)
-                quotes.append({
-                    "symbol": symbol,
-                    "timestamp": at,
-                    "bid": f"{bid / 100:.2f}",
-                    "ask": f"{ask / 100:.2f}",
-                    "bid_size": 100,
-                    "ask_size": 100,
-                })
-            return quotes, None
+                prices[symbol] = ask
+            return SyntheticPaperQuotes(prices, lambda: now).quotes(symbols, self._instruments), None
         if live_mode:
+            streamed = []
+            if self.market_stream is not None:
+                streamed = self.market_stream.quotes(symbols, self._instruments)
+                available = {row["symbol"] for row in streamed}
+                symbols = [symbol for symbol in symbols if symbol not in available]
+                self._stream_fallback = bool(symbols)
+                if not symbols:
+                    self._quote_source = "kotak_sfeed_depth"
+                    return streamed, None
             provider = self._live_provider or self.live_market_data
             if provider is None:
                 self._quote_source = "unset"
@@ -1458,10 +1491,16 @@ class StrategyPaperSessionController:
             try:
                 raw = provider.quotes(tuple(symbols), self._instruments)
             except Exception as exc:
+                if streamed:
+                    self._quote_source = "kotak_sfeed_depth"
+                    return self.market_stream.cache.snapshot([row["symbol"] for row in streamed]), None
                 return [], f"{type(exc).__name__}: {exc}"[:300]
             if not isinstance(raw, list):
                 return [], "Live read-only quote provider returned malformed quotes."
-            return raw, None
+            if streamed:
+                self._quote_source = "kotak_sfeed_depth_and_rest"
+                streamed = self.market_stream.cache.snapshot([row["symbol"] for row in streamed])
+            return [*streamed, *raw], None
         if self.broker_quotes is None:
             self._quote_source = "unset"
             return [], "Kotak quote provider is not configured."
@@ -1494,6 +1533,12 @@ class StrategyPaperSessionController:
         quote_needed_ever = False
         last_quote_ok_at = None
         last_live_scan_at = None
+        scan_worker = None
+        pending_scan = None
+        scan_stop = Event()
+        stream_started = False
+        last_stream_report = None
+        scan_deadline = exit_deadline - timedelta(minutes=3)
         last_scan_health = None
         last_health = self._last_health
         try:
@@ -1503,6 +1548,24 @@ class StrategyPaperSessionController:
             if live_mode:
                 provider = self.live_market_data or KotakReadOnlyMarketData()
                 self._live_provider = provider
+            background_scans = live_mode and (
+                self.background_live_scans if self.background_live_scans is not None
+                else isinstance(provider, KotakReadOnlyMarketData)
+            )
+            execution_exit = exit_deadline
+            live_candles = provider.minute_candles if provider is not None else None
+            if background_scans:
+                execution_exit = max(
+                    datetime.combine(today, entries_until, IST),
+                    exit_deadline - timedelta(seconds=self.exit_buffer_seconds),
+                )
+
+                def live_candles(symbol, token, trade_date):
+                    if scan_stop.is_set() or self.stop_event.is_set() or self._now() >= scan_deadline:
+                        raise LiveMarketDataError("Candle scan paused for shutdown or cutoff.")
+                    return provider.minute_candles(symbol, token, trade_date)
+
+                scan_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paper-candles")
             instruments, scan_error = self._load_instruments(signal_date, live=live_mode)
             self._instruments = dict(instruments)
             # A later instrument universe must never be applied to a historical
@@ -1521,14 +1584,14 @@ class StrategyPaperSessionController:
                     strategies=strategy_cfg["strategies"],
                     max_candidates=MAX_SESSION_CANDIDATES,
                     signal_mode=strategy_cfg["signal_mode"],
-                    live_candles=provider.minute_candles if provider is not None else None,
+                    live_candles=live_candles,
                     live_symbols=strategy_cfg.get("live_symbols") or [],
                     portfolio_settings=portfolio_settings,
                     slippage_bps=int(config["slippage_bps"]),
                     max_quote_age_seconds=int(config["max_quote_age_seconds"]),
                     entry_start=max(open_time, ENTRY_WINDOW_START),
                     entry_end=min(entries_until, ENTRY_WINDOW_END),
-                    exit_after=min(exit_after, MIS_BROKER_CUTOFF),
+                    exit_after=execution_exit.time(),
                     close_time=close_time,
                 )
             else:
@@ -1549,10 +1612,10 @@ class StrategyPaperSessionController:
                     max_quote_age_seconds=int(config["max_quote_age_seconds"]),
                     entry_start=max(open_time, ENTRY_WINDOW_START),
                     entry_end=min(entries_until, ENTRY_WINDOW_END),
-                    exit_after=min(exit_after, MIS_BROKER_CUTOFF),
+                    exit_after=execution_exit.time(),
                     close_time=close_time,
                     signal_mode=strategy_cfg["signal_mode"],
-                    live_candles=provider.minute_candles if provider is not None else None,
+                    live_candles=live_candles,
                     live_symbols=strategy_cfg.get("live_symbols") or [],
                 )
             if self._recovery is not None:
@@ -1604,7 +1667,7 @@ class StrategyPaperSessionController:
                     session, config, today, ("running", "Strategy scan unavailable."),
                     self._last_at, last_health,
                 )
-            elif not continuing_scan:
+            elif not continuing_scan and not background_scans:
                 scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
                 self._record_scan(scan, now_first)
                 if live_mode:
@@ -1645,16 +1708,30 @@ class StrategyPaperSessionController:
                     self.stop_event.wait(self.poll_seconds)
                     continue
 
+                if self.market_stream is not None and live_mode and not stream_started:
+                    self.market_stream.start()
+                    stream_started = True
                 open_symbols = list(session.open_symbols())
-                if (live_mode and not scan_error and
-                        now < exit_deadline - timedelta(minutes=3) and
-                        (last_live_scan_at is None or
-                         (now - last_live_scan_at).total_seconds() >= self.live_scan_seconds)):
+                scan_due = live_mode and not scan_error and now < scan_deadline and (
+                    last_live_scan_at is None or
+                    now - last_live_scan_at >= timedelta(seconds=self.live_scan_seconds)
+                )
+                if scan_worker and pending_scan is None and scan_due:
+                    pending_scan = scan_worker.submit(session.signal_feed.scan, MAX_SESSION_CANDIDATES)
+                if (pending_scan is not None and pending_scan.done()) or (not scan_worker and scan_due):
                     try:
-                        scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
+                        if pending_scan is None:
+                            scan = session.run_scan(max_candidates=MAX_SESSION_CANDIDATES)
+                        else:
+                            completed_scan, pending_scan = pending_scan, None
+                            if now >= scan_deadline:
+                                continue
+                            scan = completed_scan.result()
+                            session.accept_scan(scan)
                     except Exception as exc:
                         detail = f"Live scan failed: {type(exc).__name__}: {exc}"[:300]
                         self._scan_error = detail
+                        last_live_scan_at = now
                         self._event(now, "BLOCK", "", detail, once=("live_scan_error", detail))
                         self._add_rejection(detail)
                         last_health = detail
@@ -1695,6 +1772,10 @@ class StrategyPaperSessionController:
                         reached_close = True
                         break
                     if feed_error:
+                        self._positions_awaiting_quotes = open_symbols
+                        if live_mode:
+                            self._last_quotes = {}
+                            session.last_quotes = {}
                         self._note_quote_batch(now, {}, requested=len(needed), failed=True)
                         last_health = f"Quote feed unavailable: {feed_error}"
                         self._last_health = last_health
@@ -1706,6 +1787,7 @@ class StrategyPaperSessionController:
                             self._last_at, last_health,
                         )
                     else:
+                        processing_started = monotonic()
                         valid, reasons, snapshot_errors = validate_quote_snapshot(
                             raw_quotes, needed, now,
                             max_quote_age_seconds=int(config["max_quote_age_seconds"]),
@@ -1715,11 +1797,14 @@ class StrategyPaperSessionController:
                             detail = f"Quote snapshot error: {error}"
                             self._event(now, "FEED", "", detail, once=("snapshot", error))
                             self._add_rejection(detail)
+                        fresh_symbols = set(valid)
                         for symbol, quote in list(valid.items()):
-                            previous = self._recovery_watermarks.get(symbol)
+                            previous = (
+                                self._quote_watermarks if self.market_stream is not None else self._recovery_watermarks
+                            ).get(symbol)
                             if previous and quote["quote_time"] <= datetime.fromisoformat(previous):
                                 del valid[symbol]
-                                reasons[symbol] = "Quote was already processed before PAPER recovery."
+                                reasons[symbol] = "Quote was already processed by PAPER."
                         for symbol, reason in reasons.items():
                             detail = f"Quote rejected: {reason}"
                             self._event(now, "BLOCK", symbol, detail,
@@ -1748,6 +1833,10 @@ class StrategyPaperSessionController:
                             stamp = quote["timestamp"]
                             self._quote_watermarks[symbol] = max(stamp, self._quote_watermarks.get(symbol, stamp))
                         self._consume_result(result, config, now, paused)
+                        self._positions_awaiting_quotes = [
+                            symbol for symbol in session.open_symbols() if symbol not in fresh_symbols
+                        ]
+                        self._quote_processing_ms = (monotonic() - processing_started) * 1000
                         rejected_text = ""
                         if reasons:
                             rejected_text = "; rejected " + ", ".join(
@@ -1760,11 +1849,17 @@ class StrategyPaperSessionController:
                             f"{today.isoformat()}{rejected_text}."
                         )
                         self._last_health = last_health
-                        self._append_curve(session, now)
-                        self._write_report(
-                            session, config, today, ("running", last_health),
-                            self._last_at, last_health,
-                        )
+                        report_at = monotonic()
+                        if (
+                            not stream_started or result["fills"] or last_stream_report is None
+                            or report_at - last_stream_report >= self.poll_seconds
+                        ):
+                            self._append_curve(session, now)
+                            self._write_report(
+                                session, config, today, ("running", last_health),
+                                self._last_at, last_health,
+                            )
+                            last_stream_report = report_at
                 else:
                     if self._scan_error:
                         last_health = self._scan_error
@@ -1791,7 +1886,16 @@ class StrategyPaperSessionController:
                         session, config, today, ("running", last_health),
                         self._last_at, last_health,
                     )
-                self.stop_event.wait(self.poll_seconds)
+                wait_seconds = self.poll_seconds
+                if isinstance(provider, KotakReadOnlyMarketData) and pending_scan is not None:
+                    wait_seconds = max(wait_seconds, provider.minimum_request_interval + 0.25)
+                if background_scans and now < execution_exit:
+                    wait_seconds = min(wait_seconds, max(0, (execution_exit - self._now()).total_seconds()))
+                if stream_started and needed and not self._stream_fallback:
+                    self.market_stream.changed.wait(wait_seconds)
+                    self.market_stream.changed.clear()
+                else:
+                    self.stop_event.wait(wait_seconds)
 
             if reached_close:
                 close_dt = datetime.combine(today, close_time, IST)
@@ -1866,6 +1970,11 @@ class StrategyPaperSessionController:
                 except Exception:
                     log.exception("Could not save the failed strategy paper report")
         finally:
+            scan_stop.set()
+            if stream_started:
+                self.market_stream.close()
+            if scan_worker is not None:
+                scan_worker.shutdown(wait=True, cancel_futures=True)
             if cache is not None:
                 close = getattr(cache, "close", None)
                 if close is not None:

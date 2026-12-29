@@ -1640,10 +1640,13 @@ class PaperStrategySession:
         scan = self.signal_feed.scan(
             self.max_candidates if max_candidates is None else int(max_candidates)
         )
+        self.accept_scan(scan)
+        return scan
+
+    def accept_scan(self, scan: dict) -> None:
         self.last_scan = scan
         self._scan_generation += 1
         self._evaluated_signals.clear()
-        return scan
 
     def _iter_signals(self):
         if not self.last_scan:
@@ -1698,8 +1701,9 @@ class PaperStrategySession:
             if pair is not None:
                 prices[symbol] = pair
         bid_map = {symbol: pair[0] for symbol, pair in prices.items()}
-        for trade in self.decision_engine.check_exits(bid_map, current):
-            fill = self.decision_engine.fills[-1]
+        first_exit_fill = len(self.decision_engine.fills)
+        exits = self.decision_engine.check_exits(bid_map, current)
+        for trade, fill in zip(exits, self.decision_engine.fills[first_exit_fill:], strict=True):
             fills.append(fill)
             event(
                 "FILL", trade.symbol,

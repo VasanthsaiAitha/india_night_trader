@@ -134,10 +134,13 @@ class IndependentPaperSession:
         scan = self.signal_feed.scan(
             self.max_candidates if max_candidates is None else int(max_candidates)
         )
+        self.accept_scan(scan)
+        return scan
+
+    def accept_scan(self, scan: dict) -> None:
         self.last_scan = scan
         self._scan_generation += 1
         self._evaluated_signals.clear()
-        return scan
 
     def _iter_signals(self):
         if not self.last_scan:
@@ -190,8 +193,9 @@ class IndependentPaperSession:
 
         for strategy_name, engine in self.books.items():
             # 1. Exit checks (stop / target / scheduled / MIS cutoff) use bids.
-            for trade in engine.check_exits(bids, current):
-                fill = engine.fills[-1]
+            first_exit_fill = len(engine.fills)
+            exits = engine.check_exits(bids, current)
+            for trade, fill in zip(exits, engine.fills[first_exit_fill:], strict=True):
                 fill["portfolio"] = strategy_name
                 fills.append(fill)
                 self._event(

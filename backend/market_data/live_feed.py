@@ -16,6 +16,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
+from threading import Condition
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Mapping, Optional, Sequence
@@ -76,6 +79,13 @@ class KotakReadOnlyMarketData:
         self._rate_limit_count = 0
         self._candle_http_failures = 0
         self._quotes_client = None
+        self._transport = Condition()
+        self._in_flight = False
+        self._quote_waiters = 0
+
+    @property
+    def minimum_request_interval(self) -> float:
+        return self._min_request_interval
 
     # ------------------------------------------------------------- transport
     def _key(self) -> str:
@@ -87,18 +97,44 @@ class KotakReadOnlyMarketData:
             )
         return self._consumer_key
 
-    def _pace(self) -> None:
-        now = self._monotonic()
-        if now < self._cooldown_until:
-            remaining = max(0.0, self._cooldown_until - now)
-            raise LiveMarketDataError(
-                f"Kotak read-only live data cooldown active ({remaining:.0f}s remaining)."
-            )
-        if self._last_request_at is not None and self._min_request_interval > 0:
-            wait = self._last_request_at + self._min_request_interval - now
-            if wait > 0:
+    @contextmanager
+    def _request_slot(self, *, quote: bool = False):
+        """Serialize PAPER transport calls and admit waiting quotes before candles."""
+        with self._transport:
+            self._quote_waiters += int(quote)
+        try:
+            while True:
+                with self._transport:
+                    if self._in_flight or (not quote and self._quote_waiters):
+                        self._transport.wait()
+                        continue
+                    now = self._monotonic()
+                    if now < self._cooldown_until:
+                        remaining = self._cooldown_until - now
+                        raise LiveMarketDataError(
+                            f"Kotak read-only live data cooldown active ({remaining:.0f}s remaining)."
+                        )
+                    wait = 0.0
+                    if self._last_request_at is not None:
+                        interval = now - self._last_request_at
+                        wait = self._min_request_interval - interval
+                    if wait <= 0:
+                        self._record_request_start(now)
+                        self._in_flight = True
+                        break
                 self._sleep(wait)
-        started = self._monotonic()
+        finally:
+            with self._transport:
+                self._quote_waiters -= int(quote)
+                self._transport.notify_all()
+        try:
+            yield
+        finally:
+            with self._transport:
+                self._in_flight = False
+                self._transport.notify_all()
+
+    def _record_request_start(self, started):
         if self._last_request_at is not None:
             interval = started - self._last_request_at
             self._request_intervals += 1
@@ -137,8 +173,7 @@ class KotakReadOnlyMarketData:
             value = value.replace(tzinfo=UTC)
         return value.astimezone(UTC).isoformat()
 
-    @staticmethod
-    def _retry_after(response) -> Optional[float]:
+    def _retry_after(self, response) -> Optional[float]:
         headers = getattr(response, "headers", None) or {}
         value = headers.get("Retry-After") if hasattr(headers, "get") else None
         if value is None:
@@ -146,7 +181,13 @@ class KotakReadOnlyMarketData:
         try:
             return max(1.0, float(value))
         except (TypeError, ValueError):
-            return None
+            try:
+                deadline = parsedate_to_datetime(value)
+                if deadline.tzinfo is None:
+                    deadline = deadline.replace(tzinfo=UTC)
+                return max(1.0, (deadline - self._now()).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                return None
 
     # --------------------------------------------------------------- candles
     def minute_candles(
@@ -155,7 +196,6 @@ class KotakReadOnlyMarketData:
         """Fetch today's read-only 1-minute bars without writing any cache."""
         if not isinstance(trade_date, date):
             raise ValueError("trade_date must be a date")
-        self._pace()
         params = {
             "neosymbol": f"nse_cm|{token}",
             "interval": MINUTE_INTERVAL,
@@ -166,25 +206,26 @@ class KotakReadOnlyMarketData:
             "Authorization": self._key(),
             "Accept": "application/json",
         }
-        try:
-            if self._http_get is not None:
-                response = self._http_get(MINUTE_URL, params=params, headers=headers, timeout=20.0)
-            else:
-                response = httpx.get(MINUTE_URL, params=params, headers=headers, timeout=20.0)
-        except Exception as exc:
-            raise LiveMarketDataError(
-                f"Kotak read-only live minute request failed: {type(exc).__name__}"
-            ) from exc
+        with self._request_slot():
+            try:
+                if self._http_get is not None:
+                    response = self._http_get(MINUTE_URL, params=params, headers=headers, timeout=20.0)
+                else:
+                    response = httpx.get(MINUTE_URL, params=params, headers=headers, timeout=20.0)
+            except Exception as exc:
+                raise LiveMarketDataError(
+                    f"Kotak read-only live minute request failed: {type(exc).__name__}"
+                ) from exc
 
-        status_code = getattr(response, "status_code", None)
-        observed_at = self._observed_at()
-        if isinstance(status_code, int) and status_code >= 400:
-            self._candle_http_failures += 1
-        if status_code == 429:
-            self._start_cooldown(self._retry_after(response))
-            raise LiveMarketDataError(
-                "Kotak read-only live minute request throttled (HTTP 429)."
-            )
+            status_code = getattr(response, "status_code", None)
+            observed_at = self._observed_at()
+            if isinstance(status_code, int) and status_code >= 400:
+                self._candle_http_failures += 1
+            if status_code == 429:
+                self._start_cooldown(self._retry_after(response))
+                raise LiveMarketDataError(
+                    "Kotak read-only live minute request throttled (HTTP 429)."
+                )
         if status_code != 200:
             raise LiveMarketDataError(
                 f"Kotak read-only live minute request returned HTTP {status_code}."
@@ -326,27 +367,28 @@ class KotakReadOnlyMarketData:
             )
         tokens = {symbol: by_symbol[symbol] for symbol in requested}
         symbol_by_token = {token: symbol for symbol, token in tokens.items()}
-        self._pace()
-        try:
-            rows = self._quotes_api().quotes(
-                instrument_tokens=[
-                    {"exchange_segment": "nse_cm", "instrument_token": token}
-                    for token in tokens.values()
-                ],
-                quote_type="all",
-            )
-        except LiveMarketDataError:
-            raise
-        except Exception as exc:
-            message = str(exc).lower()
-            if "429" in message or "rate" in message or "throttle" in message:
-                self._start_cooldown()
+        client = self._quotes_api()
+        with self._request_slot(quote=True):
+            try:
+                rows = client.quotes(
+                    instrument_tokens=[
+                        {"exchange_segment": "nse_cm", "instrument_token": token}
+                        for token in tokens.values()
+                    ],
+                    quote_type="all",
+                )
+            except LiveMarketDataError:
+                raise
+            except Exception as exc:
+                message = str(exc).lower()
+                if "429" in message or "rate" in message or "throttle" in message:
+                    self._start_cooldown(self._retry_after(exc))
+                    raise LiveMarketDataError(
+                        "Kotak read-only live quote request throttled."
+                    ) from exc
                 raise LiveMarketDataError(
-                    "Kotak read-only live quote request throttled."
+                    f"Kotak read-only live quote request failed: {type(exc).__name__}"
                 ) from exc
-            raise LiveMarketDataError(
-                f"Kotak read-only live quote request failed: {type(exc).__name__}"
-            ) from exc
         if not isinstance(rows, list):
             raise LiveMarketDataError("Kotak read-only live quote response was not a list.")
         parsed: dict[str, dict] = {}

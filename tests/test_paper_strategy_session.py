@@ -617,6 +617,82 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.close()
             self.assertEqual(controller.status()["state"], "stopped")
 
+    def test_background_candle_scan_cannot_hold_open_position_exit(self):
+        from threading import Event
+
+        with tempfile.TemporaryDirectory() as folder:
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+            entered_scan, release_scan = Event(), Event()
+            candles = provider.minute_candles
+
+            def slow_candles(*args):
+                if clock().minute > 0:
+                    entered_scan.set()
+                    if not release_scan.wait(10):
+                        raise TimeoutError("Test did not release candle request.")
+                return candles(*args)
+
+            provider.minute_candles = slow_candles
+            config = strategy_config(
+                data_label="external", signal_mode="live", live_symbols=[SYMBOL],
+            )
+            controller = self.make_controller(
+                Path(folder), config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=Mock(), live_market_data=provider,
+            )
+            controller.background_live_scans = True
+            try:
+                controller.start()
+                wait_for(lambda: (read_report(controller.report) or {}).get("state", {}).get("positions"))
+                clock.set(datetime(2026, 12, 15, 10, 2, tzinfo=IST))
+                self.assertTrue(entered_scan.wait(5))
+                provider.quote_bid, provider.quote_ask = "20.00", "20.01"
+                report = wait_for(lambda: (
+                    (current := read_report(controller.report))
+                    and any(row["side"] == "SELL" for row in current["fills"])
+                    and current
+                ))
+                self.assertEqual([row["side"] for row in report["fills"]], ["BUY", "SELL"])
+                self.assertFalse(release_scan.is_set())
+            finally:
+                release_scan.set()
+                controller.close()
+
+    def test_advance_cutoff_requires_fresh_quote_and_keeps_actual_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+            original_quotes = provider.quotes
+            config = strategy_config(
+                data_label="external", signal_mode="live", live_symbols=[SYMBOL],
+            )
+            schedule = config["sessions"]["2026-12-15"]
+            schedule["exit_after"] = "15:05"
+            controller = self.make_controller(
+                Path(folder), config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=Mock(), live_market_data=provider,
+            )
+            controller.background_live_scans = True
+            try:
+                controller.start()
+                wait_for(lambda: (read_report(controller.report) or {}).get("state", {}).get("positions"))
+                provider.quotes = lambda *_: []
+                clock.set(datetime(2026, 12, 15, 15, 4, 30, tzinfo=IST))
+                wait_for(lambda: controller.status()["system_health"]["positions_awaiting_quotes"])
+                self.assertEqual([row["side"] for row in read_report(controller.report)["fills"]], ["BUY"])
+                clock.set(datetime(2026, 12, 15, 15, 4, 40, tzinfo=IST))
+                provider.quotes = original_quotes
+                report = wait_for(lambda: (
+                    (current := read_report(controller.report))
+                    and len(current["fills"]) == 2 and current
+                ))
+                self.assertEqual(datetime.fromisoformat(report["fills"][-1]["at"]), clock())
+                self.assertEqual(report["fills"][-1]["side"], "SELL")
+                self.assertEqual(controller.status()["system_health"]["cutoff_at"][-14:], "15:05:00+05:30")
+            finally:
+                controller.close()
+
     def test_live_rescan_failure_still_allows_target_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
