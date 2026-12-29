@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from time import monotonic, sleep
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 
@@ -89,7 +89,8 @@ class ExecutionReliabilityTests(unittest.TestCase):
 
     def test_stream_generation_duplicates_staleness_and_missing_depth(self):
         elapsed = 0.0
-        cache = QuoteCache(["TEST-EQ"], 5, now=lambda: BASE + timedelta(seconds=elapsed),
+        clock_adjustment = 0.0
+        cache = QuoteCache(["TEST-EQ"], 5, now=lambda: BASE + timedelta(seconds=elapsed + clock_adjustment),
                            clock=lambda: elapsed)
         self.assertTrue(cache.publish(quote(), 0))
         self.assertFalse(cache.publish(quote(), 0))
@@ -103,8 +104,8 @@ class ExecutionReliabilityTests(unittest.TestCase):
         self.assertTrue(cache.publish(later, generation))
         elapsed += 6
         self.assertFalse(cache.snapshot(["TEST-EQ"]))
-        elapsed -= 3
-        self.assertTrue(cache.snapshot(["TEST-EQ"]))
+        clock_adjustment = -4
+        self.assertFalse(cache.snapshot(["TEST-EQ"]))
 
     def test_stream_reconnect_requires_new_observation(self):
         class Socket:
@@ -162,6 +163,34 @@ class ExecutionReliabilityTests(unittest.TestCase):
                 stream.close()
         self.assertFalse(stream.cache.snapshot(["TEST-EQ"]))
         self.assertTrue(all(socket.closed for socket in sockets))
+
+    def test_silent_socket_does_not_reuse_market_data(self):
+        class SilentSocket:
+            async def __anext__(self):
+                await asyncio.Event().wait()
+
+        stream = KotakStream(Mock(), {"TEST-EQ": "42"}, silence_seconds=0.01)
+        with self.assertRaises(TimeoutError):
+            asyncio.run(stream._read_messages(SilentSocket(), 0))
+        self.assertEqual(stream.cache.snapshot(["TEST-EQ"]), [])
+
+    def test_expired_stream_authentication_stops_after_bounded_attempts(self):
+        sdk_models = ModuleType("neo_api_client.websocket.feed.models")
+        sdk_models.WsToken = lambda exchange, token: (exchange, token)
+        client = Mock()
+        client.create_websocket.side_effect = PermissionError("Synthetic expired session")
+        stream = KotakStream(client, {"TEST-EQ": "42"}, attempts=2)
+        with patch.dict("sys.modules", {sdk_models.__name__: sdk_models}), patch(
+                "backend.market_data.streaming.random.uniform", return_value=0):
+            asyncio.run(stream._receive())
+        self.assertEqual(client.create_websocket.call_count, 2)
+        self.assertEqual([call[0] for call in client.mock_calls], ["create_websocket", "create_websocket"])
+        self.assertFalse(stream.cache.snapshot(["TEST-EQ"]))
+
+    def test_retry_after_accepts_http_date(self):
+        provider = KotakReadOnlyMarketData(now=lambda: BASE)
+        response = SimpleNamespace(headers={"Retry-After": "Tue, 29 Dec 2026 03:46:00 GMT"})
+        self.assertEqual(provider._retry_after(response), 60.0)
 
     def test_recorded_feed_does_not_emit_future_receipts(self):
         now = BASE

@@ -693,6 +693,66 @@ class StrategyControllerTests(unittest.TestCase):
             finally:
                 controller.close()
 
+    def test_stream_disconnect_keeps_position_until_fresh_recovery(self):
+        from threading import Event
+
+        from backend.market_data.streaming import QuoteCache
+
+        with tempfile.TemporaryDirectory() as folder:
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+
+            class OfflineStream:
+                def __init__(self):
+                    self.cache = QuoteCache([SYMBOL], 5, now=clock)
+                    self.changed = Event()
+
+                def start(self):
+                    self.changed.set()
+
+                def close(self):
+                    self.cache.invalidate()
+
+                def quotes(self, symbols, instruments):
+                    return self.cache.snapshot(symbols)
+
+                def health(self):
+                    return self.cache.health()
+
+            stream = OfflineStream()
+            initial = provider.quotes([SYMBOL], {})[0]
+            self.assertTrue(stream.cache.publish(initial, 0))
+            config = strategy_config(
+                data_label="external", signal_mode="live", live_symbols=[SYMBOL],
+            )
+            controller = self.make_controller(
+                Path(folder), config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=Mock(), live_market_data=provider,
+            )
+            controller.market_stream = stream
+            try:
+                controller.start()
+                wait_for(lambda: (read_report(controller.report) or {}).get("state", {}).get("positions"))
+                provider.quotes = lambda *_: []
+                stream.cache.invalidate()
+                stream.changed.set()
+                wait_for(lambda: controller.status()["system_health"]["positions_awaiting_quotes"] == [SYMBOL])
+                self.assertEqual([row["side"] for row in read_report(controller.report)["fills"]], ["BUY"])
+                clock.set(clock() + timedelta(seconds=7))
+                generation = stream.cache.invalidate()
+                recovered = {
+                    **initial, "timestamp": clock().isoformat(), "bid": "20.00", "ask": "20.01",
+                }
+                self.assertTrue(stream.cache.publish(recovered, generation))
+                report = wait_for(lambda: (
+                    (current := read_report(controller.report))
+                    and len(current["fills"]) == 2 and current
+                ))
+                self.assertEqual([row["side"] for row in report["fills"]], ["BUY", "SELL"])
+                self.assertEqual(datetime.fromisoformat(report["fills"][-1]["at"]), clock())
+            finally:
+                controller.close()
+
     def test_live_rescan_failure_still_allows_target_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))

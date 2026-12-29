@@ -11,7 +11,7 @@ Run from the feature worktree with `python -B -m scripts.utilities.benchmark_exe
 | 50 | 331.5 | 13.0 | 0.2890 | 0 | 0.938 | 4.137 | 23.7 |
 | 100 | 656.5 | 13.0 | 0.1500 | 0 | 2.000 | 6.564 | 24.7 |
 
-The serial model applies one 6.5 s slot per symbol plus one quote slot. The interleaved model illustrates one candle and one quote request per two slots. It is neither a runtime observation nor a guaranteed bound. A slow network call or SQLite/reporting contention can produce a larger gap. End-to-end comparative CPU, memory, SQLite-write and scheduler-delay measurements remain open.
+The serial model applies one 6.5 s slot per symbol plus one quote slot. The interleaved model illustrates one candle and one quote request per two slots. It is neither a runtime observation nor a guaranteed bound. A slow network call or SQLite/reporting contention can produce a larger gap. End-to-end comparative CPU, memory, SQLite-write and scheduler-delay measurements remain open. The existing real-controller profile caps the watchlist at 20 symbols. The 25, 50 and 100-symbol tests here exercise the adapters and cache.
 
 The cache stage alone met the 100 ms 14-symbol target. The virtual one-second input cadence establishes fixture coverage only. The under-two-second streaming observation target and no-late-exit target still require end-to-end validation.
 
@@ -32,3 +32,11 @@ The interleaved 14-symbol fixture sampled 44 quote batches against four in the s
 
 The full-day deterministic fault campaign retains its synchronous virtual-clock scheduler and existing assertion thresholds. Dedicated controller tests exercise the background scan and deadline buffer. The dashboard poll wake metric measures sleep overshoot. Network and inline database or reporting delays are tracked separately or require measurement in supervised validation.
 A separate three-request concurrency probe using the default 6.5 s setting measured mock transport starts 6.513047 s and 6.511955 s apart.
+
+
+## Recovery coverage
+
+- The controller fixtures exercise a stalled candle scan, fresh and missing quotes in the advance window, and an open position through a streaming disconnect, failed REST fallback and recovery. Exits use observed prices and actual simulated decision times.
+- The adapter fixtures exercise early sleep return, dispatch preemption, concurrent priority, HTTP 429 cooldown, HTTP-date Retry-After, repeat and out-of-order updates, missing depth, wall-clock rollback, silent transport, expired authentication and reconnect subscription recovery.
+- Existing checkpoint, portfolio, simulated broker recovery and nine full-day regime cases cover duplicate protection, restart, independent holdings and missing data at session close. The accelerated fault campaign retains its established synchronous execution and cutoff checks.
+- Real SFeed framing and entitlement, missed market movements, actual broker rate limits, and comparative resource use of the entire live pipeline still require independent evidence.
