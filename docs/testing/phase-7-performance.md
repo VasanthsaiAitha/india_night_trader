@@ -17,7 +17,7 @@ The cache stage alone met the 100 ms 14-symbol target. The virtual one-second in
 
 ## Measured scheduler comparison with mocked REST
 
-Run `python -B -m scripts.utilities.benchmark_execution_reliability --rest`. The same fixed quote payloads and three scans per cohort exercise the serial and interleaved scheduling policies through the hardened adapter. The mock uses a 6.5 ms request interval and a 1 ms transport sleep. These are scaled offline measurements on the Intel Core 7 150U host with 15.7 GiB available to Windows.
+Run `python -B -m scripts.utilities.benchmark_execution_reliability --rest`. The same fixed quote payloads and three scans per cohort exercise the serial and interleaved scheduling policies through the hardened adapter. The mock uses a 6.5 ms request interval and a 1 ms transport sleep. These are scaled offline measurements on the Intel Core 7 150U host with 15.7 GiB of physical memory visible to Windows.
 
 | Symbols | Serial max gap (ms) | Interleaved max gap (ms) | Interleaved min actual transport spacing (ms) | CPU serial / interleaved (s) |
 | --- | ---: | ---: | ---: | ---: |
@@ -40,3 +40,19 @@ A separate three-request concurrency probe using the default 6.5 s setting measu
 - The adapter fixtures exercise early sleep return, dispatch preemption, concurrent priority, HTTP 429 cooldown, HTTP-date Retry-After, repeat and out-of-order updates, missing depth, wall-clock rollback, silent transport, expired authentication and reconnect subscription recovery.
 - Existing checkpoint, portfolio, simulated broker recovery and nine full-day regime cases cover duplicate protection, restart, independent holdings and missing data at session close. The accelerated fault campaign retains its established synchronous execution and cutoff checks.
 - Real SFeed framing and entitlement, missed market movements, actual broker rate limits, and comparative resource use of the entire live pipeline still require independent evidence.
+
+
+The five-symbol missing-cutoff fault case exercised 257 checkpoint commits, retained two open positions and recorded zero exits. On the contended Windows host, research SQLite writes took 281.618 ms mean and 1,583.604 ms maximum. Whole report publication, including persistence, took 863.813 ms mean and 4,411.201 ms maximum. Both database quick checks passed. These figures establish measurable inline I/O in the offline workload. They do not attribute the December 29 gap to SQLite.
+
+
+## Regression results
+
+| Verification | Result |
+| --- | --- |
+| Fetched main `49504c1` | Windows backend discovery passed 579 tests in 946.861 s. [Main CI](https://github.com/VasanthsaiAitha/india_night_trader/actions/runs/52556906026) passed. |
+| Feature milestone | Windows backend discovery passed 584 tests in 991.112 s. The initial Edge suite passed all 30. |
+| Phase 7 focused offline checks | 106 execution and strategy tests passed during development. Supplemental replay, recovery and stream tests passed. After preserving the cooldown status shape, the targeted market-data and pacing run passed 25, and the operational readiness and market-data run passed 17. |
+| Windows Edge rerun | 29 cases passed and one exceeded the test timeout under concurrent local load. The isolated retry on the corrected code passed the timed-out case. |
+| Architecture and build | Six architecture checks and the Windows TypeScript and Vite build passed. |
+| Deterministic fault campaign | Both scenarios passed. The recoverable scenario closed both positions and the missing-cutoff scenario preserved both positions without simulated exits. |
+| Corrected feature CI at `aede332` | 593 backend tests ran in 146.016 s with 3 skips. TypeScript, the production build and 30 Chromium browser tests passed. [GitHub Actions](https://github.com/VasanthsaiAitha/india_night_trader/actions/runs/52593553003) |
