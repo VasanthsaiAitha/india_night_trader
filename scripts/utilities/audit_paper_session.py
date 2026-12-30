@@ -1,5 +1,6 @@
 """Reconcile a December 30 read-only archive copy. Write derivatives to a separate directory."""
 import argparse
+import ast
 import csv
 import hashlib
 import html
@@ -9,7 +10,7 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from statistics import mean
@@ -78,6 +79,11 @@ def audit(source, out):
             else:
                 checkpoint = json.loads(db.execute("select payload from checkpoint").fetchone()[0])
     used = set()
+    candle_snapshots = []
+    log_text = (source / "session.log").read_text(encoding="utf-8")
+    for match in re.finditer(r"Accepted quote at ([^;\n]+); latest candle by symbol: (\{[^\n]*\})", log_text):
+        if match[1] != "None":
+            candle_snapshots.append((stamp(match[1]), ast.literal_eval(match[2])))
     times = [stamp(point["at"]) for point in report["curve"]]
     gaps = [(b-a).total_seconds() for a,b in zip(times, times[1:])]
     by_book = {}
@@ -122,6 +128,17 @@ def audit(source, out):
         scan_time = max(matches) if matches else None
         t["matching_scan_event_at"] = scan_time.isoformat() if scan_time else None
         t["scan_to_entry_seconds"] = (start - scan_time).total_seconds() if scan_time else None
+        if scan_time:
+            later_scans = [stamp(event["at"]) for event in report["events"]
+                           if event["kind"] == "STRATEGY" and event["symbol"] == sym
+                           and stamp(event["at"]) > scan_time]
+            next_scan = min(later_scans, default=end + timedelta(days=1))
+            observed_bars = {bars[sym] for at, bars in candle_snapshots
+                             if scan_time <= at < next_scan and bars.get(sym)}
+            if len(observed_bars) == 1:
+                bar = stamp(observed_bars.pop())
+                t["scan_window_last_bar_at"] = bar.isoformat()
+                t["last_bar_close_to_entry_seconds"] = (start - bar - timedelta(minutes=1)).total_seconds()
         t["position_id"] = None
         t["entry_quote_at"] = t["exit_quote_at"] = None
         # Invert the half-up integer model; preserve ambiguity and label derived levels.
