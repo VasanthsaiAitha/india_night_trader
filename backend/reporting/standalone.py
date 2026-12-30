@@ -4,6 +4,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+def clock_sample(folder: Path):
+    try:
+        sample = json.loads((folder / "clock-health.json").read_bytes())
+        measured = datetime.fromisoformat(sample["measured_at"])
+        offsets = [float(value) for value in sample["samples_seconds"][:3]]
+        if not offsets or not all(abs(value) < 86400 for value in offsets):
+            return None
+        return {"at": measured.isoformat(), "last_offset_ms": round(offsets[-1] * 1000, 1),
+                "service": "running" if sample["service"] == "Running" else "inactive or unknown"}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
 def snapshot(folder: Path, metadata: Path | None = None) -> dict:
     report = json.loads((folder / "report.json").read_bytes())
     if report["mode"] != "PAPER ONLY":
@@ -36,5 +49,6 @@ def snapshot(folder: Path, metadata: Path | None = None) -> dict:
     return {"positions": positions, "trades": trades, "state": heartbeat["state"], "at": heartbeat["at"], "stale": age < 0 or age > 45,
             "branch": meta.get("branch"), "commit": meta.get("commit"), "portfolios": portfolios,
             "health": {key: health.get(key) for key in keys},
+            "clock": clock_sample(folder),
             "quote_age_max": report["strategy"]["operational_health"].get("max_accepted_quote_age_seconds"),
             "report_available": True, "manifest_available": (folder / "SHA256SUMS.txt").is_file()}

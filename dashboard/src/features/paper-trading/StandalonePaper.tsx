@@ -4,6 +4,7 @@ type Book = Record<'starting_capital_paise' | 'equity_paise' | 'realized_pnl_pai
   'unrealized_pnl_paise' | 'fees_paid_paise' | 'open' | 'completed', number>;
 type Snapshot = {
   state: string; at: string; stale: boolean; branch?: string; commit?: string;
+  clock?: {at: string; last_offset_ms: number; service: string};
   positions?: {strategy:string; symbol:string; quantity:number}[];
   trades?: {strategy:string; symbol:string; quantity:number; exit_at:string; net_pnl_paise:number}[];
   portfolios: Record<string, Book>; manifest_available: boolean; quote_age_max?: number;
@@ -42,7 +43,8 @@ export function StandalonePaper() {
         {[b.starting_capital_paise,b.equity_paise,b.realized_pnl_paise,b.unrealized_pnl_paise,b.fees_paid_paise].map((v,i) => <td key={i}>{money(v)}</td>)}<td>{b.open}</td><td>{b.completed}</td></tr>)}</tbody></table>
       <p>{h?.market_data_source} · Maximum quote gap {h?.maximum_quote_gap_seconds ?? '—'} s · Maximum accepted age {data.quote_age_max ?? '—'} s · Last accepted quote {h?.seconds_since_accepted_quote ?? '—'} s before heartbeat</p>
       <p>Minimum REST spacing {h?.rest_spacing?.minimum_request_interval_seconds ?? '—'} s · Consecutive failures {h?.consecutive_feed_failures ?? '—'} · Recoveries {h?.feed_recoveries ?? '—'}</p>
-      <p>CPU {h?.process?.cpu_percent ?? '—'}% · Working set {h?.process?.memory_bytes ? (h.process.memory_bytes / 1048576).toFixed(1) : '—'} MiB · Clock offset unmeasured</p>
+      <p>CPU {h?.process?.cpu_percent ?? '—'}% · Working set {h?.process?.memory_bytes ? (h.process.memory_bytes / 1048576).toFixed(1) : '—'} MiB</p>
+      <p>{data.clock ? `Clock offset ${data.clock.last_offset_ms} ms at ${data.clock.at} · Windows Time ${data.clock.service}` : 'Clock offset unmeasured'}</p>
       <details><summary>Open positions</summary><ul>{data.positions?.map(p =>
         <li key={p.strategy+p.symbol}>{p.strategy} · {p.symbol} · {p.quantity} shares</li>)}</ul></details>
       <details><summary>Completed trades</summary><ul>{data.trades?.map(t =>
