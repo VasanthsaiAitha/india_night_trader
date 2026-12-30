@@ -26,6 +26,21 @@ def paper_controller(app):
     return configured or (dashboard.controller if dashboard else None)
 
 
+@router.get("/api/standalone-paper")
+def standalone_paper():
+    from backend.reporting.standalone import snapshot
+
+    folder = os.environ.get("NIGHT_TRADER_STANDALONE_DIR")
+    if not folder:
+        raise HTTPException(503, "Standalone PAPER directory is not configured.")
+    root = Path(folder)
+    metadata = Path(os.environ.get("NIGHT_TRADER_STANDALONE_METADATA", root / "session-metadata.json"))
+    try:
+        return JSONResponse(snapshot(root, metadata), headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        raise HTTPException(503, "Standalone PAPER snapshot unavailable.") from None
+
+
 @router.get("/api/report")
 def get_report(request: Request) -> Response:
     session = paper_controller(request.app)

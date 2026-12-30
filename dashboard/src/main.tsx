@@ -134,6 +134,7 @@ function App() {
         <p>Paper trading{report?.data_label === 'synthetic' && ' · Synthetic demo'}</p>
       </header>
       <nav aria-label="Dashboard views">
+        <a href="/standalone-paper">Standalone PAPER monitor</a>
         <Button type="button" aria-pressed={view === 'report'} onClick={() => setView('report')}>Session report</Button>
         <Button type="button" aria-pressed={view === 'setup'} onClick={() => setView('setup')}>Paper Session Setup</Button>
         <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
@@ -355,4 +356,6 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<><NightSky /><App /></>);
+import { StandalonePaper } from './features/paper-trading/StandalonePaper';
+createRoot(document.getElementById('root')!).render(location.pathname === '/standalone-paper'
+  ? <StandalonePaper /> : <><NightSky /><App /></>);
