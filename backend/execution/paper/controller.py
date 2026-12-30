@@ -733,6 +733,7 @@ class StrategyPaperSessionController:
             return None
         return {
             "as_of": self._scan.get("as_of"),
+            "observed_at": self._scan.get("observed_at"),
             "signal_mode": self._scan.get("signal_mode", self._signal_mode),
             "data_source": self._scan.get("data_source"),
             "selection_source": self._scan.get("selection_source"),
@@ -1345,9 +1346,9 @@ class StrategyPaperSessionController:
     def _record_scan(self, scan: dict, now: datetime):
         self._last_evaluation_at = self._now().isoformat()
         self._scan_count += 1
-        self._scan = scan
-        live_scan = scan.get("signal_mode") == "live"
         observed_at = now.astimezone(UTC).isoformat()
+        self._scan = dict(scan, observed_at=observed_at)
+        live_scan = scan.get("signal_mode") == "live"
         by_reason: dict[str, int] = {}
         for item in scan.get("rejected", []):
             reason = str(item.get("reason") or "Screened out")

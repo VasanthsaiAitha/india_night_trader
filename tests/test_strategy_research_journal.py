@@ -374,6 +374,17 @@ class ResearchJournalPersistenceTests(unittest.TestCase):
             self.assertEqual(sum(not item["deduplicated"] for item in outcomes), 1)
             self.assertEqual(len(journal.list_sessions()), 1)
 
+    def test_signal_observation_keeps_scan_instant_separate_from_trading_date(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = ResearchJournal(Path(folder) / "research.sqlite3")
+            report = sample_report()
+            at = "2026-12-15T04:10:07+00:00"
+            report["strategy"]["scan"]["observed_at"] = at
+            journal.record_report(report, session_id="timed")
+            with journal.connect(read_only=True) as db:
+                rows = db.execute("SELECT DISTINCT observed_at FROM research_signals").fetchall()
+            self.assertEqual([row[0] for row in rows], [at])
+
     def test_record_report_persists_all_research_records_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as folder:
             journal = ResearchJournal(Path(folder) / "research.sqlite3")

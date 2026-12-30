@@ -524,7 +524,7 @@ class ResearchJournal:
                 )
 
             scan = strategy.get("scan") if isinstance(strategy.get("scan"), Mapping) else {}
-            observed_at = _iso(scan.get("as_of")) or stamp
+            observed_at = _iso(scan.get("observed_at")) or _iso(scan.get("as_of")) or stamp
             for candidate in scan.get("candidates") or []:
                 if not isinstance(candidate, Mapping):
                     continue
