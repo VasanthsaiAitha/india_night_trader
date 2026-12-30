@@ -25,6 +25,24 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def reconcile_cash(opening_cash, fills, max_positions):
+    cash = opening_cash
+    holdings = {}
+    for fill in fills:
+        qty, price, fee, symbol = (fill[key] for key in ("qty", "price", "fee", "symbol"))
+        require(type(qty) is int and qty > 0 and price > 0 and fee >= 0, "Invalid fill")
+        if fill["side"] == "BUY":
+            require(symbol not in holdings, "Overlapping position")
+            holdings[symbol] = qty
+            cash -= price * qty + fee
+        else:
+            require(fill["side"] == "SELL" and holdings.pop(symbol, None) == qty, "Unmatched exit")
+            cash += price * qty - fee
+        require(cash >= 0 and len(holdings) <= max_positions, "Exposure")
+    require(not holdings, "Unresolved book")
+    return cash
+
+
 def summary(values):
     ordered = sorted(values)
     if not ordered:
@@ -70,21 +88,10 @@ def audit(source, out):
         require(Counter(map(signature, saved["fills"])) ==
                 Counter(signature(f) for f in report["fills"] if f["portfolio"] == book),
                 "Checkpoint fill mismatch")
-        cash = portfolio["starting_capital_paise"]
-        holdings = {}
         require(not saved["positions"] and not any(saved["daily_reserved_paise"].values()), "Unresolved book")
-        for fill in saved["fills"]:
-            qty, price, fee, sym = (fill[k] for k in ("qty","price","fee","symbol"))
-            require(qty > 0 and price > 0 and fee >= 0, "Invalid fill")
-            if fill["side"] == "BUY":
-                require(sym not in holdings, "Overlapping position")
-                holdings[sym] = qty
-                cash -= price * qty + fee
-            else:
-                require(holdings.pop(sym) == qty, "Unmatched exit")
-                cash += price * qty - fee
-            require(cash >= 0 and len(holdings) <= config["strategy"]["max_concurrent_positions"], "Exposure")
-        require(not holdings and cash == saved["cash_paise"] == portfolio["equity_paise"], "Cash mismatch")
+        cash = reconcile_cash(portfolio["starting_capital_paise"], saved["fills"],
+                              config["strategy"]["max_concurrent_positions"])
+        require(cash == saved["cash_paise"] == portfolio["equity_paise"], "Cash mismatch")
         by_book[book] = {key:portfolio[key] for key in ("equity_paise","max_drawdown_paise","realized_pnl_paise","fees_paid_paise")}
     for t in trades:
         start, end = map(stamp, (t["entry_at"], t["exit_at"]))
