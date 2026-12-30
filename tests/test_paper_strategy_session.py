@@ -617,6 +617,79 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.close()
             self.assertEqual(controller.status()["state"], "stopped")
 
+    def test_live_stale_candles_block_new_entries_and_expose_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bars = minute_candles(trade_date=date(2026, 12, 15))[:60]
+            clock = MutableClock(datetime(2026, 12, 15, 10, 18, 1, tzinfo=IST))
+            provider = FakeLiveProvider(clock, bars=bars)
+            broker = Mock()
+            config = strategy_config(
+                data_label="external", signal_mode="live",
+                live_symbols=[SYMBOL],
+                strategies=("opening_range", "momentum"),
+            )
+            config["strategy"]["max_candle_age_seconds"] = 60
+            controller = self.make_controller(
+                root, config, clock=clock, cache=FakeCache(minute=[]),
+                broker_quotes=broker, live_market_data=provider,
+            )
+            try:
+                controller.start()
+                report = wait_for(lambda: (
+                    (r := read_report(controller.report))
+                    and r["strategy"].get("scan")
+                    and any(
+                        "Stale live minute candles" in item
+                        for item in r["strategy"].get("rejections", [])
+                    )
+                    and r
+                ), message="Stale live candle rejection evidence was not published")
+                assert_paper_report_schema(self, report)
+                broker.assert_not_called()
+                self.assertEqual(report["fills"], [])
+                self.assertEqual(report["state"]["positions"], {})
+                strategy = report["strategy"]
+                candidate = strategy["scan"]["candidates"][0]
+                self.assertIn("Stale live minute candles", candidate["entry_blocked_reason"])
+                self.assertIn(
+                    "new PAPER entries blocked",
+                    candidate["entry_blocked_reason"],
+                )
+                provenance = candidate["provenance"]
+                self.assertEqual(provenance["candle_age_seconds"], 181.0)
+                self.assertEqual(provenance["max_candle_age_seconds"], 60)
+                self.assertFalse(provenance["candles_fresh"])
+                self.assertEqual(
+                    provenance["latest_completed_bar_at"],
+                    "2026-12-15T10:15:00+05:30",
+                )
+                evidence = strategy["verification"]["market_data"]["symbols"][SYMBOL]
+                self.assertEqual(evidence["candle_age_seconds"], 181.0)
+                self.assertEqual(evidence["max_candle_age_seconds"], 60)
+                self.assertFalse(evidence["candles_fresh"])
+                self.assertIn("Stale live minute candles", evidence["entry_blocked_reason"])
+                self.assertEqual(
+                    evidence["latest_completed_bar_at"],
+                    "2026-12-15T10:15:00+05:30",
+                )
+                self.assertEqual(
+                    strategy["verification"]["strategies"]["opening_range"]["entry"],
+                    "unverified",
+                )
+                self.assertEqual(
+                    strategy["verification"]["strategies"]["momentum"]["entry"],
+                    "unverified",
+                )
+                self.assertTrue(any(
+                    event["kind"] == "BLOCK"
+                    and "New entries blocked" in event["detail"]
+                    for event in report["events"]
+                ))
+            finally:
+                controller.stop()
+                controller.close()
+
     def test_journal_schema_is_readable_before_the_worker_publishes(self):
         from threading import Event
 

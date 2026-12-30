@@ -260,7 +260,7 @@ async def daily_history_diagnostic(request: Request):
               DEFAULT_HOLDOUT_FROM - timedelta(days=1))
     if request.url.path.endswith("/minute-history-diagnostic"):
         from backend.core.market_time import NSE_CALENDAR
-        while not NSE_CALENDAR.is_trading_day(end):
+        while not NSE_CALENDAR.is_historical_trading_day(end):
             end -= timedelta(days=1)
         try:
             result = await asyncio.to_thread(service.history_diagnostic, token, inst["symbol"], end, end, "1min")

@@ -61,6 +61,7 @@ from backend.execution.paper.independent_session import IndependentPaperSession
 from backend.reporting.paper import LatestHtmlWriter, publish_paper_report
 from backend.execution.paper.session import SessionConflict
 from backend.execution.paper.strategy_bridge import (
+    DEFAULT_MAX_CANDLE_AGE_SECONDS,
     ENTRY_WINDOW_END,
     ENTRY_WINDOW_START,
     ClosedPaperTrade,
@@ -876,6 +877,11 @@ class StrategyPaperSessionController:
                 "volume": provenance.get("volume"),
                 "skipped_rows": provenance.get("skipped_rows"),
                 "rejected_provider_bars": provenance.get("rejected_provider_bars"),
+                "latest_completed_bar_at": provenance.get("latest_completed_bar_at"),
+                "candle_age_seconds": provenance.get("candle_age_seconds"),
+                "max_candle_age_seconds": provenance.get("max_candle_age_seconds"),
+                "candles_fresh": provenance.get("candles_fresh"),
+                "entry_blocked_reason": item.get("entry_blocked_reason"),
                 "rejection_reason": item.get("rejection_reason"),
                 "error": provenance.get("error"),
                 "cache_written": bool(provenance.get("cache_written", False)),
@@ -1369,8 +1375,13 @@ class StrategyPaperSessionController:
                     "provenance": dict(candidate.get("provenance") or {}),
                     "candle_count": candle_count,
                     "rejection_reason": rejection,
+                    "entry_blocked_reason": candidate.get("entry_blocked_reason"),
                     "observed_at": observed_at,
                 }
+                if candidate.get("entry_blocked_reason"):
+                    detail = f"New entries blocked: {candidate['entry_blocked_reason']}"
+                    self._event(now, "BLOCK", symbol, detail)
+                    self._add_rejection(f"{symbol}: {detail}")
             if rejection:
                 detail = f"Signal rejected: {rejection}"
                 self._event(now, "BLOCK", symbol, detail)
@@ -1610,6 +1621,9 @@ class StrategyPaperSessionController:
                     signal_mode=strategy_cfg["signal_mode"],
                     live_candles=live_candles,
                     live_symbols=strategy_cfg.get("live_symbols") or [],
+                    max_candle_age_seconds=int(strategy_cfg.get(
+                        "max_candle_age_seconds", DEFAULT_MAX_CANDLE_AGE_SECONDS
+                    )),
                     portfolio_settings=portfolio_settings,
                     slippage_bps=int(config["slippage_bps"]),
                     max_quote_age_seconds=int(config["max_quote_age_seconds"]),
@@ -1643,6 +1657,9 @@ class StrategyPaperSessionController:
                     signal_mode=strategy_cfg["signal_mode"],
                     live_candles=live_candles,
                     live_symbols=strategy_cfg.get("live_symbols") or [],
+                    max_candle_age_seconds=int(strategy_cfg.get(
+                        "max_candle_age_seconds", DEFAULT_MAX_CANDLE_AGE_SECONDS
+                    )),
                 )
             if self._recovery is not None:
                 self._restore_checkpoint(session, self._recovery, live_mode)

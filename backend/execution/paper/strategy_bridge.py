@@ -67,9 +67,10 @@ SIGNAL_MODES = ("historical", "live")
 DEFAULT_EVALUATION_MODE = "shared"
 EVALUATION_MODES = ("shared", "independent")
 MAX_LIVE_SYMBOLS = 20
+DEFAULT_MAX_CANDLE_AGE_SECONDS = 180
 STRATEGY_CONFIG_FIELDS = {
     "enabled", "strategies", "max_concurrent_positions", "signal_mode", "live_symbols",
-    "evaluation_mode", "portfolios",
+    "evaluation_mode", "portfolios", "max_candle_age_seconds",
 }
 
 
@@ -206,6 +207,17 @@ def validate_strategy_config(value) -> dict:
         "signal_mode": signal_mode,
         "evaluation_mode": evaluation_mode,
     }
+    if "max_candle_age_seconds" in value:
+        max_candle_age = value["max_candle_age_seconds"]
+        if (
+            isinstance(max_candle_age, bool)
+            or not isinstance(max_candle_age, int)
+            or not 1 <= max_candle_age <= 3600
+        ):
+            raise ValueError(
+                "strategy.max_candle_age_seconds must be an integer between 1 and 3600"
+            )
+        cleaned_config["max_candle_age_seconds"] = max_candle_age
     if cleaned_symbols:
         cleaned_config["live_symbols"] = cleaned_symbols
     if cleaned_portfolios:
@@ -331,6 +343,7 @@ class SymbolEvaluation:
     as_of: date
     signals: list[StrategyResult]
     rejection_reason: Optional[str] = None
+    entry_blocked_reason: Optional[str] = None
     failures: list[str] = field(default_factory=list)
     candle_count: int = 0
     expected_bars: int = 0
@@ -526,11 +539,18 @@ class StrategySignalFeed:
         signal_mode: str = DEFAULT_SIGNAL_MODE,
         live_candles=None,
         live_symbols: Optional[Sequence[str]] = None,
+        max_candle_age_seconds: int = DEFAULT_MAX_CANDLE_AGE_SECONDS,
     ):
         if signal_mode not in SIGNAL_MODES:
             raise ValueError(f"Unknown signal mode: {signal_mode!r}")
         if signal_mode == "live" and live_candles is None:
             raise ValueError("Live signal mode requires a live candle provider.")
+        if (
+            isinstance(max_candle_age_seconds, bool)
+            or not isinstance(max_candle_age_seconds, int)
+            or not 1 <= max_candle_age_seconds <= 3600
+        ):
+            raise ValueError("max_candle_age_seconds must be an integer between 1 and 3600")
         self.cache = cache
         self.instruments = dict(instruments)
         self.strategies = self._validate_strategies(strategies)
@@ -542,6 +562,7 @@ class StrategySignalFeed:
             self.ranking_config.update(ranking_config)
         self.live_candles = live_candles
         self.live_symbols = [str(symbol) for symbol in (live_symbols or [])]
+        self.max_candle_age_seconds = max_candle_age_seconds
         self._ranker: Optional[MarketRanker] = None
         self._ranking_result = None
 
@@ -608,6 +629,58 @@ class StrategySignalFeed:
         if completeness is not None:
             parts.append(f"daily coverage {completeness:.0%}")
         return "; ".join(parts)
+
+    def _live_candle_freshness(
+        self, cleaned: Sequence[Candle], provenance: Mapping[str, object]
+    ) -> tuple[Optional[str], Optional[float], Optional[str]]:
+        """Return ``(entry_block_reason, age_seconds, latest_completed_bar_at)``.
+
+        Freshness is measured from the latest minute bar that had fully closed
+        at the provider's observation instant. Missing or unparseable
+        observation metadata fails closed for new entries; strategy SELL exits
+        remain evaluable. Callers must not use this gate to suppress exits.
+        """
+        raw_observed = provenance.get("observed_at")
+        if not isinstance(raw_observed, str) or not raw_observed.strip():
+            return (
+                "Live candle freshness unverified: provider observation time is missing.",
+                None,
+                None,
+            )
+        try:
+            observed = datetime.fromisoformat(raw_observed.strip().replace("Z", "+00:00"))
+            if observed.tzinfo is None:
+                raise ValueError("naive observation time")
+            observed = observed.astimezone(UTC)
+        except ValueError:
+            return (
+                "Live candle freshness unverified: provider observation time is invalid.",
+                None,
+                None,
+            )
+        completed = [
+            candle for candle in cleaned
+            if candle.trade_timestamp.astimezone(UTC) + timedelta(minutes=1) <= observed
+        ]
+        if not completed:
+            return (
+                "Incomplete live candle data: no minute bar had completed by the "
+                f"observation time {observed.isoformat()}.",
+                None,
+                None,
+            )
+        latest = max(completed, key=lambda candle: candle.trade_timestamp)
+        latest_close = latest.trade_timestamp.astimezone(UTC) + timedelta(minutes=1)
+        age = max(0.0, (observed - latest_close).total_seconds())
+        if age > self.max_candle_age_seconds:
+            return (
+                f"Stale live minute candles: latest completed bar closed {age:.1f}s "
+                f"before observation (limit {self.max_candle_age_seconds}s); "
+                "new PAPER entries blocked.",
+                round(age, 3),
+                latest_close.astimezone(IST).isoformat(),
+            )
+        return None, round(age, 3), latest_close.astimezone(IST).isoformat()
 
     def _evaluate_live_symbol(self, symbol: str, token: str) -> SymbolEvaluation:
         """Evaluate one symbol on today's live read-only minute bars.
@@ -708,6 +781,15 @@ class StrategySignalFeed:
                 provenance=provenance,
             )
 
+        entry_blocked_reason, candle_age, latest_completed_bar_at = (
+            self._live_candle_freshness(cleaned, provenance)
+        )
+        provenance["max_candle_age_seconds"] = self.max_candle_age_seconds
+        provenance["candle_age_seconds"] = candle_age
+        provenance["latest_completed_bar_at"] = latest_completed_bar_at
+        provenance["candles_fresh"] = entry_blocked_reason is None
+        if entry_blocked_reason:
+            provenance["entry_blocked_reason"] = entry_blocked_reason
         signals: list[StrategyResult] = []
         failures: list[str] = []
         for name in self.strategies:
@@ -727,6 +809,7 @@ class StrategySignalFeed:
             as_of=self.as_of,
             signals=signals,
             rejection_reason=reason,
+            entry_blocked_reason=entry_blocked_reason,
             failures=failures,
             candle_count=len(cleaned),
             expected_bars=0,
@@ -873,6 +956,12 @@ class StrategySignalFeed:
         live_mode = self.signal_mode == "live"
         if live_mode and evaluation.last_close_paise is not None:
             price_paise = evaluation.last_close_paise
+        signals = []
+        for item in evaluation.signals:
+            payload = item.to_dict()
+            if payload.get("side") == "BUY" and evaluation.entry_blocked_reason:
+                payload["entry_blocked_reason"] = evaluation.entry_blocked_reason
+            signals.append(payload)
         return {
             "symbol": symbol,
             "token": token,
@@ -886,12 +975,13 @@ class StrategySignalFeed:
             "provenance": evaluation.provenance,
             "selection_reason": selection_reason,
             "rejection_reason": evaluation.rejection_reason,
+            "entry_blocked_reason": evaluation.entry_blocked_reason,
             "failures": evaluation.failures,
             "candle_count": evaluation.candle_count,
             "expected_bars": evaluation.expected_bars,
             "missing_bars": evaluation.missing_bars,
             "unresolved_missing_bars": evaluation.unresolved_missing_bars,
-            "signals": [item.to_dict() for item in evaluation.signals],
+            "signals": signals,
         }
 
     def _instrument_by_symbol(self) -> dict[str, dict]:
@@ -1616,6 +1706,7 @@ class PaperStrategySession:
         signal_mode: str = DEFAULT_SIGNAL_MODE,
         live_candles=None,
         live_symbols: Optional[Sequence[str]] = None,
+        max_candle_age_seconds: int = DEFAULT_MAX_CANDLE_AGE_SECONDS,
         **engine_kwargs,
     ):
         self.as_of = as_of or current_trading_date()
@@ -1627,6 +1718,7 @@ class PaperStrategySession:
             lookback_days=lookback_days, ranking_config=ranking_config,
             signal_mode=signal_mode, live_candles=live_candles,
             live_symbols=self.live_symbols,
+            max_candle_age_seconds=max_candle_age_seconds,
         )
         engine_kwargs.pop("session_date", None)
         self.decision_engine = DecisionEngine(
@@ -1659,7 +1751,15 @@ class PaperStrategySession:
         for candidate in self.last_scan.get("candidates", []):
             symbol = candidate["symbol"]
             token = candidate["token"]
+            candidate_block = candidate.get("entry_blocked_reason")
             for item in candidate.get("signals", []):
+                if (
+                    candidate_block
+                    and isinstance(item, dict)
+                    and item.get("side") == "BUY"
+                    and not item.get("entry_blocked_reason")
+                ):
+                    item = {**item, "entry_blocked_reason": candidate_block}
                 yield symbol, token, item
 
     def _engine_equity_paise(self, engine: DecisionEngine, current_prices: Mapping[str, object]) -> int:
@@ -1797,6 +1897,13 @@ class PaperStrategySession:
             if paused or symbol in entered_symbols:
                 continue
             if symbol in self.decision_engine.open_positions:
+                continue
+            entry_blocked = item.get("entry_blocked_reason")
+            if entry_blocked:
+                self._evaluated_signals.add(key)
+                reason = str(entry_blocked)
+                rejections.append(f"{symbol} {strategy_name} BUY: {reason}")
+                event("BLOCK", symbol, f"{strategy_name} BUY rejected: {reason}")
                 continue
             pair = prices.get(symbol)
             if pair is None:

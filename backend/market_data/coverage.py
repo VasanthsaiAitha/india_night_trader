@@ -12,7 +12,7 @@ def expected_bars(start, end, interval):
     expected = {}
     day = start
     while day <= end:
-        if NSE_CALENDAR.is_trading_day(day):
+        if NSE_CALENDAR.is_historical_trading_day(day):
             if interval == "D":
                 expected[datetime.combine(day, datetime.min.time(), timezone.utc)] = day
             else:

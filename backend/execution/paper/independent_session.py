@@ -25,6 +25,7 @@ from backend.execution.paper.independent import (
     resolve_portfolios,
 )
 from backend.execution.paper.strategy_bridge import (
+    DEFAULT_MAX_CANDLE_AGE_SECONDS,
     DEFAULT_SIGNAL_MODE,
     ENTRY_WINDOW_END,
     ENTRY_WINDOW_START,
@@ -77,6 +78,7 @@ class IndependentPaperSession:
         signal_mode: str = DEFAULT_SIGNAL_MODE,
         live_candles=None,
         live_symbols: Optional[Sequence[str]] = None,
+        max_candle_age_seconds: int = DEFAULT_MAX_CANDLE_AGE_SECONDS,
         portfolio_settings: Optional[Mapping[str, PortfolioSettings]] = None,
         slippage_bps: int = 5,
         max_quote_age_seconds: int = 60,
@@ -95,6 +97,7 @@ class IndependentPaperSession:
             lookback_days=lookback_days, ranking_config=ranking_config,
             signal_mode=signal_mode, live_candles=live_candles,
             live_symbols=self.live_symbols,
+            max_candle_age_seconds=max_candle_age_seconds,
         )
         names = list(self.signal_feed.strategies)
         resolved = dict(portfolio_settings or resolve_portfolios(names))
@@ -150,7 +153,15 @@ class IndependentPaperSession:
         for candidate in self.last_scan.get("candidates", []):
             symbol = candidate["symbol"]
             token = candidate["token"]
+            candidate_block = candidate.get("entry_blocked_reason")
             for item in candidate.get("signals", []):
+                if (
+                    candidate_block
+                    and isinstance(item, dict)
+                    and item.get("side") == "BUY"
+                    and not item.get("entry_blocked_reason")
+                ):
+                    item = {**item, "entry_blocked_reason": candidate_block}
                 yield symbol, token, item
 
     # --------------------------------------------------------------- trading
@@ -298,6 +309,15 @@ class IndependentPaperSession:
                 if paused or symbol in entered:
                     continue
                 if symbol in engine.open_positions:
+                    continue
+                entry_blocked = item.get("entry_blocked_reason")
+                if entry_blocked:
+                    self._evaluated_signals.add(key)
+                    reason = str(entry_blocked)
+                    rejections.append(f"{symbol} {strategy_name} BUY: {reason}")
+                    self._event(events, current, "BLOCK", symbol,
+                                f"{strategy_name} BUY rejected: {reason}",
+                                strategy_name)
                     continue
                 self._evaluated_signals.add(key)
                 signal = self._signal_from_dict(symbol, token, item)

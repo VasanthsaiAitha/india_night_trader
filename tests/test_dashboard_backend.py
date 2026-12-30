@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+from contextlib import contextmanager
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 
@@ -293,6 +295,48 @@ class DashboardBackendTests(unittest.TestCase):
             self.assertEqual(signed_in.headers["cache-control"], "no-store")
             self.assertNotIn("123456", signed_in.text)
             self.assertNotIn("FAKE-ACCOUNT", signed_in.text)
+
+    def test_set_budget_survives_cash_evidence_read_failure(self):
+        self.prepare_orders()
+        original_connect = self.journal.connect
+        calls = {"read_only": 0}
+
+        @contextmanager
+        def flaky_connect(read_only=False, *args, **kwargs):
+            if read_only:
+                calls["read_only"] += 1
+                if calls["read_only"] == 1:
+                    raise sqlite3.OperationalError("database is locked")
+            with original_connect(read_only=read_only, *args, **kwargs) as db:
+                yield db
+
+        with patch.object(self.journal, "connect", side_effect=flaky_connect):
+            status = self.service.set_budget("100")
+        self.assertEqual(status["capital"]["allocated"], "100")
+        self.assertGreaterEqual(calls["read_only"], 1)
+        self.sdk.place_order.assert_not_called()
+
+    def test_dashboard_trading_date_accepts_verified_2027_and_fails_closed(self):
+        with self.journal.connect():
+            pass
+        for day in ("2026-12-31", "2027-01-01", "2027-01-04"):
+            with self.subTest(day=day):
+                self.service.set_trading_date(day)
+                self.assertEqual(json.loads(self.policy.read_bytes())["session_date"], day)
+                self.assertEqual(self.service.get_trading_date()["policy_session_date"], day)
+        for day in ("2026-01-15", "2027-01-26", "2027-01-30", "2027-10-29"):
+            with self.subTest(rejected=day), self.assertRaisesRegex(
+                    LiveCheckError, "not an NSE cash trading day"):
+                self.service.set_trading_date(day)
+        with self.assertRaisesRegex(LiveCheckError, "not verified"):
+            self.service.set_trading_date("2028-01-03")
+        self.service.now = lambda: datetime(2028, 1, 3, 10, tzinfo=IST)
+        for call in (self.service.get_trading_date, self.service.get_mis_policy,
+                     self.service.status):
+            with self.subTest(call=call.__name__), self.assertRaisesRegex(
+                    LiveCheckError, "not verified"):
+                call()
+        self.sdk.place_order.assert_not_called()
 
     def test_paper_settings_reload_and_cannot_save_broker_mode(self):
         root = self.root / "paper"

@@ -721,7 +721,7 @@ class HistoricalCache:
         with self._lock:
             with self._connect() as db:
                 for trade_date in normalized:
-                    if not NSE_CALENDAR.is_trading_day(trade_date):
+                    if not NSE_CALENDAR.is_historical_trading_day(trade_date):
                         continue
                     exists = db.execute(
                         """SELECT 1 FROM candles
@@ -797,7 +797,7 @@ class HistoricalCache:
             local = at.astimezone(IST)
             if at.second or at.microsecond:
                 continue
-            if not NSE_CALENDAR.is_trading_day(local.date()):
+            if not NSE_CALENDAR.is_historical_trading_day(local.date()):
                 continue
             if not (SESSION_OPEN <= local.time() < SESSION_CLOSE):
                 continue
@@ -964,7 +964,7 @@ class HistoricalCache:
         missing = []
         current = from_date
         while current <= to_date:
-            if NSE_CALENDAR.is_trading_day(current) and current not in cached:
+            if NSE_CALENDAR.is_historical_trading_day(current) and current not in cached:
                 missing.append(current)
             current += timedelta(days=1)
         return missing
@@ -977,7 +977,7 @@ class HistoricalCache:
         interval_minutes: int = 1,
     ) -> list[datetime]:
         """Intraday minute timestamps in session hours that are not cached."""
-        if not NSE_CALENDAR.is_trading_day(trade_date):
+        if not NSE_CALENDAR.is_historical_trading_day(trade_date):
             return []
         open_ts, close_ts = _session_bounds(trade_date)
         cached = {
@@ -1128,7 +1128,7 @@ class HistoricalCache:
         """The first trading day with no cached candle, scanning back from to_date."""
         current = to_date
         while current >= date(2020, 1, 1):
-            if NSE_CALENDAR.is_trading_day(current) and not self.has_candle_daily(symbol, token, current):
+            if NSE_CALENDAR.is_historical_trading_day(current) and not self.has_candle_daily(symbol, token, current):
                 return current
             current -= timedelta(days=1)
         return to_date
@@ -1156,7 +1156,7 @@ class HistoricalCache:
             d = _parse_date(first_date)
             end = _parse_date(last_date)
             while d <= end:
-                if NSE_CALENDAR.is_trading_day(d):
+                if NSE_CALENDAR.is_historical_trading_day(d):
                     expected += 1
                 d += timedelta(days=1)
         completeness = (trading_days / expected) if expected else 0.0
@@ -1203,7 +1203,7 @@ class HistoricalCache:
         expected_window = 0
         d = from_date
         while d <= to_date:
-            if NSE_CALENDAR.is_trading_day(d):
+            if NSE_CALENDAR.is_historical_trading_day(d):
                 expected_window += 1
             d += timedelta(days=1)
         completeness_window = (fetched_window / expected_window) if expected_window else 0.0
@@ -1298,7 +1298,7 @@ class HistoricalCache:
         cached = {c.trade_date: c for c in self.load_candles_daily(symbol, token, from_date, to_date)}
         current = from_date
         while current <= to_date:
-            if NSE_CALENDAR.is_trading_day(current):
+            if NSE_CALENDAR.is_historical_trading_day(current):
                 if current not in cached:
                     issues.append(CandleIssue(symbol, token, None, current, "missing",
                                               "No cached candle"))

@@ -9,7 +9,8 @@ from enum import Enum
 from ipaddress import IPv4Address
 
 from backend.core.market_time import (
-    IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, MIS_ESCALATE, MIS_EXIT_WARNING, NSE_CALENDAR,
+    CalendarError, IST, MIS_BROKER_CUTOFF, MIS_ENTRY_END, MIS_ESCALATE, MIS_EXIT_WARNING,
+    NSE_CALENDAR,
 )
 from backend.core.order_state import ACTIVE, TERMINAL
 from backend.brokers.kotak.client import LiveCheckError, amount
@@ -28,7 +29,10 @@ class SessionConfig:
     closes: time
 
     def is_trading_day(self) -> bool:
-        return NSE_CALENDAR.is_trading_day(self.session_date)
+        try:
+            return NSE_CALENDAR.is_trading_day(self.session_date)
+        except CalendarError:
+            return False
 
 
 @dataclass(frozen=True)
@@ -165,7 +169,11 @@ class Policy:
         if (self.opens.tzinfo is not None or self.closes.tzinfo is not None
                 or not time(9, 15) <= self.opens < self.closes <= time(15, 15)):
             raise LiveCheckError("Use an explicitly reviewed regular NSE cash session in India time.")
-        if not NSE_CALENDAR.is_trading_day(self.session_date):
+        try:
+            trading_day = NSE_CALENDAR.is_trading_day(self.session_date)
+        except CalendarError as exc:
+            raise LiveCheckError(str(exc)) from exc
+        if not trading_day:
             raise LiveCheckError(
                 f"Session date {self.session_date.isoformat()} is not an NSE cash trading day. "
                 "Review the date against the NSE holiday calendar."

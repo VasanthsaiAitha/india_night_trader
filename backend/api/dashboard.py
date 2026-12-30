@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import re
@@ -9,7 +10,7 @@ from threading import Lock
 
 from backend.brokers.kotak.client import LiveCheckError, amount
 from backend.brokers.kotak.session import KotakSession
-from backend.core.market_time import IST, UTC, current_trading_date, NSE_CALENDAR
+from backend.core.market_time import CalendarError, IST, UTC, current_trading_date, NSE_CALENDAR
 from backend.risk.funding import verified_cash, reconcile_verified_cash
 from backend.risk.policy import Mode, Policy, SessionConfig, BrokerEligibility
 from backend.execution.live.engine import SupervisedExecution
@@ -408,10 +409,16 @@ class DashboardKotak:
                 self.journal.save(db, f"live_budget:{today}", str(budget))
             return self.status()
 
+    def _current_trading_date(self, now=None):
+        try:
+            return current_trading_date(self.now() if now is None else now)
+        except CalendarError as exc:
+            raise LiveCheckError(str(exc)) from exc
+
     def get_trading_date(self):
         """Return the current NSE trading date in IST and the policy's session date."""
         now = self.now()
-        trading_date = current_trading_date(now)
+        trading_date = self._current_trading_date(now)
         policy = self._policy()
         return {
             "current_ist": now.astimezone(IST).isoformat(),
@@ -431,7 +438,11 @@ class DashboardKotak:
             day = date.fromisoformat(date_str)
         except (TypeError, ValueError):
             raise LiveCheckError("Enter the trading date in YYYY-MM-DD format.")
-        if not NSE_CALENDAR.is_trading_day(day):
+        try:
+            trading_day = NSE_CALENDAR.is_trading_day(day)
+        except CalendarError as exc:
+            raise LiveCheckError(str(exc)) from exc
+        if not trading_day:
             raise LiveCheckError(
                 f"{day.isoformat()} is not an NSE cash trading day. "
                 "Review the date against the NSE holiday calendar."
@@ -453,7 +464,7 @@ class DashboardKotak:
         eligibility = policy.broker_eligibility
         return {
             "session_date": policy.session_date.isoformat(),
-            "current_trading_date": current_trading_date(self.now()).isoformat(),
+            "current_trading_date": self._current_trading_date().isoformat(),
             "mis_broker_cutoff_ist": eligibility.mis_broker_cutoff.isoformat(),
             "eligibility_date_scoped": True,
             "rms_preflight_required": True,
@@ -526,9 +537,10 @@ class DashboardKotak:
                     key: (str(value) if isinstance(value, Decimal) else value)
                     for key, value in capital.items()
                 }
+            trading_date = self._current_trading_date()
             result["session_date"] = day
-            result["current_trading_date"] = current_trading_date(self.now()).isoformat()
-            result["session_matches_trading_date"] = policy.session_date == current_trading_date(self.now())
+            result["current_trading_date"] = trading_date.isoformat()
+            result["session_matches_trading_date"] = policy.session_date == trading_date
             result["mis_broker_cutoff_ist"] = policy.mis_broker_cutoff.isoformat()
             result["rms_preflight_required"] = True
         return result

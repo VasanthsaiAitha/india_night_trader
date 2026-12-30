@@ -370,6 +370,22 @@ class TestStrategyConfig(unittest.TestCase):
             "evaluation_mode": "independent",
             "live_symbols": ["TEST-EQ", "RELIANCE-EQ"],
         })
+        freshness = validate_strategy_config({
+            "enabled": True,
+            "strategies": ["opening_range"],
+            "signal_mode": "live",
+            "live_symbols": ["TEST-EQ"],
+            "max_candle_age_seconds": 180,
+        })
+        self.assertEqual(freshness, {
+            "enabled": True,
+            "strategies": ["opening_range"],
+            "max_concurrent_positions": 1,
+            "signal_mode": "live",
+            "evaluation_mode": "shared",
+            "max_candle_age_seconds": 180,
+            "live_symbols": ["TEST-EQ"],
+        })
 
     def test_validate_strategy_config_rejects_invalid_values(self):
         invalid = [
@@ -391,6 +407,11 @@ class TestStrategyConfig(unittest.TestCase):
             {"enabled": True, "signal_mode": "live",
              "live_symbols": [f"SYM{i}-EQ" for i in range(21)]},
             {"enabled": True, "signal_mode": "live", "live_symbols": "TEST-EQ"},
+            {"enabled": True, "max_candle_age_seconds": 0},
+            {"enabled": True, "max_candle_age_seconds": 3601},
+            {"enabled": True, "max_candle_age_seconds": True},
+            {"enabled": True, "max_candle_age_seconds": "180"},
+            {"enabled": True, "max_candle_age_seconds": 180.0},
         ]
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -1257,6 +1278,96 @@ class TestPaperStrategySession(unittest.TestCase):
         self.assertEqual(no_short["fills"], [])
         self.assertEqual(no_short["open_positions"], 0)
 
+    def test_stale_candle_entry_block_prevents_new_buy_and_records_rejection(self):
+        session = build_strategy_session()
+        reason_text = (
+            "Stale live minute candles: latest completed bar closed 181.0s "
+            "before observation (limit 180s); new PAPER entries blocked."
+        )
+        session.last_scan = {"candidates": [{
+            "symbol": SYMBOL,
+            "token": TOKEN,
+            "entry_blocked_reason": reason_text,
+            "signals": [{
+                "strategy": "opening_range", "side": "BUY", "confidence": 0.9,
+                "entry_inr": 10.50, "stop_inr": 9.90, "target_inr": 10.90,
+                "reason": "Test entry signal", "as_of": SESSION_DATE.isoformat(),
+                "indicators": {},
+            }],
+        }]}
+        result = session.process_quotes(
+            {SYMBOL: {"bid_paise": 1049, "ask_paise": 1050}},
+            datetime(2026, 12, 15, 10, 0, tzinfo=IST),
+        )
+        self.assertEqual(result["fills"], [])
+        self.assertEqual(result["open_positions"], 0)
+        self.assertEqual(session.decision_engine.open_positions, {})
+        self.assertTrue(any(
+            f"{SYMBOL} opening_range BUY: {reason_text}" in item
+            for item in result["rejections"]
+        ))
+        self.assertTrue(any(
+            event["kind"] == "BLOCK" and reason_text in event["detail"]
+            for event in result["events"]
+        ))
+
+    def test_stale_scan_does_not_block_stop_or_strategy_sell_exits(self):
+        quotes = {SYMBOL: {"bid_paise": 1049, "ask_paise": 1050}}
+        stale_block = "Stale live minute candles: new PAPER entries blocked."
+
+        # Existing stop/target exit still executes while a stale scan blocks entries.
+        stopped_session = build_strategy_session()
+        stopped_session.run_scan()
+        entered = stopped_session.process_quotes(
+            quotes, datetime(2026, 12, 15, 10, 0, tzinfo=IST)
+        )
+        self.assertEqual(entered["open_positions"], 1)
+        stopped_session.last_scan = {"candidates": [{
+            "symbol": SYMBOL, "token": TOKEN,
+            "entry_blocked_reason": stale_block,
+            "signals": [{
+                "strategy": "opening_range", "side": "BUY", "confidence": 0.9,
+                "entry_inr": 10.50, "stop_inr": 9.90, "target_inr": 10.90,
+                "reason": "Stale entry signal", "as_of": SESSION_DATE.isoformat(),
+                "indicators": {},
+            }],
+        }]}
+        stopped = stopped_session.process_quotes(
+            {SYMBOL: {"bid_paise": 980, "ask_paise": 981}},
+            datetime(2026, 12, 15, 10, 2, tzinfo=IST),
+        )
+        self.assertEqual(len(stopped["fills"]), 1)
+        self.assertEqual(stopped["fills"][0]["side"], "SELL")
+        self.assertEqual(stopped["fills"][0]["exit_reason"], "stop")
+        self.assertEqual(stopped["open_positions"], 0)
+
+        # Strategy SELL exit still executes on a stale candidate scan.
+        sell_session = build_strategy_session()
+        sell_session.run_scan()
+        entered = sell_session.process_quotes(
+            quotes, datetime(2026, 12, 15, 10, 0, tzinfo=IST)
+        )
+        self.assertEqual(entered["open_positions"], 1)
+        sell_session.last_scan = {"candidates": [{
+            "symbol": SYMBOL, "token": TOKEN,
+            "entry_blocked_reason": stale_block,
+            "signals": [{
+                "strategy": "vwap", "side": "SELL", "confidence": 0.6,
+                "entry_inr": 10.60, "stop_inr": 10.80, "target_inr": 10.20,
+                "reason": "Test exit signal", "as_of": SIGNAL_DATE.isoformat(),
+                "indicators": {},
+            }],
+        }]}
+        sell_session._scan_generation += 1
+        sold = sell_session.process_quotes(
+            {SYMBOL: {"bid_paise": 1060, "ask_paise": 1061}},
+            datetime(2026, 12, 15, 10, 5, tzinfo=IST),
+        )
+        self.assertEqual(len(sold["fills"]), 1)
+        self.assertEqual(sold["fills"][0]["side"], "SELL")
+        self.assertEqual(sold["fills"][0]["exit_reason"], "strategy_exit")
+        self.assertEqual(sold["open_positions"], 0)
+
     def test_incomplete_session_scan_produces_no_signals_to_trade(self):
         cache = FakeCache(minute=minute_candles(drop={370, 371, 372, 373, 374}))
         session = build_strategy_session(cache=cache)
@@ -1398,11 +1509,117 @@ class TestLiveSignalFeed(unittest.TestCase):
         self.assertEqual({item["side"] for item in candidate["signals"]}, {"HOLD"})
         self.assertTrue(all(item["reason"] for item in candidate["signals"]))
 
+    def test_live_freshness_boundary_and_stale_entry_block_evidence(self):
+        bars = minute_candles(trade_date=SESSION_DATE)
+        last_close = bars[-1].trade_timestamp + timedelta(minutes=1)
+
+        def feed_at(observed: datetime, *, limit: int = 180):
+            return StrategySignalFeed(
+                FakeCache(minute=[]), instruments_fixture(),
+                strategies=["opening_range", "momentum", "vwap"],
+                as_of=SESSION_DATE, signal_mode="live",
+                live_candles=lambda symbol, token, day: (bars, {
+                    "source": "test_live_read_only",
+                    "observed_at": observed.astimezone(UTC).isoformat(),
+                }),
+                live_symbols=[SYMBOL],
+                max_candle_age_seconds=limit,
+            )
+
+        fresh_scan = feed_at(last_close + timedelta(seconds=180)).scan()
+        fresh = fresh_scan["candidates"][0]
+        self.assertIsNone(fresh["entry_blocked_reason"])
+        self.assertTrue(fresh["provenance"]["candles_fresh"])
+        self.assertEqual(fresh["provenance"]["candle_age_seconds"], 180.0)
+        self.assertEqual(fresh["provenance"]["max_candle_age_seconds"], 180)
+        self.assertEqual(
+            fresh["provenance"]["latest_completed_bar_at"],
+            last_close.astimezone(IST).isoformat(),
+        )
+        self.assertTrue(all(
+            "entry_blocked_reason" not in item
+            for item in fresh["signals"] if item["side"] == "BUY"
+        ))
+
+        stale_scan = feed_at(last_close + timedelta(seconds=181)).scan()
+        stale = stale_scan["candidates"][0]
+        self.assertIsNone(stale["rejection_reason"])
+        self.assertIn("Stale live minute candles", stale["entry_blocked_reason"])
+        self.assertIn("181.0s", stale["entry_blocked_reason"])
+        self.assertIn("limit 180s", stale["entry_blocked_reason"])
+        self.assertFalse(stale["provenance"]["candles_fresh"])
+        self.assertEqual(stale["provenance"]["candle_age_seconds"], 181.0)
+        self.assertEqual(stale["provenance"]["max_candle_age_seconds"], 180)
+        buy_signals = [item for item in stale["signals"] if item["side"] == "BUY"]
+        self.assertEqual({item["strategy"] for item in buy_signals},
+                         {"opening_range", "momentum"})
+        self.assertTrue(all(
+            item["entry_blocked_reason"] == stale["entry_blocked_reason"]
+            for item in buy_signals
+        ))
+        self.assertTrue(all(
+            "entry_blocked_reason" not in item
+            for item in stale["signals"] if item["side"] != "BUY"
+        ))
+
+    def test_live_freshness_fails_closed_on_missing_invalid_or_incomplete_bars(self):
+        bars = minute_candles(trade_date=SESSION_DATE)
+        cases = [
+            ({}, "observation time is missing"),
+            ({"observed_at": "not-a-timestamp"}, "observation time is invalid"),
+            ({"observed_at": "2026-12-15T10:00:00"}, "observation time is invalid"),
+            ({"observed_at": "2026-12-15T03:45:30+00:00"}, "no minute bar had completed"),
+        ]
+        for provenance, expected in cases:
+            with self.subTest(provenance=provenance):
+                feed = StrategySignalFeed(
+                    FakeCache(minute=[]), instruments_fixture(),
+                    as_of=SESSION_DATE, signal_mode="live",
+                    live_candles=lambda symbol, token, day, p=provenance: (
+                        bars, {"source": "test_live_read_only", **p}
+                    ),
+                    live_symbols=[SYMBOL],
+                )
+                candidate = feed.scan()["candidates"][0]
+                self.assertIn(expected, candidate["entry_blocked_reason"])
+                self.assertFalse(candidate["provenance"]["candles_fresh"])
+                self.assertIsNone(candidate["provenance"]["candle_age_seconds"])
+                self.assertTrue(all(
+                    item["entry_blocked_reason"] == candidate["entry_blocked_reason"]
+                    for item in candidate["signals"] if item["side"] == "BUY"
+                ))
+
+    def test_live_freshness_ignores_unfinished_latest_bar(self):
+        bars = minute_candles(trade_date=SESSION_DATE)[:61]  # 09:15..10:15
+        observed = datetime(2026, 12, 15, 10, 15, 30, tzinfo=IST)
+        feed = StrategySignalFeed(
+            FakeCache(minute=[]), instruments_fixture(),
+            as_of=SESSION_DATE, signal_mode="live",
+            live_candles=lambda symbol, token, day: (bars, {
+                "source": "test_live_read_only",
+                "observed_at": observed.astimezone(UTC).isoformat(),
+            }),
+            live_symbols=[SYMBOL],
+        )
+        candidate = feed.scan()["candidates"][0]
+        self.assertIsNone(candidate["entry_blocked_reason"])
+        self.assertEqual(candidate["provenance"]["candle_age_seconds"], 30.0)
+        self.assertEqual(
+            candidate["provenance"]["latest_completed_bar_at"],
+            "2026-12-15T10:15:00+05:30",
+        )
+
     def test_live_configuration_requires_provider(self):
         with self.assertRaisesRegex(ValueError, "live candle provider"):
             StrategySignalFeed(
                 FakeCache(), instruments_fixture(), as_of=SESSION_DATE,
                 signal_mode="live", live_candles=None, live_symbols=[SYMBOL],
+            )
+        with self.assertRaisesRegex(ValueError, "max_candle_age_seconds"):
+            StrategySignalFeed(
+                FakeCache(), instruments_fixture(), as_of=SESSION_DATE,
+                signal_mode="live", live_candles=lambda *_: ([], {}),
+                live_symbols=[SYMBOL], max_candle_age_seconds=0,
             )
 
 

@@ -446,7 +446,7 @@ class Backtester:
         test_dates = []
         d = from_date
         while d <= to_date:
-            if NSE_CALENDAR.is_trading_day(d) and d < effective_holdout:
+            if NSE_CALENDAR.is_historical_trading_day(d) and d < effective_holdout:
                 test_dates.append(d)
             d += timedelta(days=1)
 

@@ -502,6 +502,47 @@ class IndependentSessionTests(unittest.TestCase):
         self.assertEqual(session.last_quotes, {})
         self.assertIsNone(session.last_price_for(SYMBOL))
 
+    def test_stale_entry_block_blocks_buys_and_preserves_strategy_sell_exit(self):
+        names = ("opening_range", "momentum")
+        stale_block = "Stale live minute candles: new PAPER entries blocked."
+        session = make_independent(strategies=names)
+        stale = crafted_candidate(SYMBOL, TOKEN, names)
+        stale["entry_blocked_reason"] = stale_block
+        session.accept_scan({"candidates": [stale]})
+        blocked = session.process_quotes({SYMBOL: quote_row(1000, 1005)}, NOW)
+        self.assertEqual(blocked["fills"], [])
+        self.assertEqual(session.open_positions_count(), 0)
+        self.assertEqual(len(blocked["rejections"]), 2)
+        self.assertTrue(all(stale_block in item for item in blocked["rejections"]))
+        for engine in session.books.values():
+            self.assertEqual(engine.open_positions, {})
+            self.assertEqual(engine.cash_paise, engine.starting_capital_paise)
+
+        session.accept_scan({"candidates": [
+            crafted_candidate(SYMBOL, TOKEN, names),
+        ]})
+        entered = session.process_quotes(
+            {SYMBOL: quote_row(1000, 1005)}, NOW + timedelta(minutes=1)
+        )
+        self.assertEqual(len(entered["fills"]), 2)
+        self.assertEqual(session.open_positions_count(), 2)
+
+        sell = crafted_candidate(
+            SYMBOL, TOKEN, names, side="SELL",
+            entry=10.60, stop=10.80, target=10.20,
+        )
+        sell["entry_blocked_reason"] = stale_block
+        session.accept_scan({"candidates": [sell]})
+        sold = session.process_quotes(
+            {SYMBOL: quote_row(1060, 1061)}, NOW + timedelta(minutes=2)
+        )
+        self.assertEqual(len(sold["fills"]), 2)
+        self.assertEqual({fill["side"] for fill in sold["fills"]}, {"SELL"})
+        self.assertEqual(
+            {fill["exit_reason"] for fill in sold["fills"]}, {"strategy_exit"}
+        )
+        self.assertEqual(session.open_positions_count(), 0)
+
     def test_malformed_quotes_are_skipped_without_error_fills_or_pricing(self):
         bad_quotes = [
             None,
