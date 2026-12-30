@@ -1,5 +1,13 @@
 # Project status
 
+## Phase 7.1 audit
+
+All 26 simulated fills reconciled to three flat portfolios and net INR −842.13. All 28 evidence checksums passed. Offline changes isolate HTML writes, expose dated scan/fill timing and provide a read-only standalone monitor. Live cutoff behavior remains unexercised. [Trade audit](testing/phase-7-dec-30-trade-audit.md)
+
+## December 30, 2026 PAPER validation
+
+The supervised Kotak REST session ran at `4198e0c`. The last recorded worker state was **complete** and the automated evidence assessment was **PARTIALLY VERIFIED**. The maximum accepted quote gap was 16.962166599998454 seconds, the minimum recorded REST spacing was 7.353554700001041 seconds, and recorded database write failures were 0. SQLite snapshot integrity results were {'research.sqlite3': ['ok'], 'strategy-checkpoint.sqlite3': ['ok']}. The Phase 7 merge gate remains open pending reconciliation and review of the local evidence archive.
+
 ## Phase 7 execution reliability
 
 The isolated feature branch implements background live candle scans, prioritized monotonic REST pacing, a configurable PAPER cutoff buffer and System Health feed diagnostics. Kotak depth streaming is opt-in and locally mocked. End-to-end live cutoff, market-data gap, broker timestamps and stream entitlement are pending supervised verification. [Phase 7 architecture](architecture/execution-reliability.md) [Performance](testing/phase-7-performance.md)

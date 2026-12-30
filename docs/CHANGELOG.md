@@ -1,5 +1,9 @@
 # Changelog
 
+## Phase 7.1 · PAPER audit and observability
+
+Added offline reconciliation, per-fill decision age, first-observed scan timestamps, bounded live HTML publication, write-stage timings, a read-only clock probe and standalone session monitor. Added regression coverage for missing cutoff quotes, restart, multi-portfolio exits, slow rendering and cash reconciliation. [Audit](testing/phase-7-dec-30-trade-audit.md)
+
 ## Phase 7 · Execution reliability
 
 - Separate live PAPER candle scanning from the portfolio decision loop, reserve time before cutoff and report unresolved exposure when quotes are missing.

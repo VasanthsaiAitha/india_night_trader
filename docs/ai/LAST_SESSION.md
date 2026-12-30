@@ -1,5 +1,11 @@
 # Last session
 
+The [Phase 7.1 trade audit](../testing/phase-7-dec-30-trade-audit.md) supersedes the automated partial closeout for trade reconciliation. Mandatory exit and live dashboard checks remain outstanding.
+
+## December 30, 2026 PAPER validation
+
+The supervised Kotak REST session ran at `4198e0c`. The last recorded worker state was **complete** and the automated evidence assessment was **PARTIALLY VERIFIED**. The maximum accepted quote gap was 16.962166599998454 seconds, the minimum recorded REST spacing was 7.353554700001041 seconds, and recorded database write failures were 0. SQLite snapshot integrity results were {'research.sqlite3': ['ok'], 'strategy-checkpoint.sqlite3': ['ok']}. The Phase 7 merge gate remains open pending reconciliation and review of the local evidence archive.
+
 ## Phase 7
 
 See the [rolling Phase 7 checkpoint](../AI_HANDOFF.md#phase-7-checkpoint), the [timing investigation](../architecture/execution-reliability.md) and the [supervised validation runbook](../testing/phase-7-live-validation.md).

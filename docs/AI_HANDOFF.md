@@ -1,5 +1,13 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+## Phase 7.1 audit checkpoint
+
+The tested December 30 commit is 4198e0c. A read-only copy passed all 28 hashes. Trade reconstruction matched 26 unique fills to 13 exits. Reproduce the local JSON, CSV and HTML with scripts.utilities.audit_paper_session against the frozen copy. Original evidence is unchanged. See the [audit](testing/phase-7-dec-30-trade-audit.md), [cutoff fixtures](testing/phase-7-cutoff-validation.md) and [standalone monitor](testing/phase-7-dashboard-validation.md). Continue with supervised live cutoff and exposure timing validation. The Windows build and 31 serial Edge browser checks passed during development.
+
+## December 30, 2026 PAPER validation
+
+The supervised Kotak REST session ran at `4198e0c`. The last recorded worker state was **complete** and the automated evidence assessment was **PARTIALLY VERIFIED**. The maximum accepted quote gap was 16.962166599998454 seconds, the minimum recorded REST spacing was 7.353554700001041 seconds, and recorded database write failures were 0. SQLite snapshot integrity results were {'research.sqlite3': ['ok'], 'strategy-checkpoint.sqlite3': ['ok']}. The Phase 7 merge gate remains open pending reconciliation and review of the local evidence archive.
+
 ## Phase 7 checkpoint
 
 The feature worktree starts from fetched main `49504c1`, which includes News Intelligence. The December 29 archive was unavailable at the specified path. See the [timing investigation](architecture/execution-reliability.md), [aggregate trade diagnostics](testing/phase-7-dec-29-diagnostics.md) and [measured cache performance](testing/phase-7-performance.md). No live broker calls were made. Real market validation still requires a supervised PAPER session.

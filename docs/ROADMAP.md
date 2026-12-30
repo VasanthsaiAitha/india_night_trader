@@ -1,5 +1,13 @@
 # Development roadmap
 
+## Next Phase 7 milestone
+
+Collect supervised REST-only evidence of exposure through the advance exit window, read-only dashboard operation and per-position monitoring during scans. Keep the merge gate open. [Cutoff validation](testing/phase-7-cutoff-validation.md) · [Research backlog](research/strategy-improvement-backlog.md)
+
+## December 30, 2026 PAPER validation
+
+The supervised Kotak REST session ran at `4198e0c`. The last recorded worker state was **complete** and the automated evidence assessment was **PARTIALLY VERIFIED**. The maximum accepted quote gap was 16.962166599998454 seconds, the minimum recorded REST spacing was 7.353554700001041 seconds, and recorded database write failures were 0. SQLite snapshot integrity results were {'research.sqlite3': ['ok'], 'strategy-checkpoint.sqlite3': ['ok']}. The Phase 7 merge gate remains open pending reconciliation and review of the local evidence archive.
+
 ## Phase 7 readiness gate
 
 The feature branch contains offline-tested PAPER timing and monitoring changes. Keep REST as the default for the next supervised validation. Measure cutoff exits, per-symbol quote cadence, REST starts and scheduler contention before promoting streaming. Validate shadow candle data with a verified trade feed and authorized broker bars. [Supervised validation](testing/phase-7-live-validation.md)
