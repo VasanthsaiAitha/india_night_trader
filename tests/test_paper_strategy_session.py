@@ -730,6 +730,40 @@ class StrategyControllerTests(unittest.TestCase):
                 release.set()
                 controller.close()
 
+    def test_restart_near_cutoff_preserves_open_position_until_fresh_quote(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
+            provider = FakeLiveProvider(clock)
+            config = strategy_config(data_label="external", signal_mode="live", live_symbols=[SYMBOL])
+            config["sessions"]["2026-12-15"]["exit_after"] = "15:05"
+
+            def instance():
+                controller = self.make_controller(Path(folder), config, clock=clock, live_market_data=provider)
+                controller.background_live_scans = True
+                return controller
+
+            first = instance()
+            try:
+                first.start()
+                wait_for(lambda: (read_report(first.report) or {}).get("state", {}).get("positions"))
+            finally:
+                first.close()
+            original = provider.quotes
+            provider.quotes = lambda *_: []
+            clock.set(datetime(2026, 12, 15, 15, 4, 31, tzinfo=IST))
+            second = instance()
+            try:
+                second.start()
+                wait_for(lambda: second.status()["system_health"]["positions_awaiting_quotes"])
+                self.assertEqual(len(read_report(second.report)["fills"]), 1)
+                clock.set(datetime(2026, 12, 15, 15, 4, 50, tzinfo=IST))
+                provider.quotes = original
+                report = wait_for(lambda: (r := read_report(second.report)) and len(r["fills"]) == 2 and r)
+                self.assertEqual([f["side"] for f in report["fills"]], ["BUY", "SELL"])
+                self.assertEqual(datetime.fromisoformat(report["fills"][-1]["at"]), clock())
+            finally:
+                second.close()
+
     def test_stream_disconnect_keeps_position_until_fresh_recovery(self):
         from threading import Event
 

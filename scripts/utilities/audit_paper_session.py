@@ -188,6 +188,19 @@ def audit(source, out):
                        sampled_processing_ms=summary([x["system_health"]["quote_processing_ms"] for x in h
                                                       if x["system_health"].get("quote_processing_ms") is not None]),
                        db_integrity=integrity)
+    publications, journal_writes, completed = [], [], set()
+    for sample in h:
+        health = sample["system_health"]
+        stamps = [health.get(k) for k in ("last_checkpoint_at", "last_report_at", "last_database_write_at")]
+        if not all(stamps) or stamps[-1] in completed:
+            continue
+        checkpoint_at, report_at, db_at = map(stamp, stamps)
+        if checkpoint_at <= report_at <= db_at:
+            completed.add(stamps[-1])
+            publications.append((report_at-checkpoint_at).total_seconds()*1000)
+            journal_writes.append((db_at-report_at).total_seconds()*1000)
+    diagnostics.update(sampled_completed_write_cycles=len(completed), sampled_publication_ms=summary(publications),
+                       sampled_post_publication_journal_ms=summary(journal_writes))
     result = dict(metadata=meta,config_sha256=hashlib.sha256((source/"config.json").read_bytes()).hexdigest(),
                   trades=trades,limitations="Entry/exit times are PAPER decisions. Position id, original book levels, exchange times and full per-symbol quote paths are unavailable. Signal keys matched by strategy, symbol and reason. Isolated marks are modeled net liquidation estimates from portfolio equity during sole exposure; they can omit concurrent exposure.")
     require(report["starting_cash"] + sum(t["net_pnl_paise"] for t in trades) ==
