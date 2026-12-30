@@ -4,7 +4,7 @@
 
 Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](testing/news-phase63-verification.md).
 
-- [Phase 6.3 verification](testing/news-phase63-verification.md), [monitoring runbook](guides/news-monitoring-runbook.md), [provider permission matrix](guides/news-provider-permissions.md)
+- [Monitoring runbook](guides/news-monitoring-runbook.md), [provider permission matrix](architecture/news-permissions.md)
 - [Phase 6.1 live verification](testing/news-live-verification.md)
 - [Phase 6.2 quality evaluation](testing/news-quality-evaluation.md)
 
@@ -25,6 +25,10 @@ See the [December 29 independent PAPER verification](testing/dec-29-pre-merge.md
 
 - [Supervised MIS pilot and recovery](guides/supervised-mis.md)
 - [Inventory and transaction charges](architecture/accounting.md)
+
+### December 29, 2026 · Automated News Intelligence & Scheduled Monitoring (Phase 6.3)
+
+Phase 6.3 implements persistent, single-worker news monitoring and reporting on branch `feature/news-intelligence`: a code-owned provider permission matrix mirrored into SQLite (`news_provider_permissions`), single-worker scheduler lease with heartbeat, permission-gated scheduled live refreshes (disabled by default; all four built-in RSS providers remain permission-blocked for scheduled live collection), dashboard-only alert center with deduplication and preference filters, automated pre-market briefings, intraday summaries, and EOD reports (HTML/Markdown/JSON, point-in-time safe), human quality labeling workflow with hidden prediction fields and confusion matrix evaluation, and an isolated decision-window trading research interface. News score context remains strictly research-only and never affects PAPER signals or orders. Verification: 110 targeted backend news tests OK, 6 architecture boundary checks OK, dashboard Vite build passed (69 modules), and 3 Playwright Edge browser tests passed. See [news permissions](architecture/news-permissions.md), [monitoring runbook](guides/news-monitoring-runbook.md), [news architecture](architecture/news-intelligence.md), and [user guide](guides/news-intelligence.md).
 
 ### December 28, 2026 · Breaking News Intelligence (Phase 6)
 
