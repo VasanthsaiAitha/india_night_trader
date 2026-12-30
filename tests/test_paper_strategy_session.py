@@ -682,7 +682,18 @@ class StrategyControllerTests(unittest.TestCase):
                 controller.close()
 
     def test_advance_cutoff_requires_fresh_quote_and_keeps_actual_time(self):
-        with tempfile.TemporaryDirectory() as folder:
+        from threading import Event
+        from backend.reporting.paper import write_html
+
+        rendering, release = Event(), Event()
+
+        def delayed_render(payload, path):
+            rendering.set()
+            if not release.wait(15):
+                raise TimeoutError("HTML rendering was not released")
+            write_html(payload, path)
+
+        with tempfile.TemporaryDirectory() as folder, patch("backend.reporting.paper.write_html", delayed_render):
             clock = MutableClock(datetime(2026, 12, 15, 10, 0, tzinfo=IST))
             provider = FakeLiveProvider(clock)
             original_quotes = provider.quotes
@@ -699,6 +710,7 @@ class StrategyControllerTests(unittest.TestCase):
             try:
                 controller.start()
                 wait_for(lambda: (read_report(controller.report) or {}).get("state", {}).get("positions"))
+                self.assertTrue(rendering.wait(3))
                 provider.quotes = lambda *_: []
                 clock.set(datetime(2026, 12, 15, 15, 4, 30, tzinfo=IST))
                 wait_for(lambda: controller.status()["system_health"]["positions_awaiting_quotes"])
@@ -712,7 +724,10 @@ class StrategyControllerTests(unittest.TestCase):
                 self.assertEqual(datetime.fromisoformat(report["fills"][-1]["at"]), clock())
                 self.assertEqual(report["fills"][-1]["side"], "SELL")
                 self.assertEqual(controller.status()["system_health"]["cutoff_at"][-14:], "15:05:00+05:30")
+                self.assertFalse(release.is_set())
+                self.assertIn("quote_timestamp", report["fills"][-1])
             finally:
+                release.set()
                 controller.close()
 
     def test_stream_disconnect_keeps_position_until_fresh_recovery(self):

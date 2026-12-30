@@ -58,7 +58,7 @@ from backend.execution.paper.checkpoint import PaperCheckpoint, restore_books, s
 from backend.execution.paper.configuration import clock as parse_time, validate_config
 from backend.execution.paper.independent import resolve_portfolios
 from backend.execution.paper.independent_session import IndependentPaperSession
-from backend.reporting.paper import publish_paper_report
+from backend.reporting.paper import LatestHtmlWriter, publish_paper_report
 from backend.execution.paper.session import SessionConflict
 from backend.execution.paper.strategy_bridge import (
     ENTRY_WINDOW_END,
@@ -215,6 +215,8 @@ class StrategyPaperSessionController:
         self.offline_quotes = offline_quotes
         self._stream_fallback = False
         self.background_live_scans = background_live_scans
+        self._html_writer = None
+        self._write_timings = {}
         self.exit_buffer_seconds = int(exit_buffer_seconds)
         if not 0 <= self.exit_buffer_seconds <= 120:
             raise ValueError("Exit buffer must be between 0 and 120 seconds.")
@@ -495,6 +497,7 @@ class StrategyPaperSessionController:
             if callable(getattr(self._live_provider, "request_spacing", None)) else {},
             "maximum_quote_gap_seconds": self._max_accepted_quote_gap,
             "quote_processing_ms": self._quote_processing_ms,
+            "last_write_timings": dict(self._write_timings),
             "max_poll_wake_delay_ms": self._max_poll_wake_delay_ms,
             "positions_awaiting_quotes": list(self._positions_awaiting_quotes),
             "recent_feed_events": list(self._recent_feed_events),
@@ -1229,10 +1232,18 @@ class StrategyPaperSessionController:
             self._now(), outcome[0], sum(len(engine.open_positions) for engine in books.values()),
         )
         self.output.mkdir(parents=True, exist_ok=True)
+        started = perf_counter()
         self._save_checkpoint(session, config)
-        publish_paper_report(data, self.report, self.html_report)
+        checkpoint_done = perf_counter()
+        publish_paper_report(data, self.report, self.html_report, html_writer=self._html_writer)
+        published = perf_counter()
         self._last_report_at = self._now().isoformat()
         self._persist_report(data)
+        self._write_timings = {
+            "checkpoint_ms": (checkpoint_done - started) * 1000,
+            "report_publication_ms": (published - checkpoint_done) * 1000,
+            "journal_ms": (perf_counter() - published) * 1000,
+        }
         with self.lock:
             strategy_snapshot = {
                 "signal_as_of": session.as_of.isoformat(),
@@ -1566,6 +1577,7 @@ class StrategyPaperSessionController:
             execution_exit = exit_deadline
             live_candles = provider.minute_candles if provider is not None else None
             if background_scans:
+                self._html_writer = LatestHtmlWriter()
                 execution_exit = max(
                     datetime.combine(today, entries_until, IST),
                     exit_deadline - timedelta(seconds=self.exit_buffer_seconds),
@@ -1842,6 +1854,12 @@ class StrategyPaperSessionController:
                             # with stale bids the session no longer holds.
                             self._last_quotes = {}
                         result = session.process_quotes(valid, now, paused=paused)
+                        for fill in result["fills"]:
+                            quote = valid[fill["symbol"]]
+                            fill["quote_timestamp"] = quote["timestamp"]
+                            fill["observed_spread_paise"] = quote["ask_paise"] - quote["bid_paise"]
+                            fill["quote_age_at_decision_seconds"] = (now - quote["quote_time"]).total_seconds()
+                            fill["scan_generation"] = session._scan_generation
                         for symbol, quote in valid.items():
                             stamp = quote["timestamp"]
                             self._quote_watermarks[symbol] = max(stamp, self._quote_watermarks.get(symbol, stamp))
@@ -1988,6 +2006,15 @@ class StrategyPaperSessionController:
                     log.exception("Could not save the failed strategy paper report")
         finally:
             scan_stop.set()
+            if self._html_writer is not None:
+                try:
+                    self._html_writer.close()
+                except RuntimeError:
+                    final_state, final_error = "incomplete", "PAPER HTML publication failed."
+                    outcome_status, outcome_detail = final_state, final_error
+                    log.exception("Could not flush final PAPER HTML")
+                finally:
+                    self._html_writer = None
             if stream_started:
                 self.market_stream.close()
             if scan_worker is not None:

@@ -467,6 +467,27 @@ class IndependentSessionTests(unittest.TestCase):
         self.assertTrue(any("vwap BUY: Daily loss limit" in message for message in result["rejections"]))
         self.assertEqual(session.books["vwap"].open_positions, {})
 
+    def test_cutoff_multiple_books_close_only_quoted_symbols_once(self):
+        session = make_independent()
+        for engine in session.books.values():
+            engine.advance_exit_start = NOW.replace(hour=15, minute=4, second=30).time()
+            engine.exit_after = NOW.replace(hour=15, minute=5).time()
+        session.accept_scan({"candidates": [
+            crafted_candidate(SYMBOL, TOKEN, ["opening_range", "momentum"]),
+            crafted_candidate(SYMBOL2, TOKEN2, ["vwap"]),
+        ]})
+        quotes = {symbol: quote_row(1000, 1005) for symbol in (SYMBOL, SYMBOL2)}
+        self.assertEqual(len(session.process_quotes(quotes, NOW)["fills"]), 3)
+        early = NOW.replace(hour=15, minute=4, second=30)
+        exits = session.process_quotes({SYMBOL: quotes[SYMBOL]}, early)["fills"]
+        self.assertEqual({f["portfolio"] for f in exits}, {"opening_range", "momentum"})
+        self.assertEqual(session.open_positions_count(), 1)
+        recovered = early.replace(second=48)
+        exits = session.process_quotes(quotes, recovered)["fills"]
+        self.assertEqual([(f["portfolio"], f["at"]) for f in exits], [("vwap", recovered.isoformat())])
+        self.assertFalse(session.process_quotes(quotes, early)["fills"])
+        self.assertEqual(session.open_positions_count(), 0)
+
     def test_missing_quote_does_not_fabricate_a_fill(self):
         session = make_independent()
         session.last_scan = {"candidates": [
