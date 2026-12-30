@@ -231,8 +231,28 @@ def audit(source, out):
     dump(out,"strategy-comparison.json",comparison)
     sections = {"Session":meta,"Strategy comparison":comparison,"Execution":diagnostics,"Acceptance":checklist,
                 "Matched fills and trades":trades}
-    (out/"audit.html").write_text('<!doctype html><meta charset="utf-8"><title>December 30 PAPER audit</title><h1>December 30 PAPER audit</h1>'
-                                  + "".join("<h2>"+name+"</h2><pre>"+html.escape(json.dumps(data,indent=2))+"</pre>" for name,data in sections.items()), encoding="utf-8")
+    def cell(value):
+        return "<td>" + html.escape(str(value)) + "</td>"
+
+    rows = []
+    for trade in trades:
+        rows.append("<tr>" + "".join(cell(value) for value in (
+            trade["strategy"], trade["symbol"], trade["quantity"],
+            stamp(trade["entry_at"]).astimezone(IST).strftime("%H:%M:%S"),
+            stamp(trade["exit_at"]).astimezone(IST).strftime("%H:%M:%S"), trade["exit_reason"],
+            f'{trade["gross_pnl_paise"]/100:.2f}', f'{trade["round_trip_fees_paise"]/100:.2f}',
+            f'{trade["net_pnl_paise"]/100:.2f}',
+        )) + "</tr>")
+    headers = ("Portfolio", "Symbol", "Qty", "Entry IST", "Exit IST", "Exit", "Gross INR", "Charges INR", "Net INR")
+    content = '<!doctype html><meta charset="utf-8"><title>December 30 PAPER audit</title>'
+    content += '<style>body{font:16px system-ui;max-width:75em;margin:3em auto;padding:0 1em}td,th{padding:.5em;border-bottom:1px solid #ccc;text-align:right}pre{white-space:pre-wrap}summary{padding:.6em;cursor:pointer}</style>'
+    content += '<h1>December 30 PAPER trade audit</h1><p>Matched journal trades, simulated fills and checkpoint books. All positions closed before the mandatory exit window.</p>'
+    content += f'<p>Gross INR {comparison["gross_inr"]:.2f} · Estimated charges INR {comparison["charges_inr"]:.2f} · Net INR {comparison["net_inr"]:.2f}</p>'
+    content += '<table><tr>' + ''.join('<th>'+key+'</th>' for key in headers) + '</tr>' + ''.join(rows) + '</table>'
+    content += '<p>' + html.escape(result["limitations"]) + '</p>'
+    for name, data in sections.items():
+        content += '<details><summary>'+name+'</summary><pre>'+html.escape(json.dumps(data,indent=2))+'</pre></details>'
+    (out/"audit.html").write_text(content, encoding="utf-8")
 
 
 if __name__ == "__main__":
