@@ -43,6 +43,7 @@ from typing import Mapping, Optional, Sequence
 
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF, timestamp
+from backend.market_data.recorder import MarketDataRecorder, RecordingConfig
 from backend.core.process_metrics import memory_sample
 from backend.market_data.live_feed import (
     LIVE_MINUTE_SOURCE,
@@ -208,6 +209,7 @@ class StrategyPaperSessionController:
         self.worker = None
         self.stop_event = Event()
         self.state = "idle"
+        self._recorder = None
         self.error = None
         self.browser_config = browser_config
         self.broker_quotes = broker_quotes
@@ -290,6 +292,8 @@ class StrategyPaperSessionController:
                 if strategy:
                     result["strategy"] = dict(strategy)
             result["system_health"] = self._system_health()
+            if self._recorder is not None:
+                result["recording"] = self._recorder.stats
             if not self._snapshot and self.browser_config:
                 allocated = _money_paise(self.browser_config["starting_cash_inr"])
                 result["capital"] = {
@@ -682,6 +686,30 @@ class StrategyPaperSessionController:
         except RuntimeError:
             self.state, self.error = "failed", "Could not start the strategy paper session."
             raise
+
+    def _record_observation(self, event_type, now, symbol="", **fields):
+        recorder = self._recorder
+        if recorder is not None:
+            try:
+                recorder.record(event_type=event_type, observed_at=now, symbol=symbol, **fields)
+            except Exception:
+                recorder.note_invalid()
+
+    def _record_evaluation(self, now, symbol, token, strategy, side, quote):
+        self._record_observation(
+            "evaluation", now, symbol, token=token, strategy=strategy, side=side,
+            signal_evaluated_at=now, exchange_timestamp=quote.get("timestamp"),
+        )
+
+    def _record_candles(self, candles, source):
+        now = self._now()
+        for candle in candles:
+            self._record_observation(
+                "candle", now, candle.symbol, token=candle.token, source=source,
+                exchange_timestamp=candle.trade_timestamp, interval="1min",
+                candle_open_paise=candle.open, candle_high_paise=candle.high,
+                candle_low_paise=candle.low, candle_close_paise=candle.close, volume=candle.volume,
+            )
 
     def _run_owned(self, lease):
         try:
@@ -1350,7 +1378,8 @@ class StrategyPaperSessionController:
         return symbols
 
     def _record_scan(self, scan: dict, now: datetime):
-        self._last_evaluation_at = self._now().isoformat()
+        evaluation_time = self._now()
+        self._last_evaluation_at = evaluation_time.isoformat()
         self._scan_count += 1
         observed_at = now.astimezone(UTC).isoformat()
         self._scan = dict(scan, observed_at=observed_at)
@@ -1383,6 +1412,7 @@ class StrategyPaperSessionController:
                     self._event(now, "BLOCK", symbol, detail)
                     self._add_rejection(f"{symbol}: {detail}")
             if rejection:
+                self._record_observation("rejection", evaluation_time, symbol, entry_reason="scan_rejected")
                 detail = f"Signal rejected: {rejection}"
                 self._event(now, "BLOCK", symbol, detail)
                 self._add_rejection(f"{symbol}: {rejection}")
@@ -1393,6 +1423,10 @@ class StrategyPaperSessionController:
                 side = sig.get("side", "HOLD")
                 reason = sig.get("reason", "")
                 signal_parts.append(f"{name} {side}: {reason}")
+                self._record_observation(
+                    "signal", evaluation_time, symbol, strategy=name, side=side,
+                    signal_generated_at=evaluation_time,
+                )
                 if live_scan:
                     rec = self._strategy_observations.setdefault(name, {
                         "successful_evaluations": 0,
@@ -1547,6 +1581,7 @@ class StrategyPaperSessionController:
 
     # --------------------------------------------------------------- worker loop
     def _run(self):
+        self._recorder = None
         config = self._config
         now_first = self._now()
         today = now_first.date()
@@ -1576,6 +1611,22 @@ class StrategyPaperSessionController:
         last_scan_health = None
         last_health = self._last_health
         try:
+            if config.get("recording", {}).get("enabled"):
+                try:
+                    recorder = MarketDataRecorder(
+                        RecordingConfig(**config["recording"],
+                                        db_path=self.report.parent / "market-recording.sqlite3"),
+                        session_date=today.isoformat(),
+                    )
+                    recorder.start()
+                    if recorder.enabled:
+                        self._recorder = recorder
+                        self._record_observation(
+                            "lifecycle", now_first,
+                            entry_reason="resumed" if self._recovery is not None else "started",
+                        )
+                except Exception:
+                    log.warning("PAPER market recording could not start.")
             if not live_mode:
                 cache = self.cache_factory()
             provider = None
@@ -1661,6 +1712,9 @@ class StrategyPaperSessionController:
                         "max_candle_age_seconds", DEFAULT_MAX_CANDLE_AGE_SECONDS
                     )),
                 )
+            if self._recorder is not None:
+                session.signal_feed.observe_candles = self._record_candles
+                session.observe_evaluation = self._record_evaluation
             if self._recovery is not None:
                 self._restore_checkpoint(session, self._recovery, live_mode)
                 last_live_scan_at = now_first
@@ -1871,7 +1925,36 @@ class StrategyPaperSessionController:
                             # quotes; reports must not keep marking positions
                             # with stale bids the session no longer holds.
                             self._last_quotes = {}
+                        if self._recorder is not None:
+                            for symbol, quote in valid.items():
+                                self._record_observation(
+                                    "quote", now, symbol, source=self._quote_source,
+                                    exchange_timestamp=quote["timestamp"],
+                                    **{key: quote.get(key) for key in (
+                                        "bid_paise", "ask_paise", "bid_size", "ask_size"
+                                    )},
+                                )
                         result = session.process_quotes(valid, now, paused=paused)
+                        if self._recorder is not None:
+                            for rejection in result["rejections"]:
+                                words = rejection.partition(":")[0].split()
+                                if len(words) == 3 and words[2] in {"BUY", "SELL"}:
+                                    symbol, strategy, side = words
+                                    self._record_observation(
+                                        "rejection", now, symbol, strategy=strategy, side=side,
+                                        entry_reason="execution_block",
+                                    )
+                            for fill in result["fills"]:
+                                fields = dict(
+                                    strategy=fill["strategy"], side=fill["side"],
+                                    quantity=fill["qty"], price_paise=fill["price"],
+                                    exchange_timestamp=valid[fill["symbol"]]["timestamp"],
+                                    fill_timestamp=fill["at"],
+                                    execution_id=f"{fill['strategy']}:{fill['symbol']}:{fill['side']}:{fill['at']}",
+                                    exit_reason=fill.get("exit_reason"),
+                                )
+                                self._record_observation("decision", now, fill["symbol"], **fields)
+                                self._record_observation("fill", now, fill["symbol"], **fields)
                         for fill in result["fills"]:
                             quote = valid[fill["symbol"]]
                             fill["quote_timestamp"] = quote["timestamp"]
@@ -2044,8 +2127,17 @@ class StrategyPaperSessionController:
                         close()
                     except Exception:
                         pass
+            if self._recorder is not None:
+                self._record_observation("lifecycle", self._now(), exit_reason=outcome_status)
+                try:
+                    if not self._recorder.close():
+                        log.warning("PAPER recording shut down with uncommitted observations.")
+                except Exception:
+                    log.warning("PAPER recording shutdown failed.")
             with self.lock:
                 self.state, self.error = final_state, final_error
+                if self._snapshot and self._recorder is not None:
+                    self._snapshot.setdefault("strategy", {})["recording"] = self._recorder.stats
                 if self._snapshot:
                     strategy = self._snapshot.setdefault("strategy", {})
                     strategy["outcome"] = {"status": outcome_status, "detail": outcome_detail}

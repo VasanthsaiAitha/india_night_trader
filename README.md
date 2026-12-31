@@ -1,5 +1,7 @@
 # India Night Trader
 
+[News shadow evaluation runbook](docs/guides/news-shadow-evaluation.md)
+
 The [December 30 PAPER audit](docs/testing/phase-7-dec-30-trade-audit.md) reconciles 13 trades and records the outstanding live cutoff and monitoring checks. See the [standalone PAPER monitor](docs/testing/phase-7-dashboard-validation.md) for read-only session monitoring.
 
 Phase 7 adds offline-tested PAPER candle scan isolation, a deadline buffer, a shared REST pacing gate and local health metrics. Kotak streaming is opt-in and requires supervised verification. See the [architecture](docs/architecture/execution-reliability.md) and [PAPER validation runbook](docs/testing/phase-7-live-validation.md).
@@ -133,3 +135,11 @@ Research metrics include timed holding intervals, win/loss streaks, realized R f
 ## PAPER operational checks
 
 The research worktree includes an [offline readiness checker, synthetic soak launcher and fault campaign](docs/guides/paper-operational-readiness.md). See the [pacing and persistence investigation](docs/testing/phase-5-5-performance.md) for measured limits, completed synthetic soak/fault results and remaining live-market verification.
+
+## Optional PAPER market recording
+
+Capture approved data already used by automated PAPER and inspect the resulting local audit. [Recorder and offline research guide](docs/guides/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](docs/guides/historical-dataset-research.md)

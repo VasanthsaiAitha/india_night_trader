@@ -132,6 +132,7 @@ class IndependentPaperSession:
         self.last_scan: Optional[dict] = None
         self.last_quotes: Mapping[str, Mapping[str, object]] = MappingProxyType({})
         self._evaluated_signals: set[tuple] = set()
+        self.observe_evaluation = None
         self._scan_generation = 0
 
     # --------------------------------------------------------------- scan
@@ -250,6 +251,8 @@ class IndependentPaperSession:
                 pair = prices.get(symbol)
                 if pair is None:
                     continue
+                if self.observe_evaluation is not None:
+                    self.observe_evaluation(current, symbol, token, strategy_name, side, snapshot[symbol])
                 if side == "SELL":
                     if symbol not in engine.open_positions:
                         if key not in self._evaluated_signals:

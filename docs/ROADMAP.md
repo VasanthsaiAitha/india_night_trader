@@ -1,5 +1,7 @@
 # Development roadmap
 
+Collect independently reviewed news labels and run the INR 200 paired ORB research evaluation over multiple PAPER sessions. [Evaluation runbook](guides/news-shadow-evaluation.md)
+
 ## Next Phase 7 milestone
 
 Collect supervised REST-only evidence of exposure through the advance exit window, read-only dashboard operation and per-position monitoring during scans. Keep the merge gate open. [Cutoff validation](testing/phase-7-cutoff-validation.md) · [Research backlog](research/strategy-improvement-backlog.md)
@@ -170,3 +172,11 @@ The synthetic wall-clock presets and combined fault campaign are complete (Decem
 5. **Observability:** expose per-symbol quote observation lag, candle-bar age/limit, peak rolling-minute request starts and cooldown/recovery counts in report/health without contacting the broker on status reads.
 6. **Incremental candle contract probe:** separately authorized read-only check to determine whether a narrower intraday request contract is supported before changing the date-range refetch; do not assume parameters or alter recovery/freshness semantics without evidence.
 7. **External evidence still pending:** full-session verification for the dashboard-managed worker and contract-note charges/actual net P&L.
+
+## February 28, 2027 engineering target
+
+Validate the optional recorder in a separately authorized prospective PAPER observation. Measure queue pressure and capture coverage at the approved watchlist size. Keep approximate research data separate from the protected holdout. [Operating guide](guides/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](guides/historical-dataset-research.md)

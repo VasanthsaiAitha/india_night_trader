@@ -190,7 +190,7 @@ class AcceleratedController(StrategyPaperSessionController):
 
 
 def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False,
-             wall_seconds=0, evaluation_mode="independent"):
+             wall_seconds=0, evaluation_mode="independent", recording=None):
     clock = MutableClock(OPEN - timedelta(seconds=poll_seconds))
     instruments = {
         str(i): {"symbol": f"SYN{i}-EQ", "token": str(i)}
@@ -205,6 +205,8 @@ def play_day(root, regime, *, poll_seconds=60, symbols=1, profile=False,
         }},
     )
     config["strategy"]["evaluation_mode"] = evaluation_mode
+    if recording is not None:
+        config["recording"] = recording
     path = root / "config.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     journal = MeasuredJournal(root / "research.sqlite3")
@@ -309,7 +311,7 @@ if __name__ == "__main__":
     parser.add_argument("--symbols", type=int, default=14)
     args = parser.parse_args()
     if not 1 <= args.symbols <= 20 or args.poll_seconds < 5:
-        parser.error("Use 1–20 synthetic symbols and a polling interval of at least five seconds.")
+        parser.error("Use 1â€“20 synthetic symbols and a polling interval of at least five seconds.")
     with TemporaryDirectory() as folder:
         report, profile = play_day(Path(folder), "volatile", poll_seconds=args.poll_seconds,
                                    symbols=args.symbols, profile=True)

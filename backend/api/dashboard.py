@@ -25,7 +25,7 @@ from backend.execution.paper.controller import StrategyPaperSessionController
 PAPER_CONFIG_FIELDS = {
     "mode", "currency", "data_label", "starting_cash_inr", "max_position_inr", "risk_per_entry_inr",
     "daily_loss_inr", "max_entries_per_day", "max_quote_age_seconds", "max_spread_bps", "fee_bps",
-    "fixed_fee_inr", "slippage_bps", "sessions", "rules", "strategy",
+    "fixed_fee_inr", "slippage_bps", "sessions", "rules", "strategy", "recording",
 }
 
 

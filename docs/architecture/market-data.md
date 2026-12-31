@@ -185,3 +185,11 @@ Phase A is implemented and mock-tested; the existing live daily-only cache (40 s
 ## Historical universe and amendment reserves
 
 Intraday comparison uses the newest YYYY-MM-DD.json master in output/discovery dated no later than the day before replay. Without that snapshot, the job stops before retrieval. Daily-only diagnostics still use the latest master. Master size counts the full unfiltered snapshot. Eligibility and the selected sample are reported separately.
+
+## PAPER observation recorder
+
+Normalized candles are tapped at the signal feed and accepted quotes and execution results at the automated PAPER controller. The producer queues allowlisted records for a dedicated SQLite writer, which seals each worker run and retains sequence evidence for gap detection. Historical cache schema upgrades are transactional and independent of the recorder. [Recorder design and use](../guides/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](../guides/historical-dataset-research.md)

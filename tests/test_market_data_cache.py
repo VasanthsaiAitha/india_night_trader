@@ -575,5 +575,47 @@ class SourceTests(unittest.TestCase):
             temp.cleanup()
 
 
+class CacheVersioningTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "cache.sqlite3"
+        self.cache = HistoricalCache(path=self.path, source=FakeSource({}))
+        self.base = date(2026, 12, 18)
+
+    def tearDown(self):
+        try:
+            self.cache.close()
+        except Exception:
+            pass
+        try:
+            self.temp.cleanup()
+        except Exception:
+            pass
+
+    def test_schema_version_initialized(self):
+        version = self.cache.schema_version()
+        self.assertEqual(version, "2")
+
+    def test_data_version_defaults_to_unset(self):
+        self.assertEqual(self.cache.data_version(), "unset")
+
+    def test_set_and_get_data_version(self):
+        self.cache.set_data_version("kotak-2026-09-07-to-2026-12-03",
+                                    note="40 symbols, daily + 20MICRONS-EQ intraday")
+        self.assertEqual(
+            self.cache.data_version(),
+            "kotak-2026-09-07-to-2026-12-03",
+        )
+
+    def test_data_version_persists_across_reopen(self):
+        self.cache.set_data_version("v1")
+        self.cache.close()
+        cache2 = HistoricalCache(path=self.path, source=FakeSource({}))
+        try:
+            self.assertEqual(cache2.data_version(), "v1")
+        finally:
+            cache2.close()
+
+
 if __name__ == "__main__":
     unittest.main()

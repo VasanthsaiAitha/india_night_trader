@@ -225,3 +225,6 @@ The Playwright harness (`dashboard/playwright.config.ts`) starts the backend wit
 The dashboard exposes separate Strategy Research and News Intelligence views. The application lifespan starts the news worker with its own SQLite journal. On a fresh journal, disabled scheduler polls perform no provider collection. The scheduler checks the code-owned permission matrix before automated retrieval. The earlier operator-initiated refresh path uses its own provider configuration. For offline startup, set `NIGHT_TRADER_NEWS_PROVIDERS=none` and use an isolated `NIGHT_TRADER_NEWS_ROOT`.
 
 Architecture tests prevent trading packages from importing news and prevent the news domain from importing trading or HTTP layers. The News Intelligence research results flow through the news API and dashboard. Independent PAPER books, strategy evaluation and broker authorization use their existing data paths.
+# Post-session evaluation boundary
+
+The shadow evaluator consumes completed PAPER report files and queries the existing point-in-time news research service using their entry timestamps. The dependency is one-way. The PAPER engine neither calls the evaluator nor reads its reports. The dashboard reads derived JSON locally. See the [evaluation runbook](../guides/news-shadow-evaluation.md) for scope and prerequisites.

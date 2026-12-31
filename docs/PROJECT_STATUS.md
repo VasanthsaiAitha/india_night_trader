@@ -1,5 +1,13 @@
 # Project status
 
+## News validation and shadow evaluation
+
+The project aims to support reproducible Indian-equity research, supervised PAPER sessions and explicitly authorized broker operations. The current news research phase uses the existing isolated SQLite journal, permission-gated providers and blind label workflow. A post-session evaluator compares completed INR 200 ORB fills with a point-in-time news-filtered subset. News does not affect PAPER execution, and LIVE_AUTO stays disabled. The dashboard opens a local comparison file.
+
+Pending work includes independent human review, authorized scheduled feeds, comprehensive signal capture and a full independent counterfactual replay with intratrade marks. The next milestone is an unchanged INR 200 ORB PAPER run followed by a paired comparison. Review coverage before interpreting P&L. [Runbook and limitations](guides/news-shadow-evaluation.md)
+
+Local checks passed for the full 624-test backend suite (602.114 seconds), 116 targeted news tests, six standalone architecture checks, the TypeScript and production Vite build, and one Edge browser test for opening a local comparison.
+
 ## Phase 7.1 audit
 
 All 26 simulated fills reconciled to three flat portfolios and net INR −842.13. All 28 evidence checksums passed. Offline changes isolate HTML writes, expose dated scan/fill timing and provide a read-only standalone monitor. Live cutoff behavior remains unexercised. [Trade audit](testing/phase-7-dec-30-trade-audit.md)
@@ -278,3 +286,11 @@ The research branch includes local PAPER health status, operational report metri
 - **Remaining pending:** December 29 timing findings, full-session verification for the dashboard-managed worker, and contract-note actual charges.
 
 See the [Phase 5.5 evidence](testing/phase-5-5-performance.md) and [operational readiness guide](guides/paper-operational-readiness.md).
+
+## PAPER market recorder
+
+The optional recorder and authorized local CSV research import are implemented with offline PAPER equivalence and fault evidence. Recording stays disabled by default. A prospective observation requires a separately authorized feed and retention scope. [Verification evidence](testing/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](guides/historical-dataset-research.md)

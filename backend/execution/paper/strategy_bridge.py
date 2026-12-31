@@ -561,6 +561,7 @@ class StrategySignalFeed:
         if ranking_config:
             self.ranking_config.update(ranking_config)
         self.live_candles = live_candles
+        self.observe_candles = None
         self.live_symbols = [str(symbol) for symbol in (live_symbols or [])]
         self.max_candle_age_seconds = max_candle_age_seconds
         self._ranker: Optional[MarketRanker] = None
@@ -747,6 +748,8 @@ class StrategySignalFeed:
             seen.add(candle.trade_timestamp)
             cleaned.append(candle)
         cleaned.sort(key=lambda item: item.trade_timestamp)
+        if self.observe_candles is not None:
+            self.observe_candles(cleaned, "live_read_only")
         provenance["source"] = str(provenance.get("source") or "live_read_only")
         provenance["signal_mode"] = "live"
         provenance["trade_date"] = self.as_of.isoformat()
@@ -863,6 +866,8 @@ class StrategySignalFeed:
             )
             if bar.trade_timestamp in expected
         ]
+        if self.observe_candles is not None:
+            self.observe_candles(candles, "historical_cache")
         present = {bar.trade_timestamp for bar in candles}
         missing = expected - present
         confirmed_absent = set()
@@ -1731,6 +1736,7 @@ class PaperStrategySession:
         self.last_scan: Optional[dict] = None
         self.last_quotes: dict[str, dict] = {}
         self._evaluated_signals: set[tuple] = set()
+        self.observe_evaluation = None
         self._scan_generation = 0
 
     def run_scan(self, max_candidates: Optional[int] = None) -> dict:
@@ -1846,6 +1852,8 @@ class PaperStrategySession:
             if quote is None:
                 continue
             strategy_name = str(item.get("strategy") or "unknown")
+            if self.observe_evaluation is not None:
+                self.observe_evaluation(current, symbol, token, strategy_name, side, quote)
             if side == "SELL":
                 if symbol not in self.decision_engine.open_positions:
                     # A SELL signal without a long position is not a short entry.

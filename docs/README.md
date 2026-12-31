@@ -1,5 +1,7 @@
 # Documentation index
 
+[News shadow evaluation and overnight PAPER workflow](guides/news-shadow-evaluation.md).
+
 [December 30 trade audit](testing/phase-7-dec-30-trade-audit.md) · [Reconciliation](testing/phase-7-reconciliation.md) · [Cutoff validation](testing/phase-7-cutoff-validation.md) · [Standalone monitor](testing/phase-7-dashboard-validation.md).
 
 Phase 7 references include the [execution architecture](architecture/execution-reliability.md), [market-data streaming guide](guides/market-data-streaming.md), [offline performance](testing/phase-7-performance.md), [December 29 diagnostics](testing/phase-7-dec-29-diagnostics.md) and [supervised PAPER runbook](testing/phase-7-live-validation.md).
@@ -87,3 +89,11 @@ The [full-day prospective PAPER runbook](guides/paper-full-day.md) covers the Wi
 - [Phase 5 independent review](testing/phase-5-independent-review.md)
 - [PAPER operational readiness and recovery](guides/paper-operational-readiness.md)
 - [Phase 5.5 performance evidence](testing/phase-5-5-performance.md)
+
+## PAPER market recording
+
+[Recorder and offline research guide](guides/paper-market-recording.md) · [Verification evidence](testing/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](guides/historical-dataset-research.md)

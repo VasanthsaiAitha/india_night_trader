@@ -88,3 +88,11 @@ Local PAPER status and report telemetry, paced transport simulation, readiness c
 `8e9ad8a` introduces guarded SQLite writes and request pacing simulation. `e13442c` introduces PAPER operational health, launchers, review fixes and regression coverage. The 14-symbol replay saved 97.5% of research row mutations. The one-symbol comparison matched account state, fills, equity and strategy evidence. The 26-case Edge suite and the TypeScript/Vite build passed. The crash fixture occasionally hit its eight-second startup poll under contention, so it now diagnoses early exit and allows 30 seconds for the same readiness assertion.
 
 The 900.508-second independent-book smoke completed with synthetic feed disconnection and stale-quote injection. One-hour and 6-hour-15-minute wall-clock tests, live broker pacing and dated master validation remain pending. The Windows readiness probe found no recognizable standalone PAPER watcher. The target report directory and dashboard worker ownership still require confirmation.
+
+## PAPER recorder remediation
+
+The recorder is opt-in and isolated from PAPER decisions. Offline equivalence and failure evidence are in the [verification record](../testing/paper-market-recording.md). An authorized prospective observation is a separate step.
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](../guides/historical-dataset-research.md)

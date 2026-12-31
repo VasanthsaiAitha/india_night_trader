@@ -393,6 +393,8 @@ function ExplanationPanel({ detail }: { detail: NewsEventDetail }) {
   );
 }
 
+import { ShadowEvaluation } from './ShadowEvaluation';
+
 export function NewsIntelligence() {
   const [reloadToken, setReloadToken] = useState(0);
   const [status, setStatus] = useState<NewsStatus>();
@@ -630,6 +632,7 @@ export function NewsIntelligence() {
 
   return (
     <div className="news-intelligence">
+      <ShadowEvaluation />
       <Card label="News Intelligence">
         <h2>NEWS INTELLIGENCE</h2>
         <p>

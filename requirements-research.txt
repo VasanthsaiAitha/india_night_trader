@@ -1,0 +1,2 @@
+# Optional dependency for local Parquet research adapters.
+duckdb>=1.5,<2

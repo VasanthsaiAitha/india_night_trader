@@ -52,4 +52,15 @@ def validate_config(config):
         times = [clock(session[k]) for k in ("open", "entries_until", "exit_after", "close")]
         if not times[0] < times[1] < times[2] < times[3]:
             raise ValueError(f"{day}: session times must be strictly increasing")
+    if "recording" in config:
+        from backend.market_data.recorder import RecordingConfig
+
+        recording = config["recording"]
+        allowed = {"enabled", "storage_permission_confirmed", "retention_permission_confirmed",
+                   "max_queue_records", "max_stored_records", "retention_days"}
+        if not isinstance(recording, dict) or recording.keys() - allowed:
+            raise ValueError("Invalid PAPER recording settings.")
+        options = RecordingConfig(**recording)
+        if options.enabled and (not strategy_only or not options.is_authorized()):
+            raise ValueError("Recording requires automated PAPER and explicit storage and retention permission.")
     return config

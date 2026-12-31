@@ -1,5 +1,7 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+News shadow evaluation uses paired completed INR 200 ORB entries after close. Preserve the original report and journal and use the [runbook](guides/news-shadow-evaluation.md). Human model-quality measurements and a full counterfactual portfolio replay remain pending.
+
 ## Phase 7.1 audit checkpoint
 
 The tested December 30 commit is 4198e0c. A read-only copy passed all 28 hashes. Trade reconstruction matched 26 unique fills to 13 exits. Reproduce the local JSON, CSV and HTML with scripts.utilities.audit_paper_session against the frozen copy. Original evidence is unchanged. See the [audit](testing/phase-7-dec-30-trade-audit.md), [cutoff fixtures](testing/phase-7-cutoff-validation.md) and [standalone monitor](testing/phase-7-dashboard-validation.md). Continue with supervised live cutoff and exposure timing validation. The Windows build and 31 serial Edge browser checks passed during development.
@@ -413,3 +415,11 @@ For a throttled historical fetch, check Broker request diagnostics in Historical
 Run the daily reconciliation and one-minute diagnostic separately using the existing signed-in PAPER dashboard. If throttled, honor the persisted cooldown. The 21 previously stored daily bars covered the full regular calendar, but the original rejected row was not retained.
 
 Phase 7.1 verification checkpoint: Windows regression ran 596 tests during development with zero failures. The later 75-test targeted group, six architecture tests, TypeScript/production build and 31 Edge browser tests passed. The c1637d0 GitHub Actions run passed backend, production build and Chromium browser steps. The final audit extension joins time-stamped candle summaries to matching signal scan windows. Final local replay artifacts live alongside the read-only archive copy outside Git. [Feature CI](https://github.com/VasanthsaiAitha/india_night_trader/actions/runs/52771117717)
+
+## PAPER recorder
+
+The recorder writes to a dedicated session database using the existing PAPER ingestion and execution results. Start with the [operating guide](guides/paper-market-recording.md) and [offline evidence](testing/paper-market-recording.md). Preserve the news-shadow working changes and existing holdout.
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](guides/historical-dataset-research.md)

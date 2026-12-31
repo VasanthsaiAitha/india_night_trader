@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from contextlib import closing
 import statistics
 import threading
 import time as _time
@@ -252,7 +253,7 @@ class KotakHistoricalSource(HistoricalSource):
 
 
 class NseHistoricalSource(HistoricalSource):
-    """NSE daily candles via httpx — **PROHIBITED for automated collection**.
+    """NSE daily candles via httpx â€” **PROHIBITED for automated collection**.
 
     NSE's published circular (NSE/CMTR/71775 and website terms) prohibits
     scripted website downloads and scraping. An ``authorize_nse=True`` flag
@@ -473,6 +474,10 @@ class HistoricalCache:
     """
 
     SCHEMA = """
+    CREATE TABLE IF NOT EXISTS cache_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS candles (
         symbol TEXT NOT NULL,
         token TEXT NOT NULL,
@@ -546,35 +551,53 @@ class HistoricalCache:
         self._init_db()
 
     def _init_db(self) -> None:
-        with self._connect() as db:
-            db.executescript(self.SCHEMA)
-            self._migrate_legacy_schema(db)
-
-    def _migrate_legacy_schema(self, db) -> None:
-        """Migrate legacy cache databases that predate the trade_timestamp column.
-
-        Older caches stored one daily candle per (symbol, token, trade_date) with
-        no trade_timestamp. Add the column and backfill it from trade_date so the
-        schema is consistent across old and new databases.
-        """
-        try:
-            cols = {row[1] for row in db.execute("PRAGMA table_info(candles)")}
-        except sqlite3.OperationalError:
-            return
-        if "trade_timestamp" not in cols:
-            db.execute("ALTER TABLE candles ADD COLUMN trade_timestamp TEXT NOT NULL DEFAULT ''")
+        # Inspect and migrate under the same transaction, before switching
+        # journal mode or publishing a usable connection to other callers.
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] not in {0, 1, 2}:
+                raise ValueError("Unsupported historical cache SQLite version.")
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )}
+            version = None
+            if "cache_meta" in tables:
+                version = db.execute(
+                    "SELECT value FROM cache_meta WHERE key='schema_version'"
+                ).fetchone()
+                if version is None or version[0] not in {"1", "2"}:
+                    raise ValueError("Unsupported historical cache schema.")
+            if tables and "candles" not in tables:
+                raise ValueError("Historical cache database has no candle table.")
+            legacy = False
+            if "candles" in tables:
+                info = list(db.execute("PRAGMA table_info(candles)"))
+                columns = {row[1] for row in info}
+                common = {"symbol", "token", "trade_date", "open", "high", "low",
+                          "close", "volume", "source", "fetched_at"}
+                legacy = "trade_timestamp" not in columns
+                key = [row[1] for row in sorted(info, key=lambda row: row[5]) if row[5]]
+                expected_key = ["symbol", "token", "trade_date" if legacy else "trade_timestamp"]
+                if (columns != (common if legacy else common | {"trade_timestamp"})
+                        or key != expected_key or (legacy and version and version[0] == "2")):
+                    raise ValueError("Unsupported historical candle layout.")
+                if legacy:
+                    db.execute("ALTER TABLE candles RENAME TO legacy_daily_candles")
+            for statement in self.SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            if legacy:
+                db.execute(
+                    "INSERT INTO candles SELECT symbol, token, trade_date || 'T00:00:00+00:00', "
+                    "trade_date, open, high, low, close, volume, source, fetched_at "
+                    "FROM legacy_daily_candles"
+                )
+                db.execute("DROP TABLE legacy_daily_candles")
+                db.execute("CREATE INDEX IF NOT EXISTS idx_candles_symbol_date "
+                           "ON candles(symbol, token, trade_date)")
             db.execute(
-                "UPDATE candles SET trade_timestamp = trade_date || 'T00:00:00+00:00' "
-                "WHERE trade_timestamp = '' OR trade_timestamp IS NULL"
-            )
-            db.execute(
-                "DROP INDEX IF EXISTS idx_candles_symbol_date"
-            )
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_candles_symbol_date ON candles(symbol, token, trade_date)"
-            )
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_candles_symbol_ts ON candles(symbol, token, trade_timestamp)"
+                "INSERT INTO cache_meta VALUES ('schema_version', '2') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
             )
 
     def _connect(self) -> sqlite3.Connection:
@@ -1214,6 +1237,47 @@ class HistoricalCache:
             "completeness_window": round(completeness_window, 4),
             "overall_completeness": cov.get("completeness"),
         }
+
+    # ------------------------------------------------------------------ dataset versioning
+
+    def data_version(self) -> str:
+        """Return the persisted dataset version, or 'unset' if none is recorded."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM cache_meta WHERE key='data_version'"
+            ).fetchone()
+        return row[0] if row else "unset"
+
+    def set_data_version(self, version: str, *, note: Optional[str] = None) -> None:
+        """Persist a dataset version identifier.
+
+        The version is an operator-assigned label for the collected historical
+        dataset (for example a source, date range and collection run id). It is
+        not validated by this module; callers should use it to record provenance
+        and to distinguish one collected dataset from another.
+        """
+        value = str(version)
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO cache_meta(key, value) VALUES('data_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (value,),
+            )
+            if note is not None:
+                db.execute(
+                    "INSERT INTO cache_meta(key, value) VALUES('data_version_note', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(note),),
+                )
+            db.commit()
+
+    def schema_version(self) -> str:
+        """Return the persisted cache schema version."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM cache_meta WHERE key='schema_version'"
+            ).fetchone()
+        return row[0] if row else "unset"
 
     def universe_coverage(self, instruments: Mapping[str, dict], from_date: date, to_date: date) -> dict:
         """Coverage report for every instrument in the eligible NSE universe."""

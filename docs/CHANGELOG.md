@@ -1,5 +1,7 @@
 # Changelog
 
+Added post-session news shadow evaluation, blind review queue export and a local comparison panel.
+
 ## Phase 7.1 · PAPER audit and observability
 
 Added offline reconciliation, per-fill decision age, first-observed scan timestamps, bounded live HTML publication, write-stage timings, a read-only clock probe and standalone session monitor. Added regression coverage for missing cutoff quotes, restart, multi-portfolio exits, slow rendering and cash reconciliation. [Audit](testing/phase-7-dec-30-trade-audit.md)
@@ -875,3 +877,11 @@ Connected the automated PAPER controller and strategy reports to dashboard Start
 - Add offline readiness and soak launchers and a deterministic request-pacing simulator.
 - Restrict export downloads to the reports root and display unavailable analytics explicitly.
 - Label equity charts using the actual shared time domain.
+
+## PAPER recorder remediation
+
+Added transactional retry-safe recording of automated PAPER inputs and simulated execution, cache schema preflight and legacy daily-candle migration, and rights-cleared offline minute CSV import and quality reports. Recording remains off by default. [Verification evidence](testing/paper-market-recording.md)
+
+## Offline historical dataset research
+
+Local Parquet and CSV imports, isolated quality reports, and holdout-protected synthetic strategy replay are available. Real-data pilots require verified source rights and an approved local sample. [Dataset review and pilot instructions](guides/historical-dataset-research.md)
