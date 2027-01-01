@@ -22,6 +22,7 @@ from backend.api.routes import news
 from backend.api.routes import paper
 from backend.api.routes import live
 from backend.api.routes import research
+from backend.api.routes import dynamic_selection
 from backend.api.routes import strategy_research
 from backend.api.routes.research import _opening_range_inr
 
@@ -111,5 +112,6 @@ app = FastAPI(title="India Night Trader Paper API", lifespan=lifespan)
 app.include_router(paper.router)
 app.include_router(live.router)
 app.include_router(research.router)
+app.include_router(dynamic_selection.router)
 app.include_router(strategy_research.router)
 app.include_router(news.router)

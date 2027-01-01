@@ -1,0 +1,512 @@
+"""Incremental offline daily-data pipeline for the full equity universe.
+
+Builds and maintains a local daily OHLCV store from **authorized local datasets**
+and synthetic fixtures. It contacts no broker, downloads nothing and writes only
+inside its own isolated SQLite file.
+
+Capabilities
+------------
+* Historical daily OHLCV ingestion from CSV/Parquet-style row mappings.
+* Incremental updates: only sessions after the stored high-water mark are added.
+* Corporate actions: splits/bonuses recorded with provenance and applied to
+  history via an explicit, auditable adjustment factor.
+* Historical instrument identity: token/symbol/ISIN changes are preserved rather
+  than overwritten, so a point-in-time query resolves the identity that was true
+  then.
+* Dataset provenance: every row records its source and ingest run.
+* Freshness verification and missing-data detection against the NSE calendar.
+* Resumable imports: a run can be interrupted and resumed by session boundary.
+* Duplicate prevention: ``(token, trade_date)`` is the primary key.
+* Trading-calendar validation: rows outside the verified calendar, weekend rows
+  and future-dated rows are rejected with explicit reasons.
+
+The module never fabricates a price. A missing session is *reported as missing*.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import logging
+import sqlite3
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Iterable, Iterator, Mapping, Optional, Sequence
+from uuid import uuid4
+
+from backend.core.market_time import IST, NSE_CALENDAR
+from backend.core.money import paise
+
+log = logging.getLogger(__name__)
+
+DEFAULT_DB = Path("output") / "daily-pipeline" / "daily_history.sqlite3"
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pipeline_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dataset_runs (
+    run_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    rows_seen INTEGER NOT NULL DEFAULT 0,
+    rows_accepted INTEGER NOT NULL DEFAULT 0,
+    rows_rejected INTEGER NOT NULL DEFAULT 0,
+    rows_skipped_duplicate INTEGER NOT NULL DEFAULT 0,
+    last_session TEXT,
+    resume_token TEXT
+);
+CREATE TABLE IF NOT EXISTS daily_ohlcv (
+    token TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    open_paise INTEGER NOT NULL,
+    high_paise INTEGER NOT NULL,
+    low_paise INTEGER NOT NULL,
+    close_paise INTEGER NOT NULL,
+    volume INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    ingested_at TEXT NOT NULL,
+    adjusted INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (token, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_ohlcv (trade_date);
+CREATE TABLE IF NOT EXISTS instrument_identity (
+    token TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    isin TEXT,
+    series TEXT,
+    valid_from TEXT NOT NULL,
+    valid_to TEXT,
+    PRIMARY KEY (token, valid_from)
+);
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    action_id TEXT PRIMARY KEY,
+    token TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ratio_numerator INTEGER NOT NULL,
+    ratio_denominator INTEGER NOT NULL,
+    effective_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    ingested_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_actions_token ON corporate_actions (token, effective_date);
+CREATE TABLE IF NOT EXISTS data_gaps (
+    token TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    PRIMARY KEY (token, trade_date)
+);
+"""
+
+
+class PipelineError(RuntimeError):
+    """Raised for operator-correctable pipeline failures."""
+
+
+@dataclass
+class IngestResult:
+    run_id: str
+    source: str
+    rows_seen: int = 0
+    rows_accepted: int = 0
+    rows_rejected: int = 0
+    rows_skipped_duplicate: int = 0
+    last_session: Optional[str] = None
+    rejections: list = None
+    resume_token: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "source": self.source,
+            "rows_seen": self.rows_seen,
+            "rows_accepted": self.rows_accepted,
+            "rows_rejected": self.rows_rejected,
+            "rows_skipped_duplicate": self.rows_skipped_duplicate,
+            "last_session": self.last_session,
+            "rejections": list(self.rejections or [])[:200],
+            "resume_token": self.resume_token,
+        }
+
+
+def _coerce_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.astimezone(IST).date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value).strip()[:10])
+
+
+def _coerce_int_paise(value) -> int:
+    try:
+        return int(paise(Decimal(str(value).strip())))
+    except (InvalidOperation, ValueError, TypeError, ArithmeticError) as exc:
+        raise PipelineError(f"Unusable price value {value!r}") from exc
+
+
+class DailyPipeline:
+    """Isolated daily-history store with incremental, auditable updates."""
+
+    def __init__(self, db_path: Optional[Path] = None):
+        self.db_path = Path(db_path) if db_path else DEFAULT_DB
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._init_schema()
+
+    # ------------------------------------------------------------- plumbing
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def _open(self):
+        """Connection context manager that always releases the file handle.
+
+        ``with sqlite3.connect(...)`` only commits/rolls back; it never closes.
+        On Windows an unclosed handle keeps the file locked and blocks temp-dir
+        cleanup, so connections are closed explicitly.
+        """
+        outer = self
+
+        class _Ctx:
+            def __init__(self):
+                self.conn = None
+
+            def __enter__(self):
+                self.conn = outer._connect()
+                return self.conn
+
+            def __exit__(self, exc_type, exc, tb):
+                try:
+                    if exc_type is None:
+                        self.conn.commit()
+                    else:
+                        self.conn.rollback()
+                finally:
+                    self.conn.close()
+                return False
+
+        return _Ctx()
+
+    def _init_schema(self) -> None:
+        with self._lock, self._open() as conn:
+            conn.executescript(SCHEMA)
+            row = conn.execute(
+                "SELECT value FROM pipeline_meta WHERE key='schema_version'").fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO pipeline_meta (key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),))
+
+    # ---------------------------------------------------------- high-water
+    def high_water_mark(self, token: Optional[str] = None) -> Optional[str]:
+        """Latest stored session, globally or for one token."""
+        with self._lock, self._open() as conn:
+            if token:
+                row = conn.execute(
+                    "SELECT MAX(trade_date) AS d FROM daily_ohlcv WHERE token=?",
+                    (token,)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT MAX(trade_date) AS d FROM daily_ohlcv").fetchone()
+            return row["d"] if row and row["d"] else None
+
+    # -------------------------------------------------------------- ingest
+    def ingest(self, rows: Iterable[Mapping], *, source: str,
+               as_of: Optional[date] = None, resume: bool = False) -> IngestResult:
+        """Ingest daily rows, validating and de-duplicating them.
+
+        ``resume=True`` skips sessions at or before the stored high-water mark
+        for each token, which makes an interrupted import safe to re-run.
+        """
+        now = datetime.now(timezone.utc)
+        run_id = uuid4().hex
+        result = IngestResult(run_id=run_id, source=source)
+        rejections: list[str] = []
+        last_session: Optional[str] = None
+        seen_pairs: set[tuple[str, str]] = set()
+
+        with self._lock, self._open() as conn:
+            conn.execute(
+                "INSERT INTO dataset_runs (run_id, source, started_at, status) "
+                "VALUES (?, ?, ?, 'running')",
+                (run_id, source, now.isoformat()))
+
+            hwm = {} if resume else None
+            if resume:
+                for row in conn.execute("SELECT token, MAX(trade_date) AS d "
+                                        "FROM daily_ohlcv GROUP BY token"):
+                    hwm[row["token"]] = row["d"]
+
+            for raw in rows:
+                result.rows_seen += 1
+                try:
+                    token = str(raw["token"]).strip()
+                    trade_date = _coerce_date(raw["trade_date"])
+                    symbol = str(raw.get("symbol") or "").strip() or None
+
+                    if not token:
+                        raise PipelineError("missing token")
+                    # Calendar reasons are reported before the as_of horizon so a
+                    # future-dated holiday names the holiday rather than the horizon.
+                    if trade_date.weekday() >= 5:
+                        raise PipelineError(
+                            f"weekend session {trade_date.isoformat()}")
+                    if not NSE_CALENDAR.is_historical_trading_day(trade_date):
+                        raise PipelineError(
+                            f"exchange holiday {trade_date.isoformat()} "
+                            f"({NSE_CALENDAR.holiday_name(trade_date)})")
+                    if as_of is not None and trade_date > as_of:
+                        raise PipelineError(
+                            f"future session {trade_date.isoformat()} > as_of "
+                            f"{as_of.isoformat()}")
+
+                    day = trade_date.isoformat()
+                    if hwm is not None and hwm.get(token) and day <= hwm[token]:
+                        result.rows_skipped_duplicate += 1
+                        continue
+                    if (token, day) in seen_pairs:
+                        result.rows_skipped_duplicate += 1
+                        continue
+
+                    o = _coerce_int_paise(raw["open"])
+                    h = _coerce_int_paise(raw["high"])
+                    lo = _coerce_int_paise(raw["low"])
+                    c = _coerce_int_paise(raw["close"])
+                    v = int(raw["volume"])
+                    if not (o > 0 and c > 0 and lo > 0 and h >= lo and h >= max(o, c)
+                            and lo <= min(o, c) and v >= 0):
+                        raise PipelineError(f"inconsistent OHLCV for {token} {day}")
+
+                    conn.execute(
+                        "INSERT OR IGNORE INTO daily_ohlcv "
+                        "(token, trade_date, open_paise, high_paise, low_paise, "
+                        " close_paise, volume, source, run_id, ingested_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (token, day, o, h, lo, c, v, source, run_id, now.isoformat()))
+                    if conn.execute("SELECT changes()").fetchone()[0] == 0:
+                        result.rows_skipped_duplicate += 1
+                        continue
+
+                    if symbol:
+                        self._record_identity(conn, token, symbol,
+                                              raw.get("isin"), raw.get("series"),
+                                              trade_date, now)
+
+                    result.rows_accepted += 1
+                    seen_pairs.add((token, day))
+                    if last_session is None or day > last_session:
+                        last_session = day
+                except PipelineError as exc:
+                    result.rows_rejected += 1
+                    if len(rejections) < 500:
+                        rejections.append(str(exc))
+                except (KeyError, ValueError, TypeError) as exc:
+                    result.rows_rejected += 1
+                    if len(rejections) < 500:
+                        rejections.append(f"malformed row: {type(exc).__name__}")
+
+            result.rejections = rejections
+            result.last_session = last_session
+            result.resume_token = last_session
+            conn.execute(
+                "UPDATE dataset_runs SET finished_at=?, status='complete', rows_seen=?, "
+                "rows_accepted=?, rows_rejected=?, rows_skipped_duplicate=?, "
+                "last_session=?, resume_token=? WHERE run_id=?",
+                (now.isoformat(), result.rows_seen, result.rows_accepted,
+                 result.rows_rejected, result.rows_skipped_duplicate,
+                 last_session, last_session, run_id))
+        return result
+
+    @staticmethod
+    def _record_identity(conn: sqlite3.Connection, token: str, symbol: str,
+                         isin, series, trade_date: date, now: datetime) -> None:
+        row = conn.execute(
+            "SELECT valid_from FROM instrument_identity WHERE token=? "
+            "AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 1", (token,)).fetchone()
+        if row is not None and row["valid_from"] == trade_date.isoformat():
+            return
+        if row is not None:
+            conn.execute(
+                "UPDATE instrument_identity SET valid_to=? WHERE token=? AND valid_to IS NULL",
+                (trade_date.isoformat(), token))
+        conn.execute(
+            "INSERT OR REPLACE INTO instrument_identity "
+            "(token, symbol, isin, series, valid_from, valid_to) VALUES (?,?,?,?,?,NULL)",
+            (token, symbol, isin, series or "EQ", trade_date.isoformat()))
+
+    # ----------------------------------------------------- corporate actions
+    def record_corporate_action(self, *, token: str, kind: str, numerator: int,
+                                denominator: int, effective_date, source: str) -> str:
+        if kind not in ("split", "bonus", "dividend"):
+            raise PipelineError(f"Unsupported corporate action kind {kind!r}")
+        if numerator < 1 or denominator < 1:
+            raise PipelineError("Corporate action ratio must be positive.")
+        day = _coerce_date(effective_date)
+        if not NSE_CALENDAR.is_historical_trading_day(day):
+            raise PipelineError(
+                f"Corporate action effective date {day.isoformat()} is not a trading day.")
+        action_id = hashlib.sha256(
+            f"{token}:{kind}:{numerator}/{denominator}:{day.isoformat()}".encode()
+        ).hexdigest()[:16]
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._open() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO corporate_actions "
+                "(action_id, token, kind, ratio_numerator, ratio_denominator, "
+                " effective_date, source, ingested_at) VALUES (?,?,?,?,?,?,?,?)",
+                (action_id, token, kind, numerator, denominator,
+                 day.isoformat(), source, now))
+        return action_id
+
+    def adjustment_factor(self, token: str, on_or_before: date) -> Decimal:
+        """Cumulative split/bonus factor for prices on ``on_or_before``.
+
+        Prices recorded *before* an action are scaled so a point-in-time reader
+        sees a continuous series. The raw stored values are never mutated.
+        """
+        factor = Decimal(1)
+        with self._lock, self._open() as conn:
+            for row in conn.execute(
+                    "SELECT ratio_numerator, ratio_denominator FROM corporate_actions "
+                    "WHERE token=? AND kind IN ('split','bonus') AND effective_date>? "
+                    "ORDER BY effective_date", (token, _coerce_date(on_or_before).isoformat())):
+                factor *= Decimal(row["ratio_denominator"]) / Decimal(row["ratio_numerator"])
+        return factor
+
+    # ------------------------------------------------------------- queries
+    def load_daily(self, token: str, start: date, end: date, *,
+                   apply_actions: bool = True) -> list[tuple]:
+        """Return ``(trade_date, o, h, l, c, volume)`` tuples, oldest first.
+
+        Price fields are paise ints. When ``apply_actions`` is set the series is
+        made continuous across recorded corporate actions.
+        """
+        start_s, end_s = _coerce_date(start).isoformat(), _coerce_date(end).isoformat()
+        factor = self.adjustment_factor(token, end) if apply_actions else Decimal(1)
+        with self._lock, self._open() as conn:
+            rows = conn.execute(
+                "SELECT trade_date, open_paise, high_paise, low_paise, close_paise, volume "
+                "FROM daily_ohlcv WHERE token=? AND trade_date BETWEEN ? AND ? "
+                "ORDER BY trade_date", (token, start_s, end_s)).fetchall()
+        out = []
+        for r in rows:
+            if factor == 1:
+                out.append((r["trade_date"], r["open_paise"], r["high_paise"],
+                            r["low_paise"], r["close_paise"], r["volume"]))
+            else:
+                scale = lambda v: max(1, int((Decimal(v) * factor).quantize(
+                    Decimal("1"), rounding="ROUND_HALF_UP")))
+                out.append((r["trade_date"], scale(r["open_paise"]), scale(r["high_paise"]),
+                            scale(r["low_paise"]), scale(r["close_paise"]), r["volume"]))
+        return out
+
+    def identity_as_of(self, token: str, on: date) -> Optional[dict]:
+        day = _coerce_date(on).isoformat()
+        with self._lock, self._open() as conn:
+            row = conn.execute(
+                "SELECT symbol, isin, series, valid_from, valid_to FROM instrument_identity "
+                "WHERE token=? AND valid_from<=? AND (valid_to IS NULL OR valid_to>?) "
+                "ORDER BY valid_from DESC LIMIT 1", (token, day, day)).fetchone()
+        return dict(row) if row else None
+
+    def coverage(self, tokens: Sequence[str], start: date, end: date) -> dict:
+        """Freshness and missing-data report against the verified calendar."""
+        expected = []
+        day = _coerce_date(start)
+        last = _coerce_date(end)
+        while day <= last:
+            if NSE_CALENDAR.is_historical_trading_day(day):
+                expected.append(day.isoformat())
+            day += timedelta(days=1)
+
+        stored: dict[str, set] = {}
+        if tokens:
+            marks = ",".join("?" * len(tokens))
+            with self._lock, self._open() as conn:
+                for row in conn.execute(
+                        f"SELECT token, trade_date FROM daily_ohlcv "
+                        f"WHERE token IN ({marks}) AND trade_date BETWEEN ? AND ?",
+                        (*tokens, expected[0] if expected else "", expected[-1] if expected else "")):
+                    stored.setdefault(row["token"], set()).add(row["trade_date"])
+
+        per_token = {}
+        total_expected = total_present = 0
+        for token in tokens:
+            have = stored.get(token, set())
+            missing = [d for d in expected if d not in have]
+            total_expected += len(expected)
+            total_present += len(have & set(expected))
+            per_token[token] = {
+                "sessions_expected": len(expected),
+                "sessions_present": len(have & set(expected)),
+                "missing_count": len(missing),
+                "missing_sessions": missing[:50],
+                "last_session": max(have) if have else None,
+                "fresh": bool(have) and max(have) == (expected[-1] if expected else None),
+            }
+        stale = sum(1 for v in per_token.values() if not v["fresh"])
+        return {
+            "window_start": expected[0] if expected else None,
+            "window_end": expected[-1] if expected else None,
+            "sessions_expected": len(expected),
+            "tokens": len(tokens),
+            "tokens_with_data": sum(1 for v in per_token.values() if v["sessions_present"]),
+            "tokens_fresh": sum(1 for v in per_token.values() if v["fresh"]),
+            "tokens_stale": stale,
+            "cells_expected": total_expected,
+            "cells_present": total_present,
+            "cells_missing": total_expected - total_present,
+            "coverage_percentage": round(total_present / total_expected * 100.0, 2)
+            if total_expected else 0.0,
+            "per_token": per_token,
+        }
+
+    def record_gaps(self, tokens: Sequence[str], start: date, end: date) -> int:
+        """Persist detected gaps so a later run can retry exactly those cells."""
+        report = self.coverage(tokens, start, end)
+        now = datetime.now(timezone.utc).isoformat()
+        count = 0
+        with self._lock, self._open() as conn:
+            for token, info in report["per_token"].items():
+                for day in info["missing_sessions"]:
+                    cur = conn.execute(
+                        "INSERT OR IGNORE INTO data_gaps (token, trade_date, detected_at, reason) "
+                        "VALUES (?,?,?,?)", (token, day, now, "missing_session"))
+                    count += cur.rowcount if cur.rowcount > 0 else 0
+        return count
+
+    def runs(self, limit: int = 20) -> list[dict]:
+        with self._lock, self._open() as conn:
+            rows = conn.execute(
+                "SELECT * FROM dataset_runs ORDER BY started_at DESC LIMIT ?",
+                (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def stats(self) -> dict:
+        with self._lock, self._open() as conn:
+            tokens = conn.execute("SELECT COUNT(DISTINCT token) AS n FROM daily_ohlcv").fetchone()["n"]
+            rows = conn.execute("SELECT COUNT(*) AS n FROM daily_ohlcv").fetchone()["n"]
+            span = conn.execute(
+                "SELECT MIN(trade_date) AS a, MAX(trade_date) AS b FROM daily_ohlcv").fetchone()
+            size = self.db_path.stat().st_size if self.db_path.exists() else 0
+        return {
+            "db_path": str(self.db_path),
+            "size_bytes": size,
+            "distinct_tokens": tokens,
+            "rows": rows,
+            "first_session": span["a"],
+            "last_session": span["b"],
+        }
