@@ -1,5 +1,8 @@
 # Documentation index
 
+- [Dynamic Selection Shadow architecture](architecture/dynamic-selection.md) · [operator guide](guides/dynamic-selection.md) · [January 1 discovery audit](testing/discovery-audit-2027-01.md)
+- [PAPER Entry Validation Shadow operator guide](guides/entry-validation-shadow.md)
+
 [News shadow evaluation and overnight PAPER workflow](guides/news-shadow-evaluation.md).
 
 [December 30 trade audit](testing/phase-7-dec-30-trade-audit.md) · [Reconciliation](testing/phase-7-reconciliation.md) · [Cutoff validation](testing/phase-7-cutoff-validation.md) · [Standalone monitor](testing/phase-7-dashboard-validation.md).

@@ -1,5 +1,20 @@
 # Development roadmap
 
+## Checkpoint priorities
+
+The February 28, 2027 engineering target is an auditable PAPER research workflow with authorized data provenance, verified point-in-time reads, measured discovery coverage, and bounded recording. First resolve corporate-action look-ahead and ranked admission timing and session limits. Then qualify a local data source and, under separate authorization, measure queue pressure, retention, capture completeness and timing at the approved watchlist size. Keep the protected holdout reserved and LIVE_AUTO disabled.
+
+[Independent checkpoint review](testing/development-checkpoint-2027-01.md)
+
+
+## Dynamic stock selection
+
+Shadow-phase dynamic selection is implemented offline (staged scanner, explainable rankings, budget scenarios, isolated snapshots, dashboard panel). Next: authorized read-only intraday/quote providers with explicit call budgets, operator-supplied market-direction and sector evidence, chronological replay against recorded sessions before any profitability interpretation, and a decision on optional in-session shadow capture that never gates exits. [Architecture](architecture/dynamic-selection.md) · [Guide](guides/dynamic-selection.md) · [Audit](testing/discovery-audit-2027-01.md)
+
+## Prospective PAPER entry rules
+
+Collect supervised Entry Validation Shadow evidence using the registered 60-second scan-age threshold and independent rule comparisons. Review coverage, overlaps and cost sensitivity before considering a separate chronological replay. [Operator guide](guides/entry-validation-shadow.md)
+
 Collect independently reviewed news labels and run the INR 200 paired ORB research evaluation over multiple PAPER sessions. [Evaluation runbook](guides/news-shadow-evaluation.md)
 
 ## Next Phase 7 milestone

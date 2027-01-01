@@ -1,5 +1,7 @@
 # Automatic NSE discovery for PAPER
 
+> The isolated research-only dynamic scanner and shadow evaluation are documented in [Intelligent Dynamic Stock Selection](dynamic-selection.md); the pre-existing infrastructure audit is in the [January 1 discovery audit](../testing/discovery-audit-2027-01.md).
+
 In Paper Session Setup choose Automatic and enter the starting balance. The smaller of that balance and maximum position size funds screening. Adjust the exclusive price ceiling and interval (3–300 seconds, default 5). Review the ranked list and save today's session. Start separately with external quotes and an authenticated dashboard session. Manual selection remains available.
 
 POST /api/dashboard/discovery reads budget and cap. A separate consumer-key market client uses the shared bounded retry and cooldown policy without acquiring the order session lock. It cannot place orders through this route. Kotak's [official SDK](https://github.com/Kotak-Neo/kotak-neo-python) documents up to 50 quote tokens. A live 50-token request returned HTTP 400, cause unknown. Ten worked. Discovery rotates ten per batch, at least three seconds apart excluding bounded retries. Quotas across clients are not coordinated. Account-specific market-data limits remain unverified.

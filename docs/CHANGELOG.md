@@ -1,5 +1,18 @@
 # Changelog
 
+## Development checkpoint audit
+
+Reconciled the January 1 discovery audit to 591 BUY rows, inventoried the pending work, and recorded independent regression results and outstanding research gates. Fixed daily pipeline audit run ID collisions when repeated imports start within the same clock tick.
+
+[Independent checkpoint review](testing/development-checkpoint-2027-01.md)
+
+
+## Intelligent Dynamic Stock Selection (Shadow)
+
+Added an optional research-only dynamic stock scanner and shadow evaluation over the eligible dated NSE equity universe: staged filtering (master eligibility → cached daily evidence with budget affordability and modeled expenses → budgeted optional intraday evidence → scoring), explainable per-factor rankings with missing-information reporting, deterministic ORB/Momentum/VWAP suitability, isolated JSON snapshots under `output/dynamic-selection/`, authenticated `/api/dashboard/dynamic-selection` routes and a Dynamic Selection dashboard panel with budget scenarios and fixed-vs-dynamic comparison. The fixed 14-symbol baseline, trades, positions, risk limits, orders and the Entry Validation Shadow are unchanged; scores are rankings, not profit probabilities; NO SUITABLE STOCKS is a valid outcome. Includes the January 1 discovery audit (four-symbol trade concentration traced to entry-admission limits, not data coverage). 40 new offline regressions. [Architecture](architecture/dynamic-selection.md) · [Guide](guides/dynamic-selection.md) · [Audit](testing/discovery-audit-2027-01.md)
+
+Added opt-in PAPER Entry Validation Shadow evidence, restart recovery, authenticated journal reads and a Strategy Research dashboard comparison for freshness, stop/target validity, cooldowns and modeled costs. [Operator guide](guides/entry-validation-shadow.md)
+
 Added post-session news shadow evaluation, blind review queue export and a local comparison panel.
 
 ## Phase 7.1 · PAPER audit and observability

@@ -1,5 +1,8 @@
 # Architecture index
 
+- [Intelligent Dynamic Stock Selection (Shadow)](dynamic-selection.md)
+- [PAPER Entry Validation Shadow](entry-validation-shadow.md)
+
 - [PAPER execution reliability](execution-reliability.md)
 
 Start with the [system overview and API map](system-overview.md). See the [documentation index](../README.md) for operational guides, status and testing.

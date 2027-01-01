@@ -1,5 +1,16 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+## Development checkpoint
+
+The checkpoint inventory and commit groups are ready for review. News Shadow Evaluation, Market Data Recorder and Historical Dataset Framework are already in the remote baseline. Entry Validation Shadow and the Dynamic Selection work are local. The January 1 journal supports 591 BUY rows and 12 completed trades across four symbols. Keep the checkpoint pending explicit commit or push approval.
+
+[Independent checkpoint review](testing/development-checkpoint-2027-01.md)
+
+
+Intelligent Dynamic Stock Selection (Shadow) is implemented offline: a staged research-only scanner, explainable rankings, budget scenarios, isolated snapshots and a dashboard panel. The fixed baseline and Entry Validation Shadow are unchanged. See [architecture](architecture/dynamic-selection.md), [guide](guides/dynamic-selection.md) and the [January 1 discovery audit](testing/discovery-audit-2027-01.md).
+
+PAPER Entry Validation Shadow is opt-in. Use the [operator guide](guides/entry-validation-shadow.md) for the next supervised PAPER run and [architecture notes](architecture/entry-validation-shadow.md) for the evidence contract and local performance measurements.
+
 News shadow evaluation uses paired completed INR 200 ORB entries after close. Preserve the original report and journal and use the [runbook](guides/news-shadow-evaluation.md). Human model-quality measurements and a full counterfactual portfolio replay remain pending.
 
 ## Phase 7.1 audit checkpoint

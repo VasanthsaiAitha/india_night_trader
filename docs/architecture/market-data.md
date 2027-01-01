@@ -1,6 +1,6 @@
 # Kotak market data
 
-The prospective PAPER adapter gates quotes and minute candles through one monotonic REST pacer. The opt-in SFeed adapter uses an authenticated client and an in-memory generation-aware depth cache. Shadow trade candles have no strategy or historical-cache consumer. [Execution reliability](execution-reliability.md) [Streaming guide](../guides/market-data-streaming.md)
+The prospective PAPER adapter gates quotes and minute candles through one monotonic REST pacer. The opt-in SFeed adapter uses an authenticated client and an in-memory generation-aware depth cache. Shadow trade candles have no strategy or historical-cache consumer. The research-only dynamic scanner consumes cached market data only and never contacts a broker by default. [Execution reliability](execution-reliability.md) [Streaming guide](../guides/market-data-streaming.md) [Dynamic selection](dynamic-selection.md)
 
 ## Current paths
 

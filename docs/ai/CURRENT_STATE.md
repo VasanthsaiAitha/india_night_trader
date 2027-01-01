@@ -1,5 +1,20 @@
 # Current state
 
+## Intelligent Dynamic Stock Selection (Shadow)
+
+A research-only dynamic stock scanner and shadow evaluation is implemented offline on `main` (uncommitted): staged scanner (`backend/market_data/dynamic_scan.py`), isolated shadow snapshots (`backend/analytics/dynamic_selection_shadow.py`), authenticated `/api/dashboard/dynamic-selection` routes and a Dynamic Selection dashboard panel with budget scenarios and fixed-vs-dynamic comparison. The fixed 14-symbol baseline, trades, positions, risk limits, orders and the Entry Validation Shadow are unchanged; scores are rankings, not profit probabilities; NO SUITABLE STOCKS is valid.
+
+**January 1, 2027 remediation** addressed the listed scanner issues. The independent checkpoint review records remaining point-in-time and dashboard gaps.
+
+- **Daily Data Freshness Gate**: Configurable freshness based on completed NSE trading sessions with weekend/holiday handling and future data prevention
+- **Transaction Cost Scoring**: Uses the full bid–ask spread for a round trip in both cost-sensitive factors
+- **Scanner Coverage Reporting**: Comprehensive pipeline visibility from master instruments to selected candidates
+- **Signal Count Reconciliation**: Investigated and documented actual counts (591 BUY signals, not 675 as claimed)
+- **Ranking Before Admission**: Designed for future implementation
+- **Full Market Coverage**: Designed for future implementation with staged scanner approach
+
+The [January 1 discovery audit](../testing/discovery-audit-2027-01.md) attributes the four-symbol completed-trade concentration to entry-admission limits and the late session start. The [remediation report](../testing/dynamic-selection-remediation-2027-01.md) documents all corrections implemented. See [architecture](../architecture/dynamic-selection.md) and [guide](../guides/dynamic-selection.md).
+
 ## Phase 6.3 news monitoring
 
 Phase 6.3 adds opt-in monitoring over isolated news SQLite schema v2, dashboard alerts, session reports, blind quality labels and point-in-time trading research. The scheduler starts disabled on new databases. All four built-in providers remain blocked for scheduled collection. See the [verification report](../testing/news-phase63-verification.md).

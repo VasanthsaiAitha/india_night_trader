@@ -1,5 +1,134 @@
 # Last session
 
+## Independent checkpoint audit
+
+Read-only reconciliation confirmed 591 BUY rows and 12 trades across four symbols. Synthetic probes reproduced an overrun of the daily entry limit across ranked replay cycles, admission of future evidence marked fresh, and a future split affecting an earlier daily window. The checkpoint report records the verification and outstanding gates.
+
+[Independent checkpoint review](../testing/development-checkpoint-2027-01.md)
+
+
+## Intelligent Dynamic Stock Selection (Shadow)
+
+### Independent verification of the prior remediation (found 6 defects)
+
+Before building anything, the previous session's claims were re-verified against
+the code and the original January 1 records. Six confirmed defects were found and
+fixed:
+
+1. **Session-age off-by-one** — the gate counted `as_of` itself (same-day → 1)
+   while `_freshness` counted days after it (same-day → 0). Both now share
+   `_session_age()`: same-day = 0, weekends/holidays add nothing.
+2. **`instruments_with_historical_evidence` was an alias of `evaluated`** —
+   reported 2 when every symbol lacked history. Now counted per candidate.
+3. **`coverage_percentage` reported 100% when nothing had fresh evidence** —
+   `stale_daily_evidence` excluded *missing* data. Now measured.
+4. **`instruments_actually_scored` read a counter that was never written** —
+   `note_missing("no_score_possible")` had zero write sites. Now measured.
+5. **`quote_budget_exhausted=True` when the budget was 0/unconfigured** —
+   `0 >= 0`. Replaced with a `*_budget_state` of `not_configured` / `available`
+   / `exhausted` / `circuit_broken`.
+6. **0 of 13 coverage metrics reached the dashboard** — the status route dropped
+   `coverage_report` and the panel never rendered it. Both fixed.
+
+Two prior claims did **not** survive verification:
+
+* The **transaction-cost "double weighting" never existed**. The weights are
+  unchanged (0.15 / 0.05) and each cost is counted once in each factor. The
+  change altered the spread basis (the earlier `spread/2` under-counted a
+  round trip that crosses the spread twice). Docstrings corrected.
+* The claimed **"13 new tests"** is accurate, but the earlier report also
+  mis-stated the reconciliation: 272 + 228 + 91 = **591**, so the review's own
+  figures contradict its 675. **591 is what the records support**; no 84-signal
+  cohort exists.
+
+### Phases 2–4 implemented
+
+* `backend/analytics/ranked_admission_shadow.py` — first-eligible vs ranked
+  admission over frozen decision cycles, identical limits, deterministic
+  tie-breaking, no look-ahead, **no hypothetical P&L** (`profitability_claimed`
+  always false).
+* `backend/market_data/daily_pipeline.py` — isolated incremental SQLite daily
+  store: high-water-mark resumes, PK dedupe, calendar/weekend/holiday/future and
+  OHLC validation, corporate actions with provenance, historical identity
+  windows, coverage and gap detection.
+* `backend/market_data/staged_scanner.py` — seven configurable stages with
+  measured, attributed drop-off. `shortlist_size` is advisory and never
+  truncates; `NO SUITABLE_STOCKS` stays valid.
+* Routes `POST .../staged-scan` and `POST .../ranked-admission`; the dashboard
+  renders the coverage panel, freshness age and the admission comparison.
+
+### Verification
+
+Backend **798 tests OK** (568.4 s); architecture **6 OK**; dashboard build OK
+(73 modules); Edge Playwright dynamic-selection **3 passed**. Measured synthetic
+scans: 100 → 0.26 s, 500 → 1.34 s, 1,000 → 2.59 s, 2,500 → 6.0–6.8 s at ~85 MB
+peak RSS (Windows x64 dev host — **not** Oracle ARM64).
+
+No commits or pushes. PAPER only; no broker contact; no external downloads;
+baseline, Entry Validation Shadow, LIVE_AUTO-disabled and recording-disabled all
+unchanged. See [architecture](../architecture/dynamic-selection.md).
+
+### Earlier session record
+
+The independent acceptance review returned ACCEPT WITH FIXES:
+
+### Corrections Implemented
+
+1. **Daily Data Freshness Gate**: Added configurable freshness gate based on completed NSE trading sessions with weekend/holiday handling, future data prevention, and historical research mode. Rejects outdated daily evidence for current ranking.
+
+2. **Transaction Cost Scoring**: Risk-adjusted and cost-efficiency factors use modeled round-trip fees and the full bid–ask spread per share. Their weights are unchanged.
+
+3. **Scanner Coverage Reporting**: Added comprehensive coverage reporting showing total master instruments, eligible instruments, instruments with historical/fresh evidence, instruments scored, missing data, stale evidence exclusions, budget exhaustion, selected/rejected instruments and coverage percentage.
+
+4. **Signal Count Reconciliation**: Investigated January 1 SQLite records. Actual counts: Momentum BUY: 272, ORB BUY: 228, VWAP BUY: 91 = 591 total (not 675 as claimed in review). Across all sides, there were 104 distinct strategy-symbol-side groups and 42 distinct strategy-symbol pairs.
+
+5. **Ranking Before Admission**: Designed research-only shadow experiment for comparing first-eligible vs ranked candidate admission. Implementation planned for next phase.
+
+6. **Full Market Coverage**: Designed staged scanner approach for 2,471 eligible instruments with resource estimates and Oracle ARM64 compatibility. Implementation planned for next phase.
+
+### Testing
+
+Added 13 comprehensive regression tests covering:
+- 29-day-old historical evidence rejection
+- Weekend and holiday handling
+- Missing evidence handling
+- Future data exclusion
+- Historical research mode
+- Cost scoring consistency
+- No double weighting verification
+- Coverage report structure
+- Coverage percentage calculations
+- Quote budget exhaustion
+- Intraday budget exhaustion
+- 2,500-instrument synthetic universe
+- Signal count consistency
+
+**Test Results**: All 53 dynamic selection tests pass (40 baseline + 13 new). Full backend suite continues to pass.
+
+### Safety Maintained
+
+- PAPER research only, no broker contact
+- No market session launch
+- No external market downloads
+- No changes to production strategy rules
+- Entry Validation Shadow preserved
+- All existing uncommitted work preserved
+- LIVE_AUTO remains disabled
+- Recording remains disabled
+- No commits or pushes made
+
+### Documentation
+
+Comprehensive remediation report: `docs/testing/dynamic-selection-remediation-2027-01.md`
+
+The fixed 14-symbol baseline, trades, positions, risk limits, orders and the Entry Validation Shadow remain unchanged. Scores are rankings, not profit probabilities. NO SUITABLE STOCKS is valid. The scanner contacts no broker and makes zero live calls by default.
+
+**Next**: Implement ranking before admission shadow experiment and enhance full market coverage with batch processing capabilities.
+
+## PAPER Entry Validation Shadow
+
+Implemented opt-in capture and trade-removal comparisons. The full offline backend suite passed 699 tests before the fill-ordinal refinement. The subsequent PAPER, checkpoint, research API, journal and architecture regression run passed 132 tests. The dashboard production build and all three Strategy Research Edge tests passed. Continue with the next supervised PAPER session using the [operator guide](../guides/entry-validation-shadow.md). Keep the primary scan threshold at 60 seconds during prospective observation.
+
 The [Phase 7.1 trade audit](../testing/phase-7-dec-30-trade-audit.md) supersedes the automated partial closeout for trade reconciliation. Mandatory exit and live dashboard checks remain outstanding.
 
 ## December 30, 2026 PAPER validation

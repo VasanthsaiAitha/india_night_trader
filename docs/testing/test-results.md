@@ -1,6 +1,53 @@
 # Test results
 
+## January 1 development checkpoint rerun
+
+Backend regression passed 798 tests in 632.169 s after the daily pipeline run ID fix. The focused regression passed 158 tests in 123.252 s, architecture passed 6 tests in 7.482 s, TypeScript and the 73-module production build passed, and the Edge browser suite passed all 35 tests. [Independent checkpoint review](development-checkpoint-2027-01.md)
+
+
 See the [December 29 merge verification](dec-29-pre-merge.md#december-29-closeout-and-merge) for merged-main regression results and independent PAPER closeout evidence.
+
+## Dynamic Selection extension — January 1, 2027 (superseding entry)
+
+Independent verification of the prior remediation found **six confirmed
+defects** (session-age off-by-one; three coverage metrics aliased to a counter
+or never written; budget-exhaustion conflated with unconfigured; 0 of 13 coverage
+metrics reaching the dashboard). All were fixed. Two prior claims did not survive
+inspection: the transaction-cost "double weighting" never existed (weights
+unchanged at 0.15/0.05), and 591 — not 675 — is the BUY count the records
+support (the review's own 272+228+91 sums to 591).
+
+Phases 2–4 then added the ranked-admission shadow, the incremental daily
+pipeline and the configurable staged scanner, plus dashboard coverage/freshness/
+admission panels and two new routes. Full record:
+[remediation and extension report](dynamic-selection-remediation-2027-01.md).
+
+| Check | Result |
+| --- | --- |
+| Full backend unittest discovery | **798 tests OK**, 0 failed (`python -B -m unittest discover -s tests -q`, 511.4 s). 739 prior baseline + 13 dynamic-selection additions + 46 new ranked-admission/pipeline/staged regressions. |
+| New module tests | **46 passed** (`python -B -m unittest tests.test_ranked_admission_and_pipeline -q`). Freshness gate (same-day age 0, weekend/holiday handling, stale/future exclusion, historical mode), coverage metrics (zero when empty, measured populations, budget state), cost scoring (single count, weight-independent), ranked admission (policy divergence, displacement/promotion, deterministic ties, no look-ahead, no P&L), pipeline (dedupe, resume, calendar/holiday/future/OHLC rejection, corporate actions, identity, coverage, gaps), staged scanner (7 stages, attribution, no forced fill, advisory shortlist), budgets ₹100–₹100,000, universes 100/500/1,000/2,500. |
+| Architecture checks | **6 passed** (`python -B -m unittest discover -s tests/architecture -q`, 5.8 s). |
+| Dashboard TypeScript and Vite build | **Passed** (`npm run build`; 73 modules, 4.5 s). |
+| Dynamic selection browser spec | **3 passed** (`e2e/dynamic-selection.spec.ts`, 18.4 s): coverage panel with the main counts and budget states, freshness age, and the ranked-admission comparison asserting no profit figure is reported. |
+| Full dashboard browser regression | **35 passed** (`npm run test:e2e -- --workers=1`, 4.3 min). |
+| Measured performance (dev host, actual) | 100 → 0.26 s, 500 → 1.34 s, 1,000 → 2.59 s, 2,500 → 6.0–6.8 s; peak RSS ~85 MB. Windows x64. |
+| Oracle Cloud ARM64 | **NOT TESTED.** Figures in the architecture doc are projections from dev-host measurements and require verification on target. |
+| Scope and safety | PAPER only; disabled by default; no broker contact; no external downloads; no production database modification; baseline trades/positions/risk limits/orders and the Entry Validation Shadow unchanged; LIVE_AUTO disabled; recording disabled; no commits or pushes. |
+
+## Intelligent Dynamic Stock Selection (Shadow) — January 1, 2027
+
+Research-only dynamic scanner phase on `main` (uncommitted). All verification below is offline: synthetic fixtures, mocked providers and disposable directories only. No broker network request, credentials, cache write or order route was exercised; PAPER remains default and `LIVE_AUTO` disabled.
+
+| Check | Result |
+| --- | --- |
+| Dynamic selection module tests | **40 passed** (`python -B -m unittest tests.test_dynamic_selection -q`, 2.1 s). Covers budget scenarios ₹100/₹200/₹1,000/₹10,000/₹100,000, insufficient budget, missing daily history, daily-provider failure containment, stale quotes, wide spreads, thin depth, fresh-quote acceptance, low liquidity, duplicate symbols, quote-provider throttling with circuit breaking, ranking stability, per-candidate explainability, non-probability disclosures, NO SUITABLE STOCKS, min-score floor, market-direction/sector evidence gating, intraday factor and strategy-fit explainability, shadow persistence/history, baseline non-mutation, execution independence (no broker/execution/api imports, no order attributes), no SQLite in the shadow, Entry Validation Shadow surface compatibility, controller non-interference and the authenticated API (header gate, confirmation flag, budget/baseline validation, missing-master 503, offline run + persistence). |
+| Entry Validation Shadow compatibility | **24 passed** (`python -B -m unittest tests.test_entry_validation_shadow tests.test_market_ranking tests.test_discovery -q`). The entry validation shadow, market ranking and legacy discovery regressions are unchanged and passing. |
+| Architecture checks | **6 passed** (`python -B -m unittest discover -s tests/architecture -q`, 4.1 s): import graph acyclic, strategies signal-only, PAPER cannot reach live execution/broker writes, news isolation, trading packages never import news, legacy paths intact. The new `dynamic_scan`/shadow modules import no broker, API or execution packages. |
+| Dashboard TypeScript and Vite production build | **Passed** (`npm run build`: `tsc --noEmit && vite build --configLoader runner`; 73 modules transformed, 4.6 s; dist JS 466.28 kB, CSS 15.40 kB). |
+| Dynamic selection browser spec | **2 passed** (`npx playwright test e2e/dynamic-selection.spec.ts`, Edge channel, mocked API routes): rankings/explanations/missing data/baseline comparison with authenticated-header tracking, and NO SUITABLE STOCKS as a visible valid outcome. |
+| Full dashboard browser regression | **34 passed** (`npm run test:e2e`, 1.8 min, 2 workers, Edge channel): 32 baseline specs plus the 2 new `dynamic-selection.spec.ts` cases. |
+| Full backend unittest discovery | **739 tests OK**, 0 failed (`python -B -m unittest discover -s tests -q`, 517.928 s) after all phase changes: the 699-test baseline plus the 40 new dynamic selection regressions. Only the pre-existing Starlette/httpx deprecation warning appeared on stderr. |
+| Scope and safety | The fixed 14-symbol baseline watchlist, baseline trades, positions, risk limits, orders and the PAPER controller are unchanged; the scanner and shadow import no broker/API/execution packages; the default configuration makes zero live calls; snapshots are isolated JSON under `output/dynamic-selection/` (ignored). The market data recorder stays disabled. No real orders. |
 
 ## Phase 6.3 news monitoring
 

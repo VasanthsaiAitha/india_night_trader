@@ -13,6 +13,9 @@ Use [local setup](../guides/local-setup.md) to install Python and dashboard depe
 | Backend suite | From root, `python -B -m unittest discover -s tests -q` |
 | Strategy tests | From root, `python -B -m unittest discover -s tests -p test_strategy.py -q` |
 | Strategy research modules | From root, `python -B -m unittest tests.test_independent_portfolios tests.test_strategy_research_analytics tests.test_strategy_research_journal tests.test_strategy_morning_report tests.test_strategy_research_api -q` |
+| PAPER entry validation shadow | From root, `python -B -m unittest tests.test_entry_validation_shadow tests.test_strategy_research_api -q` |
+| Dynamic selection shadow | From root, `python -B -m unittest tests.test_dynamic_selection -q` (offline synthetic fixtures; no broker or network) |
+| Ranked admission, daily pipeline, staged scanning | From root, `python -B -m unittest tests.test_ranked_admission_and_pipeline -q` (offline; synthetic universes and a disposable SQLite file) |
 | Import boundaries and path compatibility | From root, `python -B -m unittest discover -s tests/architecture -q` |
 | TypeScript and production build | From dashboard, `npm run build` |
 | Browser regression and isolated dashboard startup | From dashboard, `npm run test:e2e -- --workers=2` (config sets `workers: 2`; use `--workers=1` on a slow or contended host when 5-second action timeouts occur under parallel workers). Set `E2E_PYTHON` to an external venv Python and `PLAYWRIGHT_CHANNEL=msedge` for installed Edge. |

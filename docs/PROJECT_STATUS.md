@@ -1,5 +1,20 @@
 # Project status
 
+## Development checkpoint
+
+India Night Trader is a PAPER-first platform for Indian equity discovery, repeatable strategy evaluation, and reviewed Kotak Neo execution. News, entry validation, dynamic selection and ranked admission remain research shadows. The daily pipeline is fixture-tested. Point-in-time corporate actions and ranked admission timing and session limits block historical or session-level conclusions. Recorder capacity on a prospective session remains unverified.
+
+[Independent checkpoint review](testing/development-checkpoint-2027-01.md)
+
+
+## Intelligent Dynamic Stock Selection (Shadow)
+
+A research-only dynamic stock scanner and shadow evaluation is implemented offline over the eligible dated NSE equity universe: staged filtering (master eligibility → cached daily evidence with budget affordability and modeled expenses → budgeted optional intraday evidence → scoring), explainable per-factor rankings with missing-information reporting, deterministic ORB/Momentum/VWAP suitability, isolated JSON snapshots, authenticated `/api/dashboard/dynamic-selection` routes and a Dynamic Selection dashboard panel with ₹100–₹100,000 budget scenarios and fixed-vs-dynamic comparison. The fixed 14-symbol baseline watchlist, baseline trades, positions, risk limits, orders and the Entry Validation Shadow are unchanged; ranking scores are 0–100 indices, not profit probabilities; NO SUITABLE STOCKS is a valid outcome. The January 1 discovery audit attributes the four-symbol completed-trade concentration to entry-admission limits and the late session start, not data coverage. 40 new offline regressions pass; the scanner contacts no broker and defaults to zero live calls. Authorized intraday/quote providers, operator market/sector evidence and chronological replay remain pending. [Architecture](architecture/dynamic-selection.md) · [Guide](guides/dynamic-selection.md) · [Audit](testing/discovery-audit-2027-01.md)
+
+## PAPER Entry Validation Shadow
+
+Opt-in capture is implemented for shared and independent strategy PAPER. Offline fixtures cover stale re-entry, quote evidence, restart and identical baseline outcomes. Prospective supervised live PAPER validation is pending. [Operator guide](guides/entry-validation-shadow.md)
+
 ## News validation and shadow evaluation
 
 The project aims to support reproducible Indian-equity research, supervised PAPER sessions and explicitly authorized broker operations. The current news research phase uses the existing isolated SQLite journal, permission-gated providers and blind label workflow. A post-session evaluator compares completed INR 200 ORB fills with a point-in-time news-filtered subset. News does not affect PAPER execution, and LIVE_AUTO stays disabled. The dashboard opens a local comparison file.
