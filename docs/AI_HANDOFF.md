@@ -1,5 +1,9 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+## Point-in-time replay
+
+The local `feature/point-in-time-replay` branch starts at the development checkpoint. Ranked replay enforces chronological candidate evidence and carries positions and daily entry limits. Daily pipeline schema version 2 bounds corporate-action adjustments and repairs legacy identity intervals. Historical profitability, authorized dataset intake and recorder measurements remain open.
+
 ## Development checkpoint
 
 The checkpoint inventory and commit groups are ready for review. News Shadow Evaluation, Market Data Recorder and Historical Dataset Framework are already in the remote baseline. Entry Validation Shadow and the Dynamic Selection work are local. The January 1 journal supports 591 BUY rows and 12 completed trades across four symbols. Keep the checkpoint pending explicit commit or push approval.

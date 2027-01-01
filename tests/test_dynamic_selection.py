@@ -970,6 +970,23 @@ class DynamicSelectionApiTests(unittest.TestCase):
         self.assertTrue(body["paper_only"])
         self.assertTrue(body["baseline_untouched"])
 
+    def test_ranked_replay_preserves_each_candidate_timestamp(self):
+        client, _ = self.client()
+        early = {"symbol": "EARLY-EQ", "score": 1, "quantity": 1,
+                 "observed_at": NOW.isoformat()}
+        later = dict(early, symbol="LATER-EQ", score=100,
+                     observed_at=(NOW + timedelta(minutes=1)).isoformat())
+        body = {"research_only_confirmed": True, "persist": False,
+                "max_concurrent_positions": 1, "cycles": [[early, later]]}
+        endpoint = "/api/dashboard/dynamic-selection/ranked-admission"
+        response = client.post(endpoint, json=body, headers=self.JSON_HEADERS)
+        self.assertEqual(response.status_code, 200)
+        ranked = response.json()["policies"]["ranked"][0]["decisions"]
+        self.assertEqual([decision["symbol"] for decision in ranked if decision["admitted"]], ["EARLY-EQ"])
+        self.assertIn("future", next(row["reason"] for row in ranked if row["symbol"] == "LATER-EQ"))
+        del later["observed_at"]
+        self.assertEqual(client.post(endpoint, json=body, headers=self.JSON_HEADERS).status_code, 422)
+
     def test_run_requires_research_confirmation(self):
         client, _ = self.client()
         response = client.post("/api/dashboard/dynamic-selection/run",

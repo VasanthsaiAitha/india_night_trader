@@ -10,8 +10,7 @@ explicitly triggers a run with the research-only confirmation.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,7 +22,7 @@ from backend.analytics.dynamic_selection_shadow import (
 )
 from backend.analytics.ranked_admission_shadow import (
     RankedAdmissionShadow,
-    build_cycle_from_scan,
+    CycleCandidate,
 )
 from backend.api.dependencies import dashboard_json, require_dashboard
 from backend.core.market_time import current_trading_date
@@ -251,20 +250,10 @@ async def dynamic_selection_ranked_admission(request: Request):
     if not isinstance(raw_cycles, list) or not raw_cycles or len(raw_cycles) > 500:
         raise HTTPException(422, "cycles must be a non-empty list (max 500).")
 
-    from backend.analytics.ranked_admission_shadow import CycleCandidate
-
     parsed: list[list[CycleCandidate]] = []
     for index, cycle in enumerate(raw_cycles):
         if not isinstance(cycle, list) or not cycle:
             raise HTTPException(422, f"cycles[{index}] must be a non-empty list.")
-        stamp_raw = cycle[0].get("observed_at") if isinstance(cycle[0], Mapping) else None
-        try:
-            observed = datetime.fromisoformat(str(stamp_raw).replace("Z", "+00:00"))
-            if observed.tzinfo is None:
-                observed = observed.replace(tzinfo=timezone.utc)
-        except (TypeError, ValueError):
-            raise HTTPException(
-                422, f"cycles[{index}][0].observed_at must be an ISO-8601 timestamp.") from None
         items: list[CycleCandidate] = []
         for raw in cycle:
             if not isinstance(raw, dict):
@@ -276,21 +265,28 @@ async def dynamic_selection_ranked_admission(request: Request):
             status = str(raw.get("evidence_status") or "fresh")
             if status not in ("fresh", "stale", "future", "missing"):
                 raise HTTPException(422, f"cycles[{index}] invalid evidence_status.")
-            items.append(CycleCandidate(
-                symbol=symbol,
-                score=float(score) if score is not None else None,
-                price_paise=int(raw.get("price_paise") or 0),
-                quantity=int(raw.get("quantity") or 0),
-                observed_at=observed,
-                strategy=str(raw.get("strategy") or "unspecified"),
-                evidence_status=status,
-                detail=str(raw.get("detail") or ""),
-            ))
+            try:
+                observed = datetime.fromisoformat(str(raw["observed_at"]).replace("Z", "+00:00"))
+                exit_raw = raw.get("exit_at")
+                exit_at = datetime.fromisoformat(str(exit_raw).replace("Z", "+00:00")) if exit_raw is not None else None
+                items.append(CycleCandidate(
+                    symbol=symbol,
+                    score=float(score) if score is not None else None,
+                    price_paise=int(raw.get("price_paise") or 0),
+                    quantity=int(raw.get("quantity") or 0),
+                    observed_at=observed,
+                    strategy=str(raw.get("strategy") or "unspecified"),
+                    evidence_status=status,
+                    detail=str(raw.get("detail") or ""),
+                    exit_at=exit_at,
+                ))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise HTTPException(422, f"cycles[{index}] contains an invalid candidate.") from None
         parsed.append(items)
 
     try:
         as_of = date.fromisoformat(payload["as_of"]) if payload.get("as_of") else None
-    except (KeyError, ValueError):
+    except (TypeError, ValueError):
         raise HTTPException(422, "as_of must be an ISO date (YYYY-MM-DD).") from None
 
     def run():

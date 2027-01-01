@@ -157,19 +157,19 @@ export function DynamicSelection() {
     setBusy(true);
     setError('');
     try {
-      const observed = new Date().toISOString();
+      if (!snapshot) throw new Error('Run a scan first so a candidate set exists.');
       // Build one decision cycle from the current scan so both policies see the
       // identical, simultaneously-available candidate set.
       const candidates = [
-        ...(snapshot?.selected ?? []), ...(snapshot?.rejected ?? []),
+        ...snapshot.selected, ...snapshot.rejected,
       ].filter(c => c.eligible).map(c => ({
         symbol: c.symbol,
         score: c.score,
         price_paise: Math.round((c.estimated_costs?.reference_price_inr ?? 0) * 100),
         quantity: c.quantity_available ?? 0,
         strategy: 'dynamic-scan',
-        observed_at: observed,
-        evidence_status: 'fresh',
+        observed_at: snapshot.generated_at,
+        evidence_status: c.data_freshness.daily_freshness_status ?? 'missing',
       }));
       if (candidates.length === 0) throw new Error('Run a scan first so a candidate set exists.');
       const response = await fetch(rankedEndpoint, {

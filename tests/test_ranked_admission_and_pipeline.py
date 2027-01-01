@@ -7,6 +7,7 @@ order route is exercised. The fixed baseline PAPER session is never referenced.
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -343,6 +344,55 @@ class RankedAdmissionTests(unittest.TestCase):
         self.assertEqual(rec["candidate_count"], 1)
         self.assertEqual([d["symbol"] for d in rec["decisions"]], ["EARLY-EQ"])
 
+    def test_future_observation_cannot_win_earlier_cycle(self):
+        later = NOW + timedelta(minutes=1)
+        future = CycleCandidate("FUTURE-EQ", 100, 1000, 1, later, "m")
+        result = self.shadow.replay([[self.cycle()[0], future]], max_concurrent_positions=1,
+                                    max_daily_entries=5, now=later)
+        for records in result["policies"].values():
+            decisions = records[0]["decisions"]
+            rejected = next(decision for decision in decisions if decision["symbol"] == "FUTURE-EQ")
+            self.assertFalse(rejected["admitted"])
+            self.assertIn("future", rejected["reason"])
+
+    def test_position_exit_frees_slot_without_resetting_daily_limit(self):
+        exit_at = NOW + timedelta(minutes=2)
+        tomorrow = NOW + timedelta(days=1)
+        cycles = [
+            [CycleCandidate("FIRST-EQ", 10, 1000, 1, NOW, "m", exit_at=exit_at)],
+            [CycleCandidate("BLOCKED-EQ", 20, 1000, 1, NOW + timedelta(minutes=1), "m")],
+            [CycleCandidate("AFTER-EQ", 20, 1000, 1, exit_at, "m")],
+            [CycleCandidate("TOMORROW-EQ", 20, 1000, 1, tomorrow, "m")],
+        ]
+        result = self.shadow.replay(cycles, max_concurrent_positions=1,
+                                    max_daily_entries=1, now=tomorrow)
+        for records in result["policies"].values():
+            self.assertEqual([row["admitted_count"] for row in records], [1, 0, 0, 1])
+            self.assertIn("concurrent slot", records[1]["decisions"][0]["reason"])
+            self.assertIn("daily entries", records[2]["decisions"][0]["reason"].lower())
+
+    def test_policies_release_only_their_own_positions(self):
+        later = NOW + timedelta(minutes=1)
+        cycles = [[CycleCandidate("EARLY-EQ", 10, 1000, 1, NOW, "m", exit_at=later),
+                   CycleCandidate("HIGH-EQ", 100, 1000, 1, NOW, "m")],
+                  [CycleCandidate("NEXT-EQ", 20, 1000, 1, later, "m")]]
+        result = self.shadow.replay(cycles, max_concurrent_positions=1,
+                                    max_daily_entries=2, now=later)
+        self.assertEqual(result["policies"]["first_eligible"][1]["admitted_count"], 1)
+        self.assertEqual(result["policies"]["ranked"][1]["admitted_count"], 0)
+
+    def test_replay_horizons_and_cycle_order(self):
+        later = NOW + timedelta(days=1)
+        future_cycle = [CycleCandidate("FUTURE-EQ", 100, 1000, 1, later, "m")]
+        for horizon in ({"now": NOW}, {"now": later, "as_of": AS_OF}):
+            result = self.shadow.replay([future_cycle], max_concurrent_positions=1,
+                                        max_daily_entries=1, **horizon)
+            for records in result["policies"].values():
+                self.assertEqual(records[0]["admitted_count"], 0)
+        with self.assertRaisesRegex(ValueError, "strictly increase"):
+            self.shadow.replay([future_cycle, self.cycle()], max_concurrent_positions=1,
+                               max_daily_entries=1, now=later)
+
     def test_budget_infeasible_candidate_not_admitted(self):
         cycle = [CycleCandidate("POOR-EQ", 99.0, 1000, 0, NOW, "m")]
         rep = self.shadow.replay([cycle], max_concurrent_positions=1, max_daily_entries=5,
@@ -446,12 +496,59 @@ class DailyPipelineTests(unittest.TestCase):
         self.pipe.ingest(self.rows, source="fixture", as_of=AS_OF)
         action_id = self.pipe.record_corporate_action(
             token="T1", kind="split", numerator=1, denominator=2,
-            effective_date=AS_OF, source="operator")
-        self.assertEqual(self.pipe.adjustment_factor("T1", date(2026, 11, 2)), 2)
+            effective_date=AS_OF, source="operator", available_on=AS_OF)
+        self.assertEqual(self.pipe.adjustment_factor("T1", date(2026, 11, 2), as_of=AS_OF), 2)
         self.assertEqual(self.pipe.adjustment_factor("T1", AS_OF + timedelta(days=1)), 1)
         self.assertTrue(action_id)
         ident = self.pipe.identity_as_of("T1", AS_OF)
         self.assertEqual(ident["symbol"], "AAA-EQ")
+
+    def test_adjustments_respect_effective_and_availability_dates_per_row(self):
+        before = date(2026, 12, 16)
+        split = date(2026, 12, 17)
+        later_split = date(2026, 12, 21)
+        self.pipe.ingest([dict(self.rows[0], trade_date=day) for day in
+                          (before, split, AS_OF, later_split)], source="fixture", as_of=later_split)
+        self.pipe.record_corporate_action(token="T1", kind="split", numerator=1, denominator=2,
+                                          effective_date=split, available_on=AS_OF, source="fixture")
+        self.pipe.record_corporate_action(token="T1", kind="bonus", numerator=1, denominator=3,
+                                          effective_date=later_split, available_on=before, source="fixture")
+        self.assertEqual([r[1] for r in self.pipe.load_daily("T1", before, split)], [10000, 10000])
+        self.assertEqual([r[1] for r in self.pipe.load_daily("T1", before, AS_OF)], [20000, 10000, 10000])
+        self.assertEqual([r[1] for r in self.pipe.load_daily("T1", before, later_split)],
+                         [60000, 30000, 30000, 10000])
+        self.assertEqual([r[1] for r in self.pipe.load_daily("T1", before, AS_OF, apply_actions=False)],
+                         [10000, 10000, 10000])
+
+    def test_older_identity_backfill_preserves_newer_identity(self):
+        earlier = date(2026, 12, 16)
+        self.pipe.ingest([dict(self.rows[0], trade_date=AS_OF, symbol="NEW-EQ")], source="fixture")
+        self.pipe.ingest([dict(self.rows[0], trade_date=earlier, symbol="OLD-EQ")], source="fixture")
+        self.assertEqual(self.pipe.identity_as_of("T1", earlier)["valid_to"], AS_OF.isoformat())
+        self.assertEqual(self.pipe.identity_as_of("T1", AS_OF)["symbol"], "NEW-EQ")
+
+    def test_migrate_legacy_actions_and_identity_windows(self):
+        path = Path(self.tmp.name) / "legacy.sqlite3"
+        from backend.market_data.daily_pipeline import SCHEMA
+        conn = sqlite3.connect(path)
+        try:
+            conn.executescript(SCHEMA)
+            conn.execute("INSERT INTO pipeline_meta VALUES ('schema_version', '1')")
+            conn.execute("INSERT INTO corporate_actions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         ("legacy", "T1", "split", 1, 2, "2026-12-17", "fixture",
+                          "2026-12-17T20:00:00+00:00"))
+            conn.executemany("INSERT INTO instrument_identity VALUES (?, ?, ?, ?, ?, ?)", [
+                ("T1", "NEW-EQ", None, "EQ", "2026-12-18", "2026-12-16"),
+                ("T1", "OLD-EQ", None, "EQ", "2026-12-16", None),
+            ])
+            conn.commit()
+        finally:
+            conn.close()
+        pipe = DailyPipeline(path)
+        self.assertEqual(pipe.identity_as_of("T1", AS_OF)["symbol"], "NEW-EQ")
+        before = date(2026, 12, 16)
+        self.assertEqual(pipe.adjustment_factor("T1", before, as_of=date(2026, 12, 17)), 1)
+        self.assertEqual(DailyPipeline(path).adjustment_factor("T1", before, as_of=AS_OF), 2)
 
     def test_invalid_corporate_action_rejected(self):
         with self.assertRaises(PipelineError):

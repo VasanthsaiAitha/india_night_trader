@@ -2,7 +2,7 @@
 
 ## Checkpoint priorities
 
-The February 28, 2027 engineering target is an auditable PAPER research workflow with authorized data provenance, verified point-in-time reads, measured discovery coverage, and bounded recording. First resolve corporate-action look-ahead and ranked admission timing and session limits. Then qualify a local data source and, under separate authorization, measure queue pressure, retention, capture completeness and timing at the approved watchlist size. Keep the protected holdout reserved and LIVE_AUTO disabled.
+The February 28, 2027 engineering target is an auditable PAPER research workflow with authorized data provenance, verified point-in-time reads, measured discovery coverage, and bounded recording. Corporate-action horizons and ranked admission timing and session limits are implemented and offline-tested. Qualify a local data source, validate source timestamps and exit evidence and, under separate authorization, measure queue pressure, retention, capture completeness and timing at the approved watchlist size. Keep the protected holdout reserved and LIVE_AUTO disabled.
 
 [Independent checkpoint review](testing/development-checkpoint-2027-01.md)
 

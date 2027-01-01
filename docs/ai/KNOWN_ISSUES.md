@@ -2,7 +2,7 @@
 
 ## Development checkpoint blockers
 
-Ranked admission trusts caller freshness and resets the daily entry cap per cycle. The incremental daily pipeline can apply a later split to earlier candles, applies one factor to the whole range and skips older gaps in resume mode. Backfilling an older row can replace the identity returned for a newer date. Dashboard coverage exposes the core counts but omits scored coverage percentage. Recorder capacity, authorized dataset intake and Oracle ARM64 remain open validation items.
+Ranked admission still depends on the caller for the age classification of evidence and for exit timestamps. The incremental daily pipeline skips older gaps in resume mode. The optional quote provider needs timestamp and historical horizon validation before it is connected. Dashboard coverage exposes the core counts but omits scored coverage percentage. Recorder capacity, authorized dataset intake and Oracle ARM64 remain open validation items.
 
 [Independent checkpoint review](../testing/development-checkpoint-2027-01.md)
 

@@ -357,5 +357,7 @@ test('dynamic selection shadow compares first-eligible vs ranked admission witho
   expect(rankedPosts[0]).toMatchObject({
     max_concurrent_positions: 2, max_daily_entries: 5, research_only_confirmed: true,
   });
-  expect(Array.isArray(rankedPosts[0].cycles)).toBe(true);
+  expect(rankedPosts[0].cycles[0]).toEqual(expect.arrayContaining([
+    expect.objectContaining({ observed_at: snapshot.generated_at, evidence_status: 'fresh' }),
+  ]));
 });

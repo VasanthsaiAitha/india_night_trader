@@ -94,7 +94,7 @@ request or credentials are exercised.
 * No intraday/quote evidence in the default run (no provider configured);
   intraday factors are reported missing and excluded from scores.
 * Market direction and sector strength need operator-supplied evidence.
-* Runs are on-demand research evaluations. Ranked comparisons use synthetic cycles and a per-cycle entry allowance. Historical replay needs verified candidate timestamps and session-wide limits.
-* Keep adjusted daily pipeline output out of historical evaluation until corporate-action horizons are enforced.
+* Runs are on-demand research evaluations. The dashboard compares one saved scan at its original timestamp. Multi-cycle API callers supply `observed_at` per candidate and may supply `exit_at` to release a slot. Without an exit timestamp, the position stays open.
+* Daily pipeline adjustments use the requested end of day as the horizon. Supply `available_on` for corporate actions only when the source establishes historical availability.
 * Chronological replay against recorded sessions is required before any
   profitability interpretation; none is claimed here.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Point-in-time replay
+
+- Preserve candidate and scan timestamps, enforce replay horizons, and carry positions and daily entries independently for each admission policy.
+- Adjust daily prices per candle using actions effective and available by the requested horizon. Migrate legacy action availability and repair identity intervals.
+
 ## Development checkpoint audit
 
 Reconciled the January 1 discovery audit to 591 BUY rows, inventoried the pending work, and recorded independent regression results and outstanding research gates. Fixed daily pipeline audit run ID collisions when repeated imports start within the same clock tick.
