@@ -305,6 +305,14 @@ def strategy_research_market_data(
     return _no_store_json(_call(service.market_data, session_id))
 
 
+@router.get("/api/strategy-research/entry-validation-shadow")
+def strategy_research_entry_validation_shadow(
+    request: Request, session_id: Optional[str] = Query(default=None, max_length=160)
+):
+    require_dashboard(request)
+    return _no_store_json(_call(_service(request).entry_validation_shadow, session_id))
+
+
 # ------------------------------------------------------------------ reports
 @router.post("/api/strategy-research/reports/export", response_model=ExportResultResponse)
 async def strategy_research_export_report(request: Request):

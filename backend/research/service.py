@@ -22,6 +22,7 @@ from typing import Any, Mapping, Optional
 import sqlite3
 import uuid
 
+from backend.analytics.entry_validation_shadow import compare_sessions
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
 from backend.execution.paper.independent import (
     DEFAULT_EVALUATION_MODE,
@@ -902,6 +903,17 @@ class ResearchService:
         return record
 
     # ------------------------------------------------------------ market data
+    def entry_validation_shadow(self, session_id: Optional[str] = None) -> dict:
+        resolved, cohort, sessions = self.journal.entry_shadow_sessions(session_id)
+        if session_id and not resolved:
+            raise ResearchNotFound(f"Research session {session_id} was not found.")
+        return {
+            "session_id": resolved,
+            "cohort": cohort,
+            "capture_available": any(row["session_id"] == resolved for row in sessions),
+            **compare_sessions(sessions, resolved),
+        }
+
     def market_data(self, session_id: Optional[str] = None) -> dict:
         record = self._resolve_session(session_id)
         if record is None:

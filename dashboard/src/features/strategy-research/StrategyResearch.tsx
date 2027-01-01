@@ -4,6 +4,7 @@ import { Card } from '../../components/Card';
 import { Select } from '../../components/Select';
 import { dashboardHeaders } from '../../services/dashboardHeaders';
 import { LiveStrategyMonitor } from './LiveStrategyMonitor';
+import { EntryValidationShadow } from './EntryValidationShadow';
 import { MarketDataHealthPanel } from './MarketDataHealthPanel';
 import { ResearchComparison } from './ResearchComparison';
 import { SessionExplorer } from './SessionExplorer';
@@ -91,6 +92,7 @@ export function StrategyResearch() {
       <StrategyConfigPanel onSaved={() => setRefreshToken(previous => previous + 1)} />
       <LiveStrategyMonitor refreshToken={refreshToken} />
       <ResearchComparison sessionId={effectiveSession} refreshToken={refreshToken} />
+      <EntryValidationShadow sessionId={effectiveSession} refreshToken={refreshToken} />
       <VisualAnalytics sessionId={effectiveSession} refreshToken={refreshToken} />
       <TradeExplorer
         sessionId={effectiveSession}

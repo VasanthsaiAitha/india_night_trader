@@ -414,7 +414,7 @@ function trackHeader(route: Route, invalidHeaders: string[]) {
   }
 }
 
-test('strategy research dashboard renders eight panels with isolated portfolios, analytics, explanations, sessions and exports', async ({ page }) => {
+test('strategy research dashboard renders isolated portfolios, entry shadow, analytics, explanations, sessions and exports', async ({ page }) => {
   await mockShell(page);
   const invalidHeaders: string[] = [];
   const unexpectedRequests: string[] = [];
@@ -874,6 +874,34 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
       await route.fulfill({ json: explanation });
       return;
     }
+    if (path === '/api/strategy-research/entry-validation-shadow' && method === 'GET') {
+      const baseline = { net_pnl_paise: -5000, sample_size: 1, profit_factor: 0, expectancy_paise: -5000, win_rate: 0 };
+      const summary = {
+        baseline, observed_entries: 1, open_observed_entries: 0, uncaptured_closed_trades: 0,
+        missing_evidence: { executable_ask: 1 }, overlaps: [], combinations: [],
+        independent: [{
+          rules: ['scan_age_over_60s'], net_pnl_paise: 0, sample_size: 0, profit_factor: null,
+          expectancy_paise: null, win_rate: null, trades_flagged: 1,
+          losing_trades_avoided: 1, profitable_trades_missed: 0, missing_rule_evidence: 0,
+        }],
+      };
+      await route.fulfill({ json: {
+        cohort: { classification: 'synthetic_paper', evaluation_mode: 'independent', signal_mode: 'historical' },
+        capture_available: true, primary_scan_age_seconds: 60,
+        cumulative: summary, daily: { '2026-12-15': summary },
+        entries: [{
+          entry_id: 'entry-1', symbol: 'ICICIBANK', strategy: 'vwap', book: 'vwap', quantity: 10,
+          entry_evaluated_at: '2026-12-15T05:00:00Z', scan_observed_at: '2026-12-15T04:58:00Z',
+          source_candle_closed_at: null, quote_at: null, scan_age_seconds: 120, candle_age_seconds: null,
+          quote_age_seconds: null, quote_source: 'synthetic', bid_paise: 164990, ask_paise: null,
+          modeled_fill_paise: 165000, stop_paise: 164999, target_paise: 166000,
+          net_pnl_paise: -5000, rules: { scan_age_over_60s: true, stop_at_or_above_ask: null },
+          missing_evidence: ['executable_ask'], prior_exit_ages_seconds: { strategy_stop_exit: 0 },
+          costs: { break_even_bid_paise: 165100 },
+        }],
+      } });
+      return;
+    }
     if (path === '/api/strategy-research/market-data' && method === 'GET') {
       const sid = url.searchParams.get('session_id') ?? mainSessionId;
       await route.fulfill({ json: marketDataFixture(sid) });
@@ -963,6 +991,13 @@ test('strategy research dashboard renders eight panels with isolated portfolios,
   await page.goto('/');
   await page.getByRole('button', { name: 'Strategy Research' }).click();
   await expect(page.getByRole('heading', { name: 'STRATEGY RESEARCH' })).toBeVisible();
+  const shadowRegion = page.getByRole('region', { name: 'Entry Validation Shadow' });
+  await expect(shadowRegion.getByRole('row', { name: /baseline/i })).toContainText('-₹50.00');
+  await expect(shadowRegion.getByRole('row', { name: /scan age over 60s/ })).toContainText('₹0.00');
+  await shadowRegion.getByLabel('Comparison period').selectOption('2026-12-15');
+  await shadowRegion.getByText(/ICICIBANK · vwap/).click();
+  await expect(shadowRegion).toContainText('120.000 s');
+  await expect(shadowRegion).toContainText('stop at or above ask');
 
   const configRegion = page.getByRole('region', { name: 'Session configuration' });
   const monitor = page.getByRole('region', { name: 'Live strategy monitor' });

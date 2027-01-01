@@ -114,6 +114,14 @@ class StrategyResearchApiTests(unittest.TestCase):
             # Missing dashboard header is forbidden on every research route.
             self.assertEqual(client.get("/api/strategy-research/config").status_code, 403)
             self.assertEqual(client.get("/api/strategy-research/sessions").status_code, 403)
+            shadow_path = "/api/strategy-research/entry-validation-shadow"
+            self.assertEqual(client.get(shadow_path).status_code, 403)
+            shadow = client.get(shadow_path, headers=DASH)
+            self.assertEqual(shadow.status_code, 200)
+            self.assertEqual(shadow.headers["cache-control"], "no-store")
+            self.assertFalse(shadow.json()["capture_available"])
+            self.assertEqual(shadow.json()["daily"], {})
+            self.assertEqual(client.get(shadow_path + "?session_id=missing", headers=DASH).status_code, 404)
             self.assertEqual(
                 client.get(
                     "/api/strategy-research/config",

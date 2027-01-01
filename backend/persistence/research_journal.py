@@ -812,6 +812,33 @@ class ResearchJournal:
             ).fetchone()
             return _loads(row["report_json"], {}) if row else None
 
+    def entry_shadow_sessions(self, session_id: Optional[str] = None) -> tuple:
+        """Read one versioned evidence cohort in a single SQLite snapshot."""
+        if not self.path.is_file():
+            return None, None, []
+        with self.connect(read_only=True) as db:
+            db.execute("BEGIN")
+            resolved = self._resolve_session(db, session_id)
+            selected = db.execute(
+                """SELECT classification, evaluation_mode, signal_mode
+                   FROM research_sessions WHERE session_id = ?""",
+                (resolved,),
+            ).fetchone()
+            if selected is None:
+                return None, None, []
+            path = "$.strategy.entry_validation_shadow"
+            rows = db.execute(
+                """SELECT session_id, session_date, json_extract(report_json, ?) AS snapshot
+                   FROM research_sessions
+                   WHERE classification IS ? AND evaluation_mode IS ? AND signal_mode IS ?
+                     AND json_extract(report_json, ?) = 1 AND session_date IS NOT NULL
+                   ORDER BY session_date, session_id""",
+                (path, *tuple(selected), f"{path}.version"),
+            )
+            return resolved, dict(selected), [
+                {**dict(row), "snapshot": _loads(row["snapshot"], {})} for row in rows
+            ]
+
     def list_portfolios(self, session_id: Optional[str] = None) -> list[dict]:
         if not self.path.is_file():
             return []

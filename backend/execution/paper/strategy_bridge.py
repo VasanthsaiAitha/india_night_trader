@@ -790,6 +790,13 @@ class StrategySignalFeed:
         provenance["max_candle_age_seconds"] = self.max_candle_age_seconds
         provenance["candle_age_seconds"] = candle_age
         provenance["latest_completed_bar_at"] = latest_completed_bar_at
+        # The strategy receives the last supplied bar even when the feed also
+        # carries an unfinished minute. Only attribute a completed source
+        # candle when that same input bar is known to have closed.
+        source_close = cleaned[-1].trade_timestamp.astimezone(IST) + timedelta(minutes=1)
+        provenance["source_candle_closed_at"] = (
+            latest_completed_bar_at if latest_completed_bar_at == source_close.isoformat() else None
+        )
         provenance["candles_fresh"] = entry_blocked_reason is None
         if entry_blocked_reason:
             provenance["entry_blocked_reason"] = entry_blocked_reason
@@ -888,6 +895,9 @@ class StrategySignalFeed:
             "unresolved_missing_bars": len(unresolved),
             "confirmed_absent_bars": len(missing & confirmed_absent),
             "cache_written": False,
+            "source_candle_closed_at": (
+                candles[-1].trade_timestamp.astimezone(IST) + timedelta(minutes=1)
+            ).isoformat() if candles else None,
         }
         if unresolved:
             return SymbolEvaluation(

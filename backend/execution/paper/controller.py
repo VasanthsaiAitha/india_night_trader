@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
@@ -41,6 +42,7 @@ from threading import Event, RLock, Thread
 from time import perf_counter, process_time
 from typing import Mapping, Optional, Sequence
 
+from backend.analytics.entry_validation_shadow import EntryValidationShadow
 from backend.analytics.strategy_research import compare_portfolios, compute_metrics
 from backend.core.market_time import IST, MIS_BROKER_CUTOFF, timestamp
 from backend.market_data.recorder import MarketDataRecorder, RecordingConfig
@@ -188,11 +190,17 @@ class StrategyPaperSessionController:
         exit_buffer_seconds: int = 30,
         market_stream=None,
         offline_quotes: Optional[PaperQuoteSource] = None,
+        entry_validation_shadow: Optional[bool] = None,
     ):
         self.config = Path(config)
         self.feed = Path(feed)
         self.output = Path(output)
         self.research_journal = research_journal
+        self._shadow_enabled = (
+            os.getenv("NIGHT_TRADER_PAPER_ENTRY_SHADOW") == "1"
+            if entry_validation_shadow is None else entry_validation_shadow
+        )
+        self._entry_shadow = None
         self.checkpoint = PaperCheckpoint(self.output)
         self._recovery = None
         self.pause_file = self.output / "PAUSE_ENTRIES"
@@ -575,6 +583,7 @@ class StrategyPaperSessionController:
         self.stop_event = Event()
         self.state, self.error = "running", None
         self._config = config
+        self._entry_shadow = EntryValidationShadow() if self._shadow_enabled else None
         self._scan = None
         self._scan_error = None
         self._events = []
@@ -1019,6 +1028,8 @@ class StrategyPaperSessionController:
             "scan_generation": session._scan_generation,
             "evaluated": sorted(session._evaluated_signals),
             "quote_watermarks": self._quote_watermarks,
+            **({"entry_shadow": self._entry_shadow.entries}
+               if self._entry_shadow is not None else {}),
             "evidence": {key: getattr(self, key) for key in _RECOVERY_EVIDENCE},
         })
         self._last_checkpoint_at = self._now().isoformat()
@@ -1027,6 +1038,9 @@ class StrategyPaperSessionController:
         if saved["signal_date"] != session.as_of.isoformat():
             raise ValueError("PAPER checkpoint signal date does not match the session.")
         restore_books(session, saved["books"])
+        if self._shadow_enabled or "entry_shadow" in saved:
+            self._entry_shadow = EntryValidationShadow(saved.get("entry_shadow"))
+            self._entry_shadow.restore_exits(session.books_view())
         for key in _RECOVERY_EVIDENCE:
             setattr(self, key, saved["evidence"][key])
         self._scan = saved["scan"]
@@ -1266,6 +1280,8 @@ class StrategyPaperSessionController:
         data["strategy"]["operational_health"] = self._operational_metrics(
             self._now(), outcome[0], sum(len(engine.open_positions) for engine in books.values()),
         )
+        if self._entry_shadow is not None:
+            data["strategy"]["entry_validation_shadow"] = self._entry_shadow.snapshot(books)
         self.output.mkdir(parents=True, exist_ok=True)
         started = perf_counter()
         self._save_checkpoint(session, config)
@@ -1383,6 +1399,8 @@ class StrategyPaperSessionController:
         self._scan_count += 1
         observed_at = now.astimezone(UTC).isoformat()
         self._scan = dict(scan, observed_at=observed_at)
+        if self._shadow_enabled:
+            self._scan["shadow_observed_at"] = evaluation_time.astimezone(UTC).isoformat()
         live_scan = scan.get("signal_mode") == "live"
         by_reason: dict[str, int] = {}
         for item in scan.get("rejected", []):
@@ -1935,6 +1953,16 @@ class StrategyPaperSessionController:
                                     )},
                                 )
                         result = session.process_quotes(valid, now, paused=paused)
+                        if self._shadow_enabled and result["fills"]:
+                            try:
+                                self._entry_shadow.consume(
+                                    result["fills"], session.books_view(), valid,
+                                    self._scan or {}, quote_source=self._quote_source,
+                                    max_quote_age_seconds=config["max_quote_age_seconds"],
+                                )
+                            except Exception:
+                                log.exception("Could not capture PAPER entry shadow evidence")
+                                self._entry_shadow.restore_exits(session.books_view())
                         if self._recorder is not None:
                             for rejection in result["rejections"]:
                                 words = rejection.partition(":")[0].split()
