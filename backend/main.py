@@ -21,10 +21,12 @@ from backend.api.configuration import CONTROL_ROOT
 from backend.api.routes import news
 from backend.api.routes import paper
 from backend.api.routes import live
+from backend.api.routes import market_data
 from backend.api.routes import research
 from backend.api.routes import dynamic_selection
 from backend.api.routes import strategy_research
 from backend.api.routes.research import _opening_range_inr
+from backend.market_data.providers.tejhq_provider import TejhqProvider
 
 
 async def monitor_orders(service):
@@ -67,6 +69,8 @@ async def monitor_news_scheduler(service):
 
 @asynccontextmanager
 async def lifespan(app):
+    app.state.market_data_pilot_path = os.environ.get("NIGHT_TRADER_MARKET_DATA_PILOT_DB")
+    app.state.tejhq_provider = TejhqProvider()
     values = [os.environ.get(f"NIGHT_TRADER_SESSION_{name}") for name in ("CONFIG", "FEED", "OUTPUT")]
     if any(values) and not all(values):
         raise ValueError("Set all three NIGHT_TRADER_SESSION paths to enable paper controls.")
@@ -115,3 +119,4 @@ app.include_router(research.router)
 app.include_router(dynamic_selection.router)
 app.include_router(strategy_research.router)
 app.include_router(news.router)
+app.include_router(market_data.router)
