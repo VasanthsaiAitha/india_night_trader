@@ -1,5 +1,9 @@
 # Project status
 
+## TejHQ historical watchlist pilot
+
+The offline import and Market Data Health view are implemented. The pilot covers 90 planned sessions across the 14-stock watchlist and ends December 3, 2026. Dated NSE snapshot rows identify each EQ instrument by the reported ISIN. Offline verification passed 843 backend tests and 36 Edge tests. Real capture, real-data completeness and live screening remain unverified. Automated TejHQ collection is disabled pending exchange rights review. [Pilot guide](guides/market-data-pilot.md) · [Verification](testing/test-results.md#tejhq-market-data-integration-audit)
+
 ## Development checkpoint
 
 India Night Trader is a PAPER-first platform for Indian equity discovery, repeatable strategy evaluation, and reviewed Kotak Neo execution. News, entry validation, dynamic selection and ranked admission remain research shadows. The daily pipeline is fixture-tested. The replay branch enforces decision timestamps, per-policy positions and India-date entry limits. Dashboard comparisons preserve scanner evaluation order for the first-eligible baseline, and promotion and displacement records identify the decision cycle. The daily pipeline bounds adjustments by action availability and effective date and preserves newer identities during backfills. These changes passed offline tests. Recorded-session admission and authorized historical dataset validation remain pending. Recorder capacity on a prospective session remains unverified.

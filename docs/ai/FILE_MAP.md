@@ -8,6 +8,7 @@
 | Broker gateway | `backend/brokers/kotak/client.py` | Broker payload normalization and calls | `KotakGateway` |
 | Discovery | `backend/market_data/discovery.py` | PAPER shortlist | `Discovery` |
 | History | `backend/market_data/cache.py`, `backend/market_data/historical.py` | Candle storage and bounded pilot | `HistoricalCache`, `HistoricalJob` |
+| TejHQ EOD pilot | `backend/market_data/providers/pilot.py`, `backend/market_data/providers/tejhq_provider.py` | Dated NSE snapshot validation, local pilot and read-only coverage | `MarketDataPilot`, `TejhqProvider` |
 | Ranking | `backend/market_data/ranking.py` | Score and screen candidates | `MarketRanker` |
 | Strategies | `backend/strategies/registry.py` | Signal contract and registry | `Signal`, `Strategy`, `load_strategy` |
 | Backtesting | `backend/backtesting/engine.py`, `backend/backtesting/comparison.py` | Walk-forward research | `Backtester`, `DEFAULT_HOLDOUT_FROM` |

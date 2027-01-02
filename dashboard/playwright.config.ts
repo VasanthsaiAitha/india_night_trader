@@ -21,13 +21,14 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `"${python}" -B -m uvicorn report_api:app --host 127.0.0.1 --port ${apiPort}`,
+      command: `"${python}" -B -m dashboard.e2e.fixtures.market_data_backend ${apiPort}`,
       cwd: repoRoot,
       env: {
         NIGHT_TRADER_REPORT: reportPath,
         NIGHT_TRADER_DASHBOARD_ROOT: join(testState, 'dashboard'),
         NIGHT_TRADER_RESEARCH_ROOT: join(testState, 'research'),
         NIGHT_TRADER_NEWS_ROOT: join(testState, 'news'),
+        NIGHT_TRADER_MARKET_DATA_PILOT_DB: join(testState, 'market-data', 'pilot.sqlite3'),
         NIGHT_TRADER_NEWS_PROVIDERS: 'none',
         NIGHT_TRADER_LIVE_ROOT: join(testState, 'broker'),
         NIGHT_TRADER_ENABLE_LIVE_TEST: '',

@@ -12,6 +12,7 @@ Start with the relevant row. Look up exact paths and symbols in the [file map](F
 | Historical data and discovery | Cache, historical pilot, ranking and discovery | `test_market_data_cache.py`, `test_historical_coverage.py`, `test_discovery.py` |
 | Dynamic stock selection shadow | `backend/market_data/dynamic_scan.py`, `backend/analytics/dynamic_selection_shadow.py`, `backend/api/routes/dynamic_selection.py`, `dashboard/src/features/dynamic-selection` | `test_dynamic_selection.py`, `test_entry_validation_shadow.py`, `tests/architecture/test_boundaries.py` |
 | Ranked admission, daily pipeline, staged scanning | `backend/analytics/ranked_admission_shadow.py`, `backend/market_data/daily_pipeline.py`, `backend/market_data/staged_scanner.py` | `test_ranked_admission_and_pipeline.py`, `test_dynamic_selection.py`, `tests/architecture/test_boundaries.py` |
+| TejHQ watchlist pilot | `backend/market_data/providers/pilot.py`, `backend/market_data/providers/tejhq_provider.py`, `backend/api/routes/market_data.py` | `test_provider_integration.py`, `market-data-health.spec.ts` |
 | Supervised execution | Live execution, gateway and dashboard order confirmation | `test_live_execution.py`, `supervised-orders.spec.ts` |
 | Accounting | Charge and reconciliation functions, journal | `test_accounting.py`, `test_live_execution.py` |
 | Reporting | PAPER report producer, API and dashboard report consumer | `test_report_api.py`, `paper-report.spec.ts` |

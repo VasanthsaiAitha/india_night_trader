@@ -41,7 +41,8 @@ class PermissionRecordsTests(unittest.TestCase):
 
     def test_checked_at_is_consistent(self):
         for record in provider_permission_records():
-            self.assertEqual(record["checked_at"], PERMISSION_CHECK_DATE)
+            expected = "2027-01-02" if record["provider_id"] == "tejhq" else PERMISSION_CHECK_DATE
+            self.assertEqual(record["checked_at"], expected)
 
     def test_builtin_ids_match_records(self):
         ids = set(BUILTIN_PERMISSION_IDS)

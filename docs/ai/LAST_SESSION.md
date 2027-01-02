@@ -1,5 +1,9 @@
 # Last session
 
+## TejHQ market data integration audit
+
+Replaced the staged provider wrappers and placeholder routes with a bounded local pilot using the existing daily pipeline and staged scanner. The final isolated backend run passed 843 tests, including 35 integration tests, and all 36 Edge tests passed with a synthetic dated-snapshot fixture. The operator's remaining gate is the evidence for NSE access and retention rights. [Commands and results](../testing/test-results.md#tejhq-market-data-integration-audit) · [Pilot guide](../guides/market-data-pilot.md)
+
 ## Ranked admission review follow-up
 
 The full offline backend regression passed 808 tests in 300.794 seconds. The 6 architecture tests, TypeScript and Vite production build, and 3 Dynamic Selection Edge browser tests also passed.

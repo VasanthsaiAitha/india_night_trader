@@ -1,5 +1,10 @@
 # Changelog
 
+## TejHQ historical market data pilot
+
+- Import authorized local dated NSE snapshots into an isolated pre-holdout store using historical ISINs and EQ series. Apply supported corporate actions using their observed availability date and report missing symbol-sessions.
+- Add a read-only Market Data dashboard view and six loopback-protected endpoints. Automated TejHQ collection remains disabled pending exchange rights review.
+
 ## Ranked admission review follow-up
 
 - Preserve scan evaluation order separately from rank so the dashboard can compare first-eligible and ranked admission. Older snapshots require a new scan for this comparison.

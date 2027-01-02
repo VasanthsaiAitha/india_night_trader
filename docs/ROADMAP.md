@@ -1,5 +1,9 @@
 # Development roadmap
 
+## TejHQ pilot gate
+
+Obtain and record authorization for NSE-derived data access and retention, then import the bounded private capture and review actual watchlist coverage. The offline pipeline and dashboard are available on `feature/real-market-data-integration`. Any prospective screening requires a separately authorized source with current evidence and a separate evaluation plan. [Pilot guide](guides/market-data-pilot.md)
+
 ## Checkpoint priorities
 
 The February 28, 2027 engineering target is an auditable PAPER research workflow with authorized data provenance, verified point-in-time reads, measured discovery coverage, and bounded recording. Corporate-action horizons, ranked admission timing and session limits, and cycle-level admission comparisons are implemented. Recorded signal arrival and exit evidence remain part of the prospective validation target. Qualify a local data source, validate source timestamps and exit evidence and, under separate authorization, measure queue pressure, retention, capture completeness and timing at the approved watchlist size. Keep the protected holdout reserved and LIVE_AUTO disabled.

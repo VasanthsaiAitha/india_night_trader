@@ -1,0 +1,36 @@
+.market-data-health-heading,
+.market-data-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1rem 2rem;
+}
+
+.market-data-health-heading {
+  justify-content: space-between;
+}
+
+.market-data-health dd {
+  margin: 0.25rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.market-data-table {
+  overflow-x: auto;
+}
+
+.market-data-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.market-data-table th,
+.market-data-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.market-data-providers {
+  padding-inline-start: 1.25rem;
+}

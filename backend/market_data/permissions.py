@@ -21,6 +21,19 @@ NSE_WDM_TERMS = "https://ndm.nseindia.com/wdm/html/disclaimer.html"
 # Internal scheduling decisions, not assertions about provider contracts.
 _PERMISSION_RECORDS: tuple[dict[str, Any], ...] = (
     {
+        "provider_id": "tejhq",
+        "name": "TejHQ NSE end-of-day data",
+        "status": "pending_exchange_rights_review",
+        "automated_collection": "unverified",
+        "scheduled_archival": "unverified",
+        "live_collection_allowed": False,
+        "terms_url": "https://tejhq.dev/data-terms",
+        "evidence_url": "https://api.tejhq.dev/openapi.yaml",
+        "checked_at": "2027-01-02",
+        "notes": "TejHQ permits private personal research and storage under its own terms. NSE rights apply separately.",
+        "next_action": "Record the applicable NSE access and retention authorization before collecting or importing real data.",
+    },
+    {
         "provider_id": "kotak_historical",
         "name": "Kotak Neo Historical Data API",
         "status": "unverified_for_automation",

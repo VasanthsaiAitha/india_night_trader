@@ -15,6 +15,7 @@ import { StrategyResearch } from './features/strategy-research/StrategyResearch'
 import { DynamicSelection } from './features/dynamic-selection/DynamicSelection';
 import { NewsIntelligence } from './features/news-intelligence/NewsIntelligence';
 import { HistoricalData } from './features/historical-data/HistoricalData';
+import { MarketDataHealth } from './features/market-data-health/MarketDataHealth';
 import './styles/style.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -73,7 +74,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [side, setSide] = useState('all');
-  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'dynamic-selection' | 'strategy-research' | 'news-intelligence'>('report');
+  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'dynamic-selection' | 'strategy-research' | 'news-intelligence' | 'market-data'>('report');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -141,6 +142,7 @@ function App() {
         <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
         <Button aria-pressed={view === 'intelligence'} onClick={() => setView('intelligence')}>Strategy Intelligence</Button>
         <Button aria-pressed={view === 'dynamic-selection'} onClick={() => setView('dynamic-selection')}>Dynamic Selection</Button>
+        <Button aria-pressed={view === 'market-data'} onClick={() => setView('market-data')}>Market Data</Button>
         <Button type="button" aria-pressed={view === 'strategy-research'} onClick={() => setView('strategy-research')}>Strategy Research</Button>
         <Button type="button" aria-pressed={view === 'news-intelligence'} onClick={() => setView('news-intelligence')}>News Intelligence</Button>
       </nav>
@@ -148,6 +150,7 @@ function App() {
       {view === 'live' && <LiveExecutionTest />}
       {view === 'intelligence' && <><HistoricalData /><StrategyIntelligence /></>}
       {view === 'dynamic-selection' && <DynamicSelection />}
+      {view === 'market-data' && <MarketDataHealth />}
       {view === 'strategy-research' && <StrategyResearch />}
       {view === 'news-intelligence' && <NewsIntelligence />}
       <div hidden={view !== 'report'}>

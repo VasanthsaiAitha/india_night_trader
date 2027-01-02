@@ -1,5 +1,27 @@
 # Test results
 
+## TejHQ market data integration audit
+
+The original staged file contained 34 test methods. Running `python -B -m unittest <qualified-test-method> -q` separately for each method against an isolated copy of the original index produced 26 passes, 2 assertion failures, 5 errors and 1 timeout in 21.265 seconds. The errors came from four missing circuit-breaker imports and an invalid action-test horizon. The end-to-end assertion used a Sunday, and the action-factor assertion exposed adjustment behavior inconsistent with the horizon. Budget status acquisition deadlocked by reacquiring a non-reentrant lock. The stopping timeout was 8 seconds per case.
+
+The staged API also had five placeholder responses and lacked router registration and dashboard navigation. The provider invoked dataset adapter methods absent from the existing local reader and used ticker strings as stable identifiers. The extra identity and corporate-action tables duplicated the daily pipeline, and the action query ignored its recorded availability date. The pilot initialized the supplied database path without an ownership check, stored a free-form authorization note, and counted regular sessions only. The changelog rewrite removed 908 existing lines. The audit restored that history and consolidated the new provider notes, completion reports and verification checklist into the operator guide, architecture and this test log.
+
+The corrected offline run used keyless-shaped synthetic snapshots, the dated EQ identity, split and availability processing, atomic SQLite imports, the existing staged scanner and the real FastAPI dashboard. The plan ran from 2026-07-27 to 2026-12-03, including Muhurat. The populated fixture stored 169 of 1,260 expected symbol-sessions across two of the 14 watchlist tickers and ranked two candidates. `PRAGMA quick_check` returned `ok` and `PRAGMA foreign_key_check` returned zero violations. A deliberately stale HDFCBANK series remained historical research evidence, and the dashboard reported zero current-market evidence. A restart preserved observations, duplicate import and late gap fill were verified, and conflicting observations or actions rolled back. Disabled and permission-blocked providers had zero transport calls. The request-control tests exercised short and daily quotas, HTTP 429 cooldown, failed probes and recovery.
+
+| Verification command | Observed result |
+| --- | --- |
+| `.venv/Scripts/python.exe -B -m unittest discover -s tests -q` | Final isolated staged export: 843 passed, 974.802 s test-runner time, 1,000.558 s wall time. Earlier working-branch run: 843 passed, 1,266.112 s test-runner time. |
+| `.venv/Scripts/python.exe -B -m unittest tests.test_provider_integration -q` | 35 passed, 7.091 s test-runner time |
+| `.venv/Scripts/python.exe -B -m unittest tests.test_market_data_permissions -q` | 14 passed, 0.001 s test-runner time |
+| `.venv/Scripts/python.exe -B -m unittest discover -s tests/architecture -q` | 6 passed, 10.442 s test-runner time |
+| `node ./node_modules/typescript/bin/tsc --noEmit` from `dashboard` | Passed, 83.271 s wall time |
+| `npm.cmd run build` from `dashboard` | Passed, 75 Vite modules, 17.59 s Vite time, 129.984 s total wall time |
+| `node ./node_modules/@playwright/test/cli.js test --workers=1 --output test-results/playwright-final-audit` from `dashboard`, using `PLAYWRIGHT_CHANNEL=msedge` | 36 passed, 312.043 s wall time, including the real-backend market data, PAPER restart and research integration cases |
+| `node ./node_modules/@playwright/test/cli.js test e2e/market-data-health.spec.ts --workers=1 --output test-results/playwright-market-data-final` from `dashboard`, using Edge | 1 passed, 28.448 s wall time. Verified all six routes reject a request without the dashboard header and accept an eligible local request, then verified the rendered coverage and refresh. |
+| `git diff --cached --check` and `git diff --check` | Passed |
+
+The local CLI import with `--synthetic --end-date 2026-12-03 --capture <fixture> --captured-on 2026-12-03` accepted one snapshot row in 2.843 seconds wall time. A concurrent-import probe using two independent pipeline instances committed the matching row once and reported a duplicate in the other run. A mock HTTP 429 passed the 42-second `Retry-After` value into the request gate and blocked the second call without invoking the HTTP transport. Test processes used disposable state and a Python socket guard that allowed loopback only. Provider documentation and policy were reviewed separately from runtime verification. No real price capture or broker session was used.
+
 ## Ranked admission review follow-up
 
 The full offline backend regression passed 808 tests in 300.794 seconds. The 6 architecture tests, TypeScript and Vite production build, and 3 Dynamic Selection Edge browser tests also passed.

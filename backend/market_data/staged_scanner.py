@@ -146,8 +146,12 @@ def default_stage_config(**overrides) -> dict:
 class StagedScanner:
     """Runs the seven research stages and reports measured drop-off."""
 
-    def __init__(self, config: Optional[Mapping] = None):
+    def __init__(self, config: Optional[Mapping] = None, *,
+                 session_day: Optional[Callable[[date], bool]] = None,
+                 instrument_id_valid: Optional[Callable[[str], bool]] = None):
         self.cfg = default_stage_config(**dict(config or {}))
+        self.session_day = session_day or NSE_CALENDAR.is_historical_trading_day
+        self.instrument_id_valid = instrument_id_valid or str.isdigit
 
     # ------------------------------------------------------------- helpers
     def _session_age(self, last_session: date, as_of: date) -> Optional[int]:
@@ -155,15 +159,14 @@ class StagedScanner:
             return None
         return self._expected_sessions_between(last_session + timedelta(days=1), as_of)
 
-    @staticmethod
-    def _expected_sessions_between(start: date, end: date) -> int:
+    def _expected_sessions_between(self, start: date, end: date) -> int:
         """Verified trading sessions in ``[start, end]`` inclusive."""
         if start > end:
             return 0
         total = 0
         day = start
         while day <= end:
-            if NSE_CALENDAR.is_historical_trading_day(day):
+            if self.session_day(day):
                 total += 1
             day += timedelta(days=1)
         return total
@@ -198,7 +201,7 @@ class StagedScanner:
                 drop["not_an_eq_symbol"] = drop.get("not_an_eq_symbol", 0) + 1
                 continue
             tok = inst.get("token")
-            if tok is None or not str(tok).isdigit():
+            if tok is None or not self.instrument_id_valid(str(tok)):
                 drop["invalid_token"] = drop.get("invalid_token", 0) + 1
                 continue
             pool.append(StageCandidate(token=str(tok), symbol=symbol))
