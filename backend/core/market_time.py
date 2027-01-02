@@ -424,6 +424,31 @@ class NSECalendar:
             return day.weekday() < 5
         return self.is_trading_day(day)
 
+    def is_daily_equity_session(self, d):
+        """Cash-market EOD research includes the verified 2026 Muhurat session.
+
+        This calendar is used by the bounded data pilot only. Regular-session
+        trading and execution retain their existing calendar rules.
+        """
+        day = self._require_supported(d)
+        return day == date(2026, 11, 8) or self.is_trading_day(day)
+
+    def completed_equity_session(self, now):
+        """Latest completed verified cash-market session at an aware instant."""
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("Session instant must be timezone-aware")
+        moment = now.astimezone(IST)
+        day = self._require_supported(moment.date())
+        # NSE publishes the final bhavcopy after the 16:15 modification cutoff.
+        # NSE/CMTR/76941 also sets 16:15 for the 2026 special session.
+        close = time(16, 15)
+        if moment.time() >= close and self.is_daily_equity_session(day):
+            return day
+        day -= timedelta(days=1)
+        while not self.is_daily_equity_session(day):
+            day -= timedelta(days=1)
+        return day
+
     def is_settlement_holiday(self, d):
         """Return True when clearing settlement does not occur on d.
 

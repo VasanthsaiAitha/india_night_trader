@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping, Optional, Sequence
+from typing import Callable, Iterable, Mapping, Optional, Sequence
 from uuid import uuid4
 
 from backend.core.market_time import IST, NSE_CALENDAR
@@ -157,18 +157,24 @@ def _coerce_int_paise(value) -> int:
 class DailyPipeline:
     """Isolated daily-history store with incremental, auditable updates."""
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Optional[Path] = None, *, read_only: bool = False,
+                 session_day: Optional[Callable[[date], bool]] = None):
         self.db_path = Path(db_path) if db_path else DEFAULT_DB
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.read_only = read_only
+        self.session_day = session_day or NSE_CALENDAR.is_historical_trading_day
         self._lock = threading.RLock()
-        self._init_schema()
+        if not read_only:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._init_schema()
 
     # ------------------------------------------------------------- plumbing
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        target = self.db_path.resolve().as_uri() + "?mode=ro" if self.read_only else self.db_path
+        conn = sqlite3.connect(target, uri=self.read_only, timeout=30)
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
+            if not self.read_only:
+                conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
         except BaseException:
             conn.close()
@@ -241,12 +247,17 @@ class DailyPipeline:
 
     # -------------------------------------------------------------- ingest
     def ingest(self, rows: Iterable[Mapping], *, source: str,
-               as_of: Optional[date] = None, resume: bool = False) -> IngestResult:
+               as_of: Optional[date] = None, resume: bool = False,
+               actions: Iterable[Mapping] = (), strict: bool = False) -> IngestResult:
         """Ingest daily rows, validating and de-duplicating them.
 
         ``resume=True`` skips sessions at or before the stored high-water mark
         for each token, which makes an interrupted import safe to re-run.
+        ``strict=True`` validates existing rows and actions in the same
+        transaction so late gaps can be filled without accepting revisions.
         """
+        if strict and resume:
+            raise PipelineError("Strict imports must check existing rows before skipping them.")
         now = datetime.now(timezone.utc)
         run_id = uuid4().hex
         result = IngestResult(run_id=run_id, source=source)
@@ -255,6 +266,7 @@ class DailyPipeline:
         seen_pairs: set[tuple[str, str]] = set()
 
         with self._lock, self._open() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "INSERT INTO dataset_runs (run_id, source, started_at, status) "
                 "VALUES (?, ?, ?, 'running')",
@@ -277,10 +289,9 @@ class DailyPipeline:
                         raise PipelineError("missing token")
                     # Calendar reasons are reported before the as_of horizon so a
                     # future-dated holiday names the holiday rather than the horizon.
-                    if trade_date.weekday() >= 5:
-                        raise PipelineError(
-                            f"weekend session {trade_date.isoformat()}")
-                    if not NSE_CALENDAR.is_historical_trading_day(trade_date):
+                    if not self.session_day(trade_date):
+                        if trade_date.weekday() >= 5:
+                            raise PipelineError(f"weekend session {trade_date.isoformat()}")
                         raise PipelineError(
                             f"exchange holiday {trade_date.isoformat()} "
                             f"({NSE_CALENDAR.holiday_name(trade_date)})")
@@ -293,7 +304,7 @@ class DailyPipeline:
                     if hwm is not None and hwm.get(token) and day <= hwm[token]:
                         result.rows_skipped_duplicate += 1
                         continue
-                    if (token, day) in seen_pairs:
+                    if not strict and (token, day) in seen_pairs:
                         result.rows_skipped_duplicate += 1
                         continue
 
@@ -306,6 +317,14 @@ class DailyPipeline:
                             and lo <= min(o, c) and v >= 0):
                         raise PipelineError(f"inconsistent OHLCV for {token} {day}")
 
+                    if strict:
+                        existing = conn.execute(
+                            "SELECT token FROM instrument_identity WHERE symbol=? AND series=? "
+                            "AND valid_from=? AND token<>?",
+                            (symbol, raw.get("series"), day, token)).fetchone()
+                        if existing:
+                            raise PipelineError("Conflicting instrument identity on the same session.")
+
                     conn.execute(
                         "INSERT OR IGNORE INTO daily_ohlcv "
                         "(token, trade_date, open_paise, high_paise, low_paise, "
@@ -313,6 +332,14 @@ class DailyPipeline:
                         "VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (token, day, o, h, lo, c, v, source, run_id, now.isoformat()))
                     if conn.execute("SELECT changes()").fetchone()[0] == 0:
+                        if strict:
+                            stored = conn.execute(
+                                "SELECT open_paise, high_paise, low_paise, close_paise, volume, "
+                                "i.symbol, i.isin, i.series FROM daily_ohlcv d "
+                                "LEFT JOIN instrument_identity i ON i.token=d.token AND i.valid_from=d.trade_date "
+                                "WHERE d.token=? AND d.trade_date=?", (token, day)).fetchone()
+                            if tuple(stored) != (o, h, lo, c, v, symbol, raw.get("isin"), raw.get("series")):
+                                raise PipelineError("Conflicting daily bar or identity on reimport.")
                         result.rows_skipped_duplicate += 1
                         continue
 
@@ -325,14 +352,20 @@ class DailyPipeline:
                     if last_session is None or day > last_session:
                         last_session = day
                 except PipelineError as exc:
+                    if strict:
+                        raise
                     result.rows_rejected += 1
                     if len(rejections) < 500:
                         rejections.append(str(exc))
                 except (KeyError, ValueError, TypeError) as exc:
+                    if strict:
+                        raise PipelineError("Malformed daily bar.") from None
                     result.rows_rejected += 1
                     if len(rejections) < 500:
                         rejections.append(f"malformed row: {type(exc).__name__}")
 
+            for action in actions:
+                self._store_action(conn, source=source, strict=strict, **action)
             result.rejections = rejections
             result.last_session = last_session
             result.resume_token = last_session
@@ -365,12 +398,19 @@ class DailyPipeline:
     def record_corporate_action(self, *, token: str, kind: str, numerator: int,
                                 denominator: int, effective_date, source: str,
                                 available_on: Optional[date] = None) -> str:
+        with self._lock, self._open() as conn:
+            return self._store_action(conn, token=token, kind=kind, numerator=numerator,
+                                      denominator=denominator, effective_date=effective_date,
+                                      source=source, available_on=available_on)
+
+    def _store_action(self, conn, *, token, kind, numerator, denominator,
+                      effective_date, source, available_on, strict=False):
         if kind not in ("split", "bonus", "dividend"):
             raise PipelineError(f"Unsupported corporate action kind {kind!r}")
         if numerator < 1 or denominator < 1:
             raise PipelineError("Corporate action ratio must be positive.")
         day = _coerce_date(effective_date)
-        if not NSE_CALENDAR.is_historical_trading_day(day):
+        if not self.session_day(day):
             raise PipelineError(
                 f"Corporate action effective date {day.isoformat()} is not a trading day.")
         action_id = hashlib.sha256(
@@ -378,13 +418,16 @@ class DailyPipeline:
         ).hexdigest()[:16]
         now = datetime.now(timezone.utc)
         known_day = _coerce_date(available_on) if available_on is not None else now.astimezone(IST).date()
-        with self._lock, self._open() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO corporate_actions "
-                "(action_id, token, kind, ratio_numerator, ratio_denominator, "
-                " effective_date, source, ingested_at, available_on) VALUES (?,?,?,?,?,?,?,?,?)",
-                (action_id, token, kind, numerator, denominator,
-                 day.isoformat(), source, now.isoformat(), known_day.isoformat()))
+        if strict and conn.execute(
+                "SELECT 1 FROM corporate_actions WHERE token=? AND kind=? AND effective_date=? AND action_id<>?",
+                (token, kind, day.isoformat(), action_id)).fetchone():
+            raise PipelineError("Conflicting corporate action on reimport.")
+        conn.execute(
+            "INSERT OR IGNORE INTO corporate_actions "
+            "(action_id, token, kind, ratio_numerator, ratio_denominator, "
+            " effective_date, source, ingested_at, available_on) VALUES (?,?,?,?,?,?,?,?,?)",
+            (action_id, token, kind, numerator, denominator,
+             day.isoformat(), source, now.isoformat(), known_day.isoformat()))
         return action_id
 
     @staticmethod
@@ -446,13 +489,33 @@ class DailyPipeline:
                 "ORDER BY valid_from DESC LIMIT 1", (token, day, day)).fetchone()
         return dict(row) if row else None
 
+    def observed_identities(self, start: date, end: date) -> list[dict]:
+        """Return identities from the observation date, without projecting them onto gaps."""
+        with self._lock, self._open() as conn:
+            rows = conn.execute(
+                "SELECT i.token, i.symbol, i.isin, i.series, d.trade_date "
+                "FROM daily_ohlcv d JOIN instrument_identity i "
+                "ON i.token=d.token AND i.valid_from=d.trade_date "
+                "WHERE d.trade_date BETWEEN ? AND ? ORDER BY d.trade_date, i.token",
+                (start.isoformat(), end.isoformat())).fetchall()
+        return [dict(row) for row in rows]
+
+    def metadata(self, key: str) -> Optional[str]:
+        with self._lock, self._open() as conn:
+            row = conn.execute("SELECT value FROM pipeline_meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def record_metadata(self, key: str, value: str) -> None:
+        with self._lock, self._open() as conn:
+            conn.execute("INSERT INTO pipeline_meta (key, value) VALUES (?, ?)", (key, value))
+
     def coverage(self, tokens: Sequence[str], start: date, end: date) -> dict:
         """Freshness and missing-data report against the verified calendar."""
         expected = []
         day = _coerce_date(start)
         last = _coerce_date(end)
         while day <= last:
-            if NSE_CALENDAR.is_historical_trading_day(day):
+            if self.session_day(day):
                 expected.append(day.isoformat())
             day += timedelta(days=1)
 
