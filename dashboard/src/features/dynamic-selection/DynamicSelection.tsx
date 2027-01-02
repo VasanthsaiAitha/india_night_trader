@@ -69,12 +69,14 @@ type Snapshot = {
   no_suitable_stocks: boolean; outcome: string; disclosures: string[];
   baseline_comparison: BaselineComparison;
   coverage_report?: CoverageReport;
+  admission_order?: string[];
   is_shadow: boolean; paper_only: boolean; baseline_untouched: boolean;
 };
 type AdmissionDecision = {
   symbol: string; strategy: string; admitted: boolean;
   reason: string; score: number | null; quantity: number; rank: number | null;
 };
+type AdmissionChange = { symbol: string; strategy: string; cycle_at?: string };
 type RankedAdmission = {
   as_of: string; cycle_count: number;
   max_concurrent_positions: number; max_daily_entries: number;
@@ -83,8 +85,8 @@ type RankedAdmission = {
   comparison: {
     admitted_first_eligible: number; admitted_ranked: number; cycle_count: number;
     cycles_with_divergence: number;
-    would_have_displaced: { symbol: string; strategy: string }[];
-    would_have_promoted: { symbol: string; strategy: string }[];
+    would_have_displaced: AdmissionChange[];
+    would_have_promoted: AdmissionChange[];
     interpretation: string;
   };
   profitability_claimed: boolean; disclaimer: string;
@@ -157,20 +159,26 @@ export function DynamicSelection() {
     setBusy(true);
     setError('');
     try {
-      const observed = new Date().toISOString();
-      // Build one decision cycle from the current scan so both policies see the
-      // identical, simultaneously-available candidate set.
-      const candidates = [
-        ...(snapshot?.selected ?? []), ...(snapshot?.rejected ?? []),
-      ].filter(c => c.eligible).map(c => ({
-        symbol: c.symbol,
-        score: c.score,
-        price_paise: Math.round((c.estimated_costs?.reference_price_inr ?? 0) * 100),
-        quantity: c.quantity_available ?? 0,
-        strategy: 'dynamic-scan',
-        observed_at: observed,
-        evidence_status: 'fresh',
-      }));
+      if (!snapshot) throw new Error('Run a scan first so a candidate set exists.');
+      if (!snapshot.admission_order) {
+        throw new Error('Run a new research scan to capture candidate arrival order.');
+      }
+      const eligible = new Map(
+        [...snapshot.selected, ...snapshot.rejected].filter(c => c.eligible).map(c => [c.symbol, c]),
+      );
+      const candidates = snapshot.admission_order.map(symbol => {
+        const candidate = eligible.get(symbol);
+        if (!candidate) throw new Error('Run a new research scan to refresh candidate arrival order.');
+        return {
+          symbol,
+          score: candidate.score,
+          price_paise: Math.round((candidate.estimated_costs?.reference_price_inr ?? 0) * 100),
+          quantity: candidate.quantity_available ?? 0,
+          strategy: 'dynamic-scan',
+          observed_at: snapshot.generated_at,
+          evidence_status: candidate.data_freshness.daily_freshness_status ?? 'missing',
+        };
+      });
       if (candidates.length === 0) throw new Error('Run a scan first so a candidate set exists.');
       const response = await fetch(rankedEndpoint, {
         method: 'POST',
@@ -494,13 +502,17 @@ export function DynamicSelection() {
               {ranked.comparison.would_have_promoted.length > 0 && (
                 <>
                   <h3>Ranked admission would promote</h3>
-                  <p>{ranked.comparison.would_have_promoted.map(i => i.symbol).join(', ')}</p>
+                  <p>{ranked.comparison.would_have_promoted.map(item =>
+                    item.cycle_at ? `${item.symbol} · ${stamp(item.cycle_at)}` : item.symbol,
+                  ).join(', ')}</p>
                 </>
               )}
               {ranked.comparison.would_have_displaced.length > 0 && (
                 <>
                   <h3>Ranked admission would displace</h3>
-                  <p>{ranked.comparison.would_have_displaced.map(i => i.symbol).join(', ')}</p>
+                  <p>{ranked.comparison.would_have_displaced.map(item =>
+                    item.cycle_at ? `${item.symbol} · ${stamp(item.cycle_at)}` : item.symbol,
+                  ).join(', ')}</p>
                 </>
               )}
               <p className="data-label" role="note">

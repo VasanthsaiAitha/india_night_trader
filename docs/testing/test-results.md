@@ -1,5 +1,15 @@
 # Test results
 
+## Ranked admission review follow-up
+
+The full offline backend regression passed 808 tests in 300.794 seconds. The 6 architecture tests, TypeScript and Vite production build, and 3 Dynamic Selection Edge browser tests also passed.
+
+
+## Point-in-time replay full regression
+
+The full offline backend regression passed 806 tests in 505.495 seconds on `feature/point-in-time-replay`.
+
+
 ## January 1 development checkpoint rerun
 
 Backend regression passed 798 tests in 632.169 s after the daily pipeline run ID fix. The focused regression passed 158 tests in 123.252 s, architecture passed 6 tests in 7.482 s, TypeScript and the 73-module production build passed, and the Edge browser suite passed all 35 tests. [Independent checkpoint review](development-checkpoint-2027-01.md)

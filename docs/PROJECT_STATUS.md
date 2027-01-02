@@ -2,7 +2,7 @@
 
 ## Development checkpoint
 
-India Night Trader is a PAPER-first platform for Indian equity discovery, repeatable strategy evaluation, and reviewed Kotak Neo execution. News, entry validation, dynamic selection and ranked admission remain research shadows. The daily pipeline is fixture-tested. Point-in-time corporate actions and ranked admission timing and session limits block historical or session-level conclusions. Recorder capacity on a prospective session remains unverified.
+India Night Trader is a PAPER-first platform for Indian equity discovery, repeatable strategy evaluation, and reviewed Kotak Neo execution. News, entry validation, dynamic selection and ranked admission remain research shadows. The daily pipeline is fixture-tested. The replay branch enforces decision timestamps, per-policy positions and India-date entry limits. Dashboard comparisons preserve scanner evaluation order for the first-eligible baseline, and promotion and displacement records identify the decision cycle. The daily pipeline bounds adjustments by action availability and effective date and preserves newer identities during backfills. These changes passed offline tests. Recorded-session admission and authorized historical dataset validation remain pending. Recorder capacity on a prospective session remains unverified.
 
 [Independent checkpoint review](testing/development-checkpoint-2027-01.md)
 

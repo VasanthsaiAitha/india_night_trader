@@ -1,55 +1,23 @@
-"""Ranking-Before-Admission shadow experiment (PAPER research only).
+"""PAPER research comparison of arrival-order and ranked admission.
 
-Compares two *hypothetical* admission policies over the same decision cycles:
-
-``first_eligible`` (A) -- mirrors the live decision engine: candidates are taken
-in arrival order until a slot is consumed, exactly as
-``PaperStrategySession._can_enter`` does today.
-
-``ranked`` (B) -- collects every candidate that is simultaneously available at
-that cycle's decision timestamp, ranks them with information available *at that
-instant*, then allocates the same number of slots to the highest-ranked ones.
-
-Both policies see the identical budget, risk, position, concurrency and daily
-entry limits, so the only difference under test is admission order.
-
-Anti-look-ahead guarantees
---------------------------
-* Each cycle is fed a frozen candidate snapshot. A candidate's evidence is never
-  re-read at allocation time.
-* Ranking uses only scores derived from evidence available at the cycle
-  timestamp; nothing from a later cycle can influence an earlier decision.
-* A candidate whose evidence is stale or future-dated at the cycle timestamp is
-  rejected on that cycle, exactly as the live freshness gate does.
-
-What this module deliberately does NOT do
------------------------------------------
-It records *who would have been admitted*, *who was displaced* and *why*. It
-does **not** compute hypothetical P&L for replacement trades: doing so would
-require chronological replay of later prices for every candidate, and until that
-evidence exists any profit figure would be fabricated. ``profitability_claimed``
-is therefore always ``False`` and no P&L field is emitted.
-
-Safety: disabled by default, no broker import, no network, no SQLite, no order
-path. Snapshots are isolated JSON like the dynamic-selection shadow.
+Cycles are anchored to their first candidate's timestamp. Each policy carries
+its own open positions and India trading-date entry count. Exit timestamps are
+supplied by the caller. The replay emits admission decisions without P&L.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import logging
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from math import isfinite
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Mapping, Optional, Sequence
 
 from backend.core.file_io import atomic_write
 from backend.core.paths import ROOT
-from backend.core.market_time import NSE_CALENDAR
-
-log = logging.getLogger(__name__)
+from backend.core.market_time import IST
 
 DEFAULT_OUTPUT_ROOT = ROOT / "output" / "ranked-admission"
 
@@ -74,6 +42,7 @@ class CycleCandidate:
     strategy: str
     evidence_status: str = "fresh"  # fresh | stale | future | missing
     detail: str = ""
+    exit_at: Optional[datetime] = None
 
     def sort_key(self) -> tuple:
         """Deterministic ordering: best score first, then symbol, then strategy."""
@@ -110,6 +79,10 @@ class CycleRecord:
             "admitted_count": sum(1 for d in self.decisions if d.admitted),
             "decisions": [d.__dict__ for d in self.decisions],
         }
+
+
+def _utc(stamp: datetime) -> datetime:
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
 
 
 class RankedAdmissionShadow:
@@ -211,35 +184,75 @@ class RankedAdmissionShadow:
         now: Optional[datetime] = None,
         persist: bool = False,
     ) -> dict:
-        """Replay ``cycles`` under both policies and diff the outcomes.
+        """Evaluate chronological frozen cycles up to the replay horizon.
 
-        ``cycles`` is an ordered list of decision cycles; each cycle is a frozen
-        list of candidates available at that timestamp. Concurrency slots are
-        released by the caller between cycles (the live engine exits positions
-        during the session), so each cycle is evaluated independently.
+        The first candidate anchors each cycle. Later observations in that
+        cycle are ineligible. A position occupies a slot until its explicit
+        exit time. Missing exit times keep the position open.
         """
         if max_concurrent_positions < 1 or max_daily_entries < 1:
             raise ValueError("Concurrency and daily-entry limits must be >= 1")
 
-        stamp = (now or datetime.now(timezone.utc))
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-
+        stamp = _utc(now or datetime.now(timezone.utc))
+        horizon = as_of or stamp.astimezone(IST).date()
         per_policy: dict[str, list[CycleRecord]] = {p: [] for p in POLICIES}
+        positions: dict[str, dict] = {p: {} for p in POLICIES}
+        entries = dict.fromkeys(POLICIES, 0)
+        previous_at = None
+        trading_date = None
+
         for cycle in cycles:
-            frozen = list(cycle)
-            cycle_at = (max((c.observed_at for c in frozen), default=stamp)
-                        .astimezone(timezone.utc).isoformat())
+            if not cycle:
+                raise ValueError("Decision cycles must contain at least one candidate.")
+            cycle_at = _utc(cycle[0].observed_at)
+            if previous_at is not None and cycle_at <= previous_at:
+                raise ValueError("Decision cycle timestamps must strictly increase.")
+            previous_at = cycle_at
+            day = cycle_at.astimezone(IST).date()
+            if day != trading_date:
+                entries = dict.fromkeys(POLICIES, 0)
+                trading_date = day
+
+            candidates = {}
+            for candidate in cycle:
+                key = (candidate.symbol, candidate.strategy)
+                if key in candidates:
+                    raise ValueError("Each symbol and strategy pair must be unique within a cycle.")
+                if candidate.score is not None and not isfinite(candidate.score):
+                    raise ValueError("Candidate scores must be finite.")
+                observed = _utc(candidate.observed_at)
+                exit_at = _utc(candidate.exit_at) if candidate.exit_at is not None else None
+                if exit_at is not None and exit_at <= cycle_at:
+                    raise ValueError("A candidate exit must occur after its decision cycle.")
+                status = candidate.evidence_status
+                if observed > cycle_at or cycle_at > stamp or day > horizon:
+                    status = "future"
+                candidates[key] = replace(candidate, evidence_status=status, exit_at=exit_at)
+
             for policy in POLICIES:
-                fn = (self._admit_first_eligible if policy == POLICY_FIRST_ELIGIBLE
-                      else self._admit_ranked)
+                active = {key: exit_at for key, exit_at in positions[policy].items()
+                          if exit_at is None or exit_at > cycle_at}
+                available = [
+                    replace(candidate, evidence_status="already open")
+                    if key in active and candidate.evidence_status == "fresh" else candidate
+                    for key, candidate in candidates.items()
+                ]
+                admit = self._admit_first_eligible if policy == POLICY_FIRST_ELIGIBLE else self._admit_ranked
+                decisions = admit(available, max_concurrent_positions - len(active),
+                                  max_daily_entries - entries[policy])
+                for decision in decisions:
+                    if decision.admitted:
+                        key = (decision.symbol, decision.strategy)
+                        active[key] = candidates[key].exit_at
+                        entries[policy] += 1
+                positions[policy] = active
                 per_policy[policy].append(CycleRecord(
-                    cycle_at=cycle_at, policy=policy, candidate_count=len(frozen),
-                    decisions=fn(frozen, max_concurrent_positions, max_daily_entries)))
+                    cycle_at=cycle_at.isoformat(), policy=policy,
+                    candidate_count=len(cycle), decisions=decisions))
 
         comparison = self._compare(per_policy)
         payload = {
-            "as_of": (as_of or stamp.astimezone(timezone.utc).date()).isoformat(),
+            "as_of": horizon.isoformat(),
             "generated_at": stamp.astimezone(timezone.utc).isoformat(),
             "max_concurrent_positions": max_concurrent_positions,
             "max_daily_entries": max_daily_entries,
@@ -263,34 +276,33 @@ class RankedAdmissionShadow:
 
     # -------------------------------------------------------------- comparison
     def _compare(self, per_policy: Mapping[str, Sequence[CycleRecord]]) -> dict:
-        a = {p: [] for p in POLICIES}
-        for policy, records in per_policy.items():
-            for rec in records:
-                for d in rec.decisions:
-                    if d.admitted:
-                        a[policy].append((rec.cycle_at, d.symbol, d.strategy))
-
-        set_a = {(s, st) for _, s, st in a[POLICY_FIRST_ELIGIBLE]}
-        set_b = {(s, st) for _, s, st in a[POLICY_RANKED]}
-        displaced = sorted(set_a - set_b)
-        promoted = sorted(set_b - set_a)
-
+        admitted_counts = dict.fromkeys(POLICIES, 0)
+        displaced = []
+        promoted = []
         cycles_with_divergence = 0
-        for rec_a, rec_b in zip(per_policy[POLICY_FIRST_ELIGIBLE], per_policy[POLICY_RANKED]):
-            admitted_a = {d.symbol for d in rec_a.decisions if d.admitted}
-            admitted_b = {d.symbol for d in rec_b.decisions if d.admitted}
-            if admitted_a != admitted_b:
+        for first, ranked in zip(per_policy[POLICY_FIRST_ELIGIBLE], per_policy[POLICY_RANKED]):
+            admitted_first = {(d.symbol, d.strategy) for d in first.decisions if d.admitted}
+            admitted_ranked = {(d.symbol, d.strategy) for d in ranked.decisions if d.admitted}
+            admitted_counts[POLICY_FIRST_ELIGIBLE] += len(admitted_first)
+            admitted_counts[POLICY_RANKED] += len(admitted_ranked)
+            if admitted_first != admitted_ranked:
                 cycles_with_divergence += 1
+            displaced.extend(
+                {"cycle_at": first.cycle_at, "symbol": symbol, "strategy": strategy}
+                for symbol, strategy in sorted(admitted_first - admitted_ranked)
+            )
+            promoted.extend(
+                {"cycle_at": ranked.cycle_at, "symbol": symbol, "strategy": strategy}
+                for symbol, strategy in sorted(admitted_ranked - admitted_first)
+            )
 
         return {
-            "admitted_first_eligible": len(a[POLICY_FIRST_ELIGIBLE]),
-            "admitted_ranked": len(a[POLICY_RANKED]),
+            "admitted_first_eligible": admitted_counts[POLICY_FIRST_ELIGIBLE],
+            "admitted_ranked": admitted_counts[POLICY_RANKED],
             "cycle_count": len(per_policy[POLICY_FIRST_ELIGIBLE]),
             "cycles_with_divergence": cycles_with_divergence,
-            "would_have_displaced": [
-                {"symbol": s, "strategy": st} for s, st in displaced],
-            "would_have_promoted": [
-                {"symbol": s, "strategy": st} for s, st in promoted],
+            "would_have_displaced": displaced,
+            "would_have_promoted": promoted,
             "interpretation": (
                 "Ranked admission changes which candidates receive limited slots when "
                 "more candidates are simultaneously available than there are slots. "
@@ -331,7 +343,7 @@ def build_cycle_from_scan(scan_report: Mapping, *, observed_at: datetime) -> lis
     for item in list(scan_report.get("selected", [])) + list(scan_report.get("rejected", [])):
         score = item.get("score")
         freshness = item.get("data_freshness") or {}
-        status = freshness.get("daily_freshness_status", "fresh")
+        status = freshness.get("daily_freshness_status", "missing")
         if status not in ("fresh", "stale", "future", "missing"):
             status = "missing"
         qty = item.get("quantity_available")

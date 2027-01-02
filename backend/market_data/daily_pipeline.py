@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_DB = Path("output") / "daily-pipeline" / "daily_history.sqlite3"
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pipeline_meta (
@@ -166,9 +166,13 @@ class DailyPipeline:
     # ------------------------------------------------------------- plumbing
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _open(self):
@@ -202,12 +206,24 @@ class DailyPipeline:
 
     def _init_schema(self) -> None:
         with self._lock, self._open() as conn:
-            conn.executescript(SCHEMA)
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
             row = conn.execute(
                 "SELECT value FROM pipeline_meta WHERE key='schema_version'").fetchone()
-            if row is None:
+            version = int(row["value"]) if row is not None else 1
+            if version > SCHEMA_VERSION:
+                raise PipelineError(f"Unsupported daily pipeline schema version {version}.")
+            if version == 1:
+                conn.execute("ALTER TABLE corporate_actions ADD COLUMN available_on TEXT")
+                conn.execute("""
+                    UPDATE instrument_identity AS identity
+                    SET valid_to = (
+                        SELECT MIN(later.valid_from)
+                        FROM instrument_identity AS later
+                        WHERE later.token = identity.token AND later.valid_from > identity.valid_from
+                    )
+                """)
                 conn.execute(
-                    "INSERT INTO pipeline_meta (key, value) VALUES ('schema_version', ?)",
+                    "INSERT OR REPLACE INTO pipeline_meta (key, value) VALUES ('schema_version', ?)",
                     (str(SCHEMA_VERSION),))
 
     # ---------------------------------------------------------- high-water
@@ -302,8 +318,7 @@ class DailyPipeline:
 
                     if symbol:
                         self._record_identity(conn, token, symbol,
-                                              raw.get("isin"), raw.get("series"),
-                                              trade_date, now)
+                                              raw.get("isin"), raw.get("series"), trade_date)
 
                     result.rows_accepted += 1
                     seen_pairs.add((token, day))
@@ -332,24 +347,24 @@ class DailyPipeline:
 
     @staticmethod
     def _record_identity(conn: sqlite3.Connection, token: str, symbol: str,
-                         isin, series, trade_date: date, now: datetime) -> None:
-        row = conn.execute(
-            "SELECT valid_from FROM instrument_identity WHERE token=? "
-            "AND valid_to IS NULL ORDER BY valid_from DESC LIMIT 1", (token,)).fetchone()
-        if row is not None and row["valid_from"] == trade_date.isoformat():
-            return
-        if row is not None:
-            conn.execute(
-                "UPDATE instrument_identity SET valid_to=? WHERE token=? AND valid_to IS NULL",
-                (trade_date.isoformat(), token))
+                         isin, series, trade_date: date) -> None:
+        day = trade_date.isoformat()
+        successor = conn.execute(
+            "SELECT MIN(valid_from) FROM instrument_identity WHERE token=? AND valid_from>?",
+            (token, day)).fetchone()[0]
         conn.execute(
-            "INSERT OR REPLACE INTO instrument_identity "
-            "(token, symbol, isin, series, valid_from, valid_to) VALUES (?,?,?,?,?,NULL)",
-            (token, symbol, isin, series or "EQ", trade_date.isoformat()))
+            "UPDATE instrument_identity SET valid_to=? WHERE token=? AND valid_from<? "
+            "AND (valid_to IS NULL OR valid_to>?)",
+            (day, token, day, day))
+        conn.execute(
+            "INSERT OR IGNORE INTO instrument_identity "
+            "(token, symbol, isin, series, valid_from, valid_to) VALUES (?,?,?,?,?,?)",
+            (token, symbol, isin, series or "EQ", day, successor))
 
     # ----------------------------------------------------- corporate actions
     def record_corporate_action(self, *, token: str, kind: str, numerator: int,
-                                denominator: int, effective_date, source: str) -> str:
+                                denominator: int, effective_date, source: str,
+                                available_on: Optional[date] = None) -> str:
         if kind not in ("split", "bonus", "dividend"):
             raise PipelineError(f"Unsupported corporate action kind {kind!r}")
         if numerator < 1 or denominator < 1:
@@ -361,57 +376,66 @@ class DailyPipeline:
         action_id = hashlib.sha256(
             f"{token}:{kind}:{numerator}/{denominator}:{day.isoformat()}".encode()
         ).hexdigest()[:16]
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        known_day = _coerce_date(available_on) if available_on is not None else now.astimezone(IST).date()
         with self._lock, self._open() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO corporate_actions "
                 "(action_id, token, kind, ratio_numerator, ratio_denominator, "
-                " effective_date, source, ingested_at) VALUES (?,?,?,?,?,?,?,?)",
+                " effective_date, source, ingested_at, available_on) VALUES (?,?,?,?,?,?,?,?,?)",
                 (action_id, token, kind, numerator, denominator,
-                 day.isoformat(), source, now))
+                 day.isoformat(), source, now.isoformat(), known_day.isoformat()))
         return action_id
 
-    def adjustment_factor(self, token: str, on_or_before: date) -> Decimal:
-        """Cumulative split/bonus factor for prices on ``on_or_before``.
+    @staticmethod
+    def _actions(conn: sqlite3.Connection, token: str, start: str, horizon: str):
+        return conn.execute(
+            "SELECT effective_date, ratio_numerator, ratio_denominator FROM corporate_actions "
+            "WHERE token=? AND kind IN ('split','bonus') AND effective_date>? AND effective_date<=? "
+            "AND COALESCE(available_on, date(ingested_at, '+330 minutes'))<=? "
+            "ORDER BY effective_date DESC, action_id",
+            (token, start, horizon, horizon)).fetchall()
 
-        Prices recorded *before* an action are scaled so a point-in-time reader
-        sees a continuous series. The raw stored values are never mutated.
-        """
+    def adjustment_factor(self, token: str, on_or_before: date, *,
+                          as_of: Optional[date] = None) -> Decimal:
+        """Return the factor supported by actions effective and known by the horizon."""
+        day = _coerce_date(on_or_before)
+        horizon = day if as_of is None else _coerce_date(as_of)
+        if horizon < day:
+            raise PipelineError("The adjustment horizon precedes the price date.")
         factor = Decimal(1)
         with self._lock, self._open() as conn:
-            for row in conn.execute(
-                    "SELECT ratio_numerator, ratio_denominator FROM corporate_actions "
-                    "WHERE token=? AND kind IN ('split','bonus') AND effective_date>? "
-                    "ORDER BY effective_date", (token, _coerce_date(on_or_before).isoformat())):
-                factor *= Decimal(row["ratio_denominator"]) / Decimal(row["ratio_numerator"])
+            for action in self._actions(conn, token, day.isoformat(), horizon.isoformat()):
+                factor *= Decimal(action["ratio_denominator"]) / Decimal(action["ratio_numerator"])
         return factor
 
     # ------------------------------------------------------------- queries
     def load_daily(self, token: str, start: date, end: date, *,
                    apply_actions: bool = True) -> list[tuple]:
-        """Return ``(trade_date, o, h, l, c, volume)`` tuples, oldest first.
-
-        Price fields are paise ints. When ``apply_actions`` is set the series is
-        made continuous across recorded corporate actions.
-        """
+        """Return daily OHLC in paise, adjusted to the end-date research horizon."""
         start_s, end_s = _coerce_date(start).isoformat(), _coerce_date(end).isoformat()
-        factor = self.adjustment_factor(token, end) if apply_actions else Decimal(1)
         with self._lock, self._open() as conn:
+            conn.execute("BEGIN")
             rows = conn.execute(
                 "SELECT trade_date, open_paise, high_paise, low_paise, close_paise, volume "
                 "FROM daily_ohlcv WHERE token=? AND trade_date BETWEEN ? AND ? "
-                "ORDER BY trade_date", (token, start_s, end_s)).fetchall()
+                "ORDER BY trade_date DESC", (token, start_s, end_s)).fetchall()
+            actions = self._actions(conn, token, start_s, end_s) if apply_actions else []
+
         out = []
-        for r in rows:
-            if factor == 1:
-                out.append((r["trade_date"], r["open_paise"], r["high_paise"],
-                            r["low_paise"], r["close_paise"], r["volume"]))
-            else:
-                scale = lambda v: max(1, int((Decimal(v) * factor).quantize(
-                    Decimal("1"), rounding="ROUND_HALF_UP")))
-                out.append((r["trade_date"], scale(r["open_paise"]), scale(r["high_paise"]),
-                            scale(r["low_paise"]), scale(r["close_paise"]), r["volume"]))
-        return out
+        factor = Decimal(1)
+        next_action = 0
+        for row in rows:
+            while next_action < len(actions) and actions[next_action]["effective_date"] > row["trade_date"]:
+                action = actions[next_action]
+                factor *= Decimal(action["ratio_denominator"]) / Decimal(action["ratio_numerator"])
+                next_action += 1
+            prices = [row[column] for column in ("open_paise", "high_paise", "low_paise", "close_paise")]
+            if factor != 1:
+                prices = [max(1, int((price * factor).quantize(Decimal("1"), rounding="ROUND_HALF_UP")))
+                          for price in prices]
+            out.append((row["trade_date"], *prices, row["volume"]))
+        return list(reversed(out))
 
     def identity_as_of(self, token: str, on: date) -> Optional[dict]:
         day = _coerce_date(on).isoformat()

@@ -138,18 +138,24 @@ dashboard renders these metrics on both the run response and the status history.
 ## Ranking before admission (shadow)
 
 `backend/analytics/ranked_admission_shadow.py` compares two admission policies
-on caller-supplied candidate cycles. Both policies receive the same per-cycle
-slot count and entry allowance. Quantity is the supplied affordability check.
+on caller-supplied candidate cycles. Both policies start with the same limits
+and track their positions and entry counts separately. Quantity is the
+supplied affordability check.
 
 * First eligible admits candidates in arrival order.
 * Ranked orders the cycle by score before allocating slots. Ties break by
   symbol and strategy. Scored candidates precede unscored candidates.
 
-Both policies exclude candidates labeled stale, future or missing. Freshness
-labels and cycle membership come from the caller. The replay does not verify
-timestamps independently or track daily entries, positions or exits between
-cycles. It records which candidates would be admitted, rejected or displaced
-within each comparison.
+The first observation anchors each cycle. The API preserves all candidate
+timestamps, and replay rejects later observations and cycles outside the
+requested horizon. Cycle times must strictly increase. Both policies also
+exclude candidates labeled stale, future or missing. A position occupies a
+slot until its supplied `exit_at`. Without an exit timestamp it remains open.
+Daily entries reset on the India date boundary. Each scan saves eligible symbols in evaluation order in `admission_order`.
+The dashboard uses that synthetic arrival order with the original scan
+timestamp and freshness labels. Older snapshots require a fresh scan before
+comparison. Promotion and displacement entries carry `cycle_at` and compare
+admissions within each cycle.
 
 **No hypothetical P&L is emitted.** `profitability_claimed` is always `false`;
 replacement trades would need chronological replay of later prices that does not
@@ -170,10 +176,14 @@ It contacts no broker and downloads nothing.
   rejected with explicit reasons; calendar reasons are reported before the
   horizon so a future holiday names the holiday.
 * Corporate actions are recorded with provenance and raw candles are preserved.
-  The current range adjustment can include actions after the requested window
-  and applies one factor across the returned range. Adjusted reads require
-  remediation before point-in-time research.
-* Instrument identity is represented with validity windows.
+  An action must have been effective and available by the requested end date.
+  Each action applies only to rows strictly before its effective date.
+  `available_on` defaults to the India date of ingestion. Legacy actions use
+  their recorded ingestion date. Authorized historical inputs can supply an
+  earlier availability date supported by source evidence.
+* Schema version 2 adds action availability and repairs legacy identity
+  intervals from their start dates. Backfills insert between adjacent validity
+  boundaries and preserve newer identities.
 * Coverage compares expected and present sessions against the calendar. Gap
   recording retains up to 50 missing dates per token per call. Resume skips
   dates at or below the high-water mark. Older gaps need an explicit backfill.

@@ -1,5 +1,19 @@
 # Last session
 
+## Ranked admission review follow-up
+
+The full offline backend regression passed 808 tests in 300.794 seconds. The 6 architecture tests, TypeScript and Vite production build, and 3 Dynamic Selection Edge browser tests also passed.
+
+Saved the eligible symbols in scanner evaluation order for the dashboard comparison. Promotion and displacement entries now include the cycle timestamp and preserve differences in admission timing.
+
+## Point-in-time replay
+
+The full offline backend regression passed 806 tests in 505.495 seconds on `feature/point-in-time-replay`.
+
+Implemented replay timestamp validation, per-policy occupancy and daily limits, effective and known-date corporate-action adjustment, and out-of-order identity backfills. Added synthetic regressions for direct replay, API parsing, the dashboard request and schema migration.
+
+Offline verification passed 135 targeted backend tests, 6 architecture tests, TypeScript and the Vite production build, and 3 Edge browser tests.
+
 ## Independent checkpoint audit
 
 Read-only reconciliation confirmed 591 BUY rows and 12 trades across four symbols. Synthetic probes reproduced an overrun of the daily entry limit across ranked replay cycles, admission of future evidence marked fresh, and a future split affecting an earlier daily window. The checkpoint report records the verification and outstanding gates.

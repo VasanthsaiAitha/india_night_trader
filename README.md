@@ -1,6 +1,6 @@
 # India Night Trader
 
-The research-only **Dynamic Selection Shadow** evaluates the eligible dated NSE equity universe with a staged, explainable scanner and records what it would select independently for a virtual budget. PAPER research only; the fixed baseline, trades, positions, risk limits and orders are unchanged. See the [architecture](docs/architecture/dynamic-selection.md) and [operator guide](docs/guides/dynamic-selection.md).
+The research-only **Dynamic Selection Shadow** evaluates the eligible dated NSE equity universe with a staged, explainable scanner and records what it would select independently for a virtual budget. PAPER research only; the fixed baseline, trades, positions, risk limits and orders are unchanged. Ranked replay enforces timestamp and session limits, preserves scan order for the first-eligible baseline, and reports admission changes per cycle. Daily adjustments respect corporate-action effective and availability dates. See the [architecture](docs/architecture/dynamic-selection.md) and [operator guide](docs/guides/dynamic-selection.md).
 
 Opt-in **PAPER Entry Validation Shadow** captures entry evidence and compares independent hypothetical rules against the executed baseline. See the [operator guide](docs/guides/entry-validation-shadow.md).
 

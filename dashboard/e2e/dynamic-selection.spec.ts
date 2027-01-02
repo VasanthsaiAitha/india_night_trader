@@ -296,7 +296,12 @@ test('dynamic selection shadow compares first-eligible vs ranked admission witho
   await mockShell(page);
   const rankedPosts: Record<string, any>[] = [];
 
-  const snapshot = snapshotFixture('10000');
+  const snapshot = {
+    ...snapshotFixture('10000'),
+    selected: [candidate('HIGH-EQ', { score: 95 }), candidate('CHEAP-EQ', { score: 10, rank: 2 })],
+    selected_count: 2,
+    admission_order: ['CHEAP-EQ', 'HIGH-EQ'],
+  };
   await page.route('**/api/dashboard/dynamic-selection/run', async route => {
     await route.fulfill({ json: snapshot });
   });
@@ -317,8 +322,8 @@ test('dynamic selection shadow compares first-eligible vs ranked admission witho
         comparison: {
           admitted_first_eligible: 1, admitted_ranked: 1, cycle_count: 1,
           cycles_with_divergence: 1,
-          would_have_displaced: [{ symbol: 'CHEAP-EQ', strategy: 'dynamic-scan' }],
-          would_have_promoted: [{ symbol: 'RICH-EQ', strategy: 'dynamic-scan' }],
+          would_have_displaced: [{ symbol: 'CHEAP-EQ', strategy: 'dynamic-scan', cycle_at: snapshot.generated_at }],
+          would_have_promoted: [{ symbol: 'HIGH-EQ', strategy: 'dynamic-scan', cycle_at: snapshot.generated_at }],
           interpretation: 'Ranked admission changes which candidates receive limited slots.',
         },
         profitability_claimed: false,
@@ -328,13 +333,16 @@ test('dynamic selection shadow compares first-eligible vs ranked admission witho
     });
   });
   await page.route('**/api/dashboard/dynamic-selection', async route => {
-    await route.fulfill({ json: { latest: snapshot, history: [], ranked_admission: null,
+    await route.fulfill({ json: { latest: { ...snapshot, admission_order: undefined }, history: [], ranked_admission: null,
       paper_only: true, baseline_untouched: true } });
   });
 
   await page.goto('/');
   await page.getByRole('button', { name: 'Dynamic Selection' }).click();
   await page.getByLabel(/I confirm this is a PAPER research run/).check();
+  await page.getByRole('button', { name: 'Compare admission policies' }).click();
+  await expect(page.getByText('Run a new research scan to capture candidate arrival order.')).toBeVisible();
+  expect(rankedPosts).toHaveLength(0);
   await page.getByRole('button', { name: 'Run research scan' }).click();
   await expect(page.getByText(/Scan 2026-12-18 · budget ₹10,000\.00/)).toBeVisible();
 
@@ -357,5 +365,8 @@ test('dynamic selection shadow compares first-eligible vs ranked admission witho
   expect(rankedPosts[0]).toMatchObject({
     max_concurrent_positions: 2, max_daily_entries: 5, research_only_confirmed: true,
   });
-  expect(Array.isArray(rankedPosts[0].cycles)).toBe(true);
+  expect(rankedPosts[0].cycles[0]).toEqual([
+    expect.objectContaining({ symbol: 'CHEAP-EQ', observed_at: snapshot.generated_at, evidence_status: 'fresh' }),
+    expect.objectContaining({ symbol: 'HIGH-EQ', observed_at: snapshot.generated_at, evidence_status: 'fresh' }),
+  ]);
 });
