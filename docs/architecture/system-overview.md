@@ -37,6 +37,8 @@ Python runs the paper engine, replay, Kotak SDK integration and FastAPI endpoint
 
 ## Local API
 
+The read-only `/api/market-data/*` dashboard routes report the isolated TejHQ pilot and process-local provider request state. They use the standard dashboard control header and loopback origin checks. [Market data architecture](market-data.md#tejhq-historical-watchlist-pilot)
+
 | Method and route | Behavior |
 |---|---|
 | GET `/api/report` | Read generated paper report. Returns 503 when missing or temporarily inaccessible. |

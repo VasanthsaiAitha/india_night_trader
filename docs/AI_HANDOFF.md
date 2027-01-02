@@ -1,5 +1,9 @@
 # AI Handoff: India Night Trader — Supervised MIS Execution Complete
 
+## TejHQ market data integration
+
+The branch includes an offline 14-stock TejHQ pilot, dated NSE snapshot identity validation and a read-only dashboard view. Leave automated TejHQ collection disabled pending exchange authorization. Use the guide to prepare or inspect the pre-holdout database and to verify the capture before any subsequent real-data use. [Pilot guide](guides/market-data-pilot.md) · [Verification](testing/test-results.md#tejhq-market-data-integration-audit)
+
 ## Point-in-time replay
 
 The local `feature/point-in-time-replay` branch starts at the development checkpoint. Ranked replay enforces chronological candidate evidence and carries positions and daily entry limits. Daily pipeline schema version 2 bounds corporate-action adjustments and repairs legacy identity intervals. Historical profitability, authorized dataset intake and recorder measurements remain open.

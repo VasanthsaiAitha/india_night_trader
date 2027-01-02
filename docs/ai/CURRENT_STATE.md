@@ -1,5 +1,7 @@
 # Current state
 
+The TejHQ branch adds a separate historical watchlist pilot with dated NSE snapshot identity, transactional incremental import and a read-only Market Data dashboard. The automation permission remains blocked. The December 4 holdout is outside the pilot. [Pilot guide](../guides/market-data-pilot.md) · [Verification](../testing/test-results.md#tejhq-market-data-integration-audit)
+
 ## Intelligent Dynamic Stock Selection (Shadow)
 
 A research-only dynamic stock scanner and shadow evaluation is implemented offline on `main` (uncommitted): staged scanner (`backend/market_data/dynamic_scan.py`), isolated shadow snapshots (`backend/analytics/dynamic_selection_shadow.py`), authenticated `/api/dashboard/dynamic-selection` routes and a Dynamic Selection dashboard panel with budget scenarios and fixed-vs-dynamic comparison. The fixed 14-symbol baseline, trades, positions, risk limits, orders and the Entry Validation Shadow are unchanged; scores are rankings, not profit probabilities; NO SUITABLE STOCKS is valid.

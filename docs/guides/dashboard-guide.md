@@ -1,5 +1,7 @@
 # Dashboard guide
 
+**Market Data** shows the historical watchlist sample, expected and captured symbol-sessions, gaps by ticker and TejHQ collection state. Set `NIGHT_TRADER_MARKET_DATA_PILOT_DB` before backend startup to view a prepared pilot. The view labels synthetic captures and historical coverage explicitly. [Pilot guide](market-data-pilot.md)
+
 **Session report** shows paper cash and equity metrics, simulated fills, open positions, report status and recent blocked or interrupted feed events. It retains the last report during a temporary refresh failure. Switch to **Paper Session Setup** to enter the India date and ordered times, starting virtual balance, risk settings and watchlist. Save to the backend or export a JSON config.
 
 Select **Synthetic test** for local generated quotes or **External quotes** for Kotak NSE cash depth. Sign in to Kotak for external quotes. Use **Start Paper Session**, **Pause New Entries**, **Resume New Entries** and **Stop Session**. Paused entries do not prevent paper exits. The backend owns the worker. Closing the tab or browser leaves it running if the host stays awake.

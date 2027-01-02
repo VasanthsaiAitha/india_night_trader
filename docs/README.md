@@ -1,5 +1,6 @@
 # Documentation index
 
+- [TejHQ historical market data pilot](guides/market-data-pilot.md) · [Market data architecture](architecture/market-data.md#tejhq-historical-watchlist-pilot)
 - [Dynamic Selection Shadow architecture](architecture/dynamic-selection.md) · [operator guide](guides/dynamic-selection.md) · [January 1 discovery audit](testing/discovery-audit-2027-01.md)
 - [PAPER Entry Validation Shadow operator guide](guides/entry-validation-shadow.md)
 
