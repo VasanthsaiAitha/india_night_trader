@@ -348,6 +348,18 @@ class RankingTests(unittest.TestCase):
         self.assertEqual([i["score"] for i in first["selected"]],
                          [i["score"] for i in second["selected"]])
 
+    def test_admission_order_preserves_evaluation_sequence(self):
+        fixture = ScannerFixture()
+        fixture.instruments = dict(reversed(list(fixture.instruments.items())))
+        report = fixture.scanner().scan("10000").to_dict()
+        eligible = {item["symbol"] for item in report["selected"] + report["rejected"]
+                    if item["eligible"]}
+        expected = [item["symbol"] for item in fixture.instruments.values()
+                    if item["symbol"] in eligible]
+        self.assertGreater(len(expected), 1)
+        self.assertEqual(report["admission_order"], expected)
+        self.assertNotEqual([item["symbol"] for item in report["selected"]], expected)
+
     def test_every_candidate_is_explainable(self):
         payload = ScannerFixture(
             quote_call_budget=10,

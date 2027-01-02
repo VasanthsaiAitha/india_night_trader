@@ -151,8 +151,11 @@ timestamps, and replay rejects later observations and cycles outside the
 requested horizon. Cycle times must strictly increase. Both policies also
 exclude candidates labeled stale, future or missing. A position occupies a
 slot until its supplied `exit_at`. Without an exit timestamp it remains open.
-Daily entries reset on the India date boundary. The dashboard sends the
-original scan timestamp and freshness labels.
+Daily entries reset on the India date boundary. Each scan saves eligible symbols in evaluation order in `admission_order`.
+The dashboard uses that synthetic arrival order with the original scan
+timestamp and freshness labels. Older snapshots require a fresh scan before
+comparison. Promotion and displacement entries carry `cycle_at` and compare
+admissions within each cycle.
 
 **No hypothetical P&L is emitted.** `profitability_claimed` is always `false`;
 replacement trades would need chronological replay of later prices that does not

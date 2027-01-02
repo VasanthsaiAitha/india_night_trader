@@ -1,5 +1,10 @@
 # Test results
 
+## Ranked admission review follow-up
+
+The full offline backend regression passed 808 tests in 300.794 seconds. The 6 architecture tests, TypeScript and Vite production build, and 3 Dynamic Selection Edge browser tests also passed.
+
+
 ## Point-in-time replay full regression
 
 The full offline backend regression passed 806 tests in 505.495 seconds on `feature/point-in-time-replay`.

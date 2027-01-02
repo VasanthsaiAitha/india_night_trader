@@ -1,5 +1,10 @@
 # Changelog
 
+## Ranked admission review follow-up
+
+- Preserve scan evaluation order separately from rank so the dashboard can compare first-eligible and ranked admission. Older snapshots require a new scan for this comparison.
+- Report promotions and displacements per decision cycle so a trade admitted later under the other policy remains visible.
+
 ## Point-in-time replay
 
 - Preserve candidate and scan timestamps, enforce replay horizons, and carry positions and daily entries independently for each admission policy.

@@ -210,6 +210,7 @@ class ScanReport:
     disclosures: list
     as_of_timestamp: str
     coverage_report: dict
+    admission_order: list[str]
 
     def to_dict(self) -> dict:
         return {
@@ -232,6 +233,7 @@ class ScanReport:
             "outcome": NO_SUITABLE_STOCKS if self.no_suitable_stocks else "CANDIDATES SELECTED",
             "disclosures": self.disclosures,
             "coverage_report": self.coverage_report,
+            "admission_order": self.admission_order,
         }
 
 
@@ -995,6 +997,7 @@ class DynamicScanner:
             ],
             as_of_timestamp=self.now.astimezone(timezone.utc).isoformat(),
             coverage_report=coverage_report,
+            admission_order=[item.symbol for item in eligible_items],
         )
         return report
 

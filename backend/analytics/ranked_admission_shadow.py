@@ -276,34 +276,33 @@ class RankedAdmissionShadow:
 
     # -------------------------------------------------------------- comparison
     def _compare(self, per_policy: Mapping[str, Sequence[CycleRecord]]) -> dict:
-        a = {p: [] for p in POLICIES}
-        for policy, records in per_policy.items():
-            for rec in records:
-                for d in rec.decisions:
-                    if d.admitted:
-                        a[policy].append((rec.cycle_at, d.symbol, d.strategy))
-
-        set_a = {(s, st) for _, s, st in a[POLICY_FIRST_ELIGIBLE]}
-        set_b = {(s, st) for _, s, st in a[POLICY_RANKED]}
-        displaced = sorted(set_a - set_b)
-        promoted = sorted(set_b - set_a)
-
+        admitted_counts = dict.fromkeys(POLICIES, 0)
+        displaced = []
+        promoted = []
         cycles_with_divergence = 0
-        for rec_a, rec_b in zip(per_policy[POLICY_FIRST_ELIGIBLE], per_policy[POLICY_RANKED]):
-            admitted_a = {(d.symbol, d.strategy) for d in rec_a.decisions if d.admitted}
-            admitted_b = {(d.symbol, d.strategy) for d in rec_b.decisions if d.admitted}
-            if admitted_a != admitted_b:
+        for first, ranked in zip(per_policy[POLICY_FIRST_ELIGIBLE], per_policy[POLICY_RANKED]):
+            admitted_first = {(d.symbol, d.strategy) for d in first.decisions if d.admitted}
+            admitted_ranked = {(d.symbol, d.strategy) for d in ranked.decisions if d.admitted}
+            admitted_counts[POLICY_FIRST_ELIGIBLE] += len(admitted_first)
+            admitted_counts[POLICY_RANKED] += len(admitted_ranked)
+            if admitted_first != admitted_ranked:
                 cycles_with_divergence += 1
+            displaced.extend(
+                {"cycle_at": first.cycle_at, "symbol": symbol, "strategy": strategy}
+                for symbol, strategy in sorted(admitted_first - admitted_ranked)
+            )
+            promoted.extend(
+                {"cycle_at": ranked.cycle_at, "symbol": symbol, "strategy": strategy}
+                for symbol, strategy in sorted(admitted_ranked - admitted_first)
+            )
 
         return {
-            "admitted_first_eligible": len(a[POLICY_FIRST_ELIGIBLE]),
-            "admitted_ranked": len(a[POLICY_RANKED]),
+            "admitted_first_eligible": admitted_counts[POLICY_FIRST_ELIGIBLE],
+            "admitted_ranked": admitted_counts[POLICY_RANKED],
             "cycle_count": len(per_policy[POLICY_FIRST_ELIGIBLE]),
             "cycles_with_divergence": cycles_with_divergence,
-            "would_have_displaced": [
-                {"symbol": s, "strategy": st} for s, st in displaced],
-            "would_have_promoted": [
-                {"symbol": s, "strategy": st} for s, st in promoted],
+            "would_have_displaced": displaced,
+            "would_have_promoted": promoted,
             "interpretation": (
                 "Ranked admission changes which candidates receive limited slots when "
                 "more candidates are simultaneously available than there are slots. "

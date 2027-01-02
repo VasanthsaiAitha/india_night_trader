@@ -291,6 +291,26 @@ class RankedAdmissionTests(unittest.TestCase):
         self.assertEqual([d["symbol"] for d in cmp_["would_have_promoted"]], ["HIGH-EQ"])
         self.assertEqual(cmp_["cycles_with_divergence"], 1)
 
+    def test_promotions_and_displacements_retain_cycle_timing(self):
+        later = NOW + timedelta(minutes=1)
+        cycles = [
+            [CycleCandidate("LOW-EQ", 10, 1000, 1, NOW, "m", exit_at=later),
+             CycleCandidate("HIGH-EQ", 95, 1000, 1, NOW, "m", exit_at=later)],
+            [CycleCandidate("HIGH-EQ", 10, 1000, 1, later, "m"),
+             CycleCandidate("LOW-EQ", 95, 1000, 1, later, "m")],
+        ]
+        comparison = self.shadow.replay(cycles, max_concurrent_positions=1,
+                                        max_daily_entries=2, now=later)["comparison"]
+        self.assertEqual(comparison["cycles_with_divergence"], 2)
+        self.assertEqual(comparison["would_have_displaced"], [
+            {"symbol": "LOW-EQ", "strategy": "m", "cycle_at": NOW.isoformat()},
+            {"symbol": "HIGH-EQ", "strategy": "m", "cycle_at": later.isoformat()},
+        ])
+        self.assertEqual(comparison["would_have_promoted"], [
+            {"symbol": "HIGH-EQ", "strategy": "m", "cycle_at": NOW.isoformat()},
+            {"symbol": "LOW-EQ", "strategy": "m", "cycle_at": later.isoformat()},
+        ])
+
     def test_no_profitability_claim(self):
         rep = self.shadow.replay([self.cycle()], max_concurrent_positions=1,
                                  max_daily_entries=5, now=NOW)
