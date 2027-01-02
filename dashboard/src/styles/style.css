@@ -129,3 +129,40 @@ form [role="status"] { margin-top: .5rem; }
 .diagnostic-table td:first-child { color: #8899aa; white-space: nowrap; width: 12rem; }
 .diag-pass { color: #78edac; }
 .diag-fail { color: #ff9b9b; }
+
+/* Market Intelligence styles */
+.market-intelligence { display: grid; gap: 1rem; }
+.market-intelligence .data-label { color: #88e1bd; font-size: .85rem; }
+.market-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: start; margin: .75rem 0; }
+.market-controls label { display: grid; gap: .25rem; align-content: start; font-size: .85rem; color: #bdccdf; }
+.market-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 1rem; margin: .5rem 0; }
+.market-grid .data-label { font-size: .85rem; color: #8899aa; }
+
+.cond-strong-bullish { color: #78edac; font-weight: 700; }
+.cond-bullish { color: #b5f3a5; font-weight: 700; }
+.cond-sideways { color: #fde08a; font-weight: 700; }
+.cond-bearish { color: #ffadad; font-weight: 700; }
+.cond-strong-bearish { color: #ff9b9b; font-weight: 700; }
+.cond-insufficient { color: #8899aa; }
+
+.vol-low { color: #78edac; }
+.vol-normal { color: #b5f3a5; }
+.vol-elevated { color: #fde08a; }
+.vol-high { color: #ffadad; }
+.vol-extreme { color: #ff9b9b; font-weight: 700; }
+.vol-insufficient { color: #8899aa; }
+
+.sector-heatmap { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .75rem; margin: .5rem 0; }
+.sector-cell { border: 1px solid #2b3e5c; border-radius: .5rem; padding: .5rem .75rem; background: #111c2e; display: flex; flex-direction: column; gap: .25rem; }
+.sector-cell.unavailable { opacity: .55; border-style: dashed; }
+.sector-cell.proxy { border-left: 3px solid #8899aa; }
+.sector-name { font-weight: 700; color: #a6c3f0; font-size: .95rem; }
+.sector-bar { height: .5rem; border-radius: .25rem; background: #2b3e5c; overflow: hidden; }
+.sector-score { color: #edf3fa; font-size: .8rem; margin-top: .2rem; }
+.sector-note { color: #8899aa; font-size: .75rem; }
+
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; }
+.small { font-size: .78rem; color: #8899aa; }
+.unavailable-row { opacity: .6; }
+
+.nav-hints { display: flex; gap: .5rem; margin-top: .75rem; }

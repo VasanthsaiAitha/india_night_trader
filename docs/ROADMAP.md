@@ -1,5 +1,7 @@
 # Development roadmap
 
+Market and Sector Intelligence still needs authorized index closes, historical membership, a pre-holdout instrument master, and comparable adjustment provenance. Ranked-admission validation needs separate timestamped signal-cycle evidence. [Acceptance and data gates](architecture/market-sector-intelligence.md#local-data-and-access-gates)
+
 ## TejHQ pilot gate
 
 Obtain and record authorization for NSE-derived data access and retention, then import the bounded private capture and review actual watchlist coverage. The offline pipeline and dashboard are available on `feature/real-market-data-integration`. Any prospective screening requires a separately authorized source with current evidence and a separate evaluation plan. [Pilot guide](guides/market-data-pilot.md)
@@ -14,6 +16,10 @@ The February 28, 2027 engineering target is an auditable PAPER research workflow
 ## Dynamic stock selection
 
 Shadow-phase dynamic selection is implemented offline (staged scanner, explainable rankings, budget scenarios, isolated snapshots, dashboard panel). Next: authorized read-only intraday/quote providers with explicit call budgets, operator-supplied market-direction and sector evidence, chronological replay against recorded sessions before any profitability interpretation, and a decision on optional in-session shadow capture that never gates exits. [Architecture](architecture/dynamic-selection.md) · [Guide](guides/dynamic-selection.md) · [Audit](testing/discovery-audit-2027-01.md)
+
+## Market and sector intelligence
+
+A deterministic, optional, research-only market and sector intelligence shadow engine is implemented offline (Phases 1-6): market conditions, sector performance, stock relative strength, strategy compatibility and four-mode dynamic scanner comparison, with a Market Intelligence dashboard page and authenticated backend routes. It is PAPER-only, disabled by default, and contacts no broker or external market data. Next: operator-supplied market-direction and sector evidence feeding the dynamic scanner, and chronological replay before any profitability interpretation. [Architecture](architecture/market-sector-intelligence.md)
 
 ## Prospective PAPER entry rules
 

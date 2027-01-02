@@ -1,5 +1,7 @@
 # India Night Trader
 
+**Market Intelligence** runs an opt-in four-mode research comparison over dated local evidence. [Architecture and data gates](docs/architecture/market-sector-intelligence.md)
+
 **Market Data Health** reports historical coverage for the 14-stock TejHQ NSE watchlist pilot. The pilot imports authorized local captures into a separate database and protects the December 4, 2026 holdout. Provider collection is disabled pending exchange rights review. [Pilot guide](docs/guides/market-data-pilot.md)
 
 The research-only **Dynamic Selection Shadow** evaluates the eligible dated NSE equity universe with a staged, explainable scanner and records what it would select independently for a virtual budget. PAPER research only; the fixed baseline, trades, positions, risk limits and orders are unchanged. Ranked replay enforces timestamp and session limits, preserves scan order for the first-eligible baseline, and reports admission changes per cycle. Daily adjustments respect corporate-action effective and availability dates. See the [architecture](docs/architecture/dynamic-selection.md) and [operator guide](docs/guides/dynamic-selection.md).
