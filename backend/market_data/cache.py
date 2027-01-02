@@ -541,14 +541,17 @@ class HistoricalCache:
         ON minute_absences(symbol, token, trade_date);
     """
 
-    def __init__(self, path: Optional[Path] = None, source: Optional[HistoricalSource] = None):
+    def __init__(self, path: Optional[Path] = None, source: Optional[HistoricalSource] = None, *, read_only=False):
+        self.read_only = read_only
         self.path = Path(path or DEFAULT_CACHE_PATH)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not read_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.source = source
         self.limiter = RateLimiter(source.min_interval_seconds if source else DEFAULT_MIN_INTERVAL_SECONDS)
         self._lock = threading.RLock()
         self._local = threading.local()
-        self._init_db()
+        if not read_only:
+            self._init_db()
 
     def _init_db(self) -> None:
         # Inspect and migrate under the same transaction, before switching
@@ -603,9 +606,11 @@ class HistoricalCache:
     def _connect(self) -> sqlite3.Connection:
         db = getattr(self._local, "db", None)
         if db is None:
-            db = sqlite3.connect(self.path, timeout=30)
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=NORMAL")
+            target = self.path.resolve().as_uri() + "?mode=ro" if self.read_only else self.path
+            db = sqlite3.connect(target, timeout=30, uri=self.read_only)
+            if not self.read_only:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA synchronous=NORMAL")
             self._local.db = db
         return db
 

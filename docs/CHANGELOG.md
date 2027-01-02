@@ -1,5 +1,9 @@
 # Changelog
 
+## Market and sector intelligence audit
+
+- Add a disabled-by-default historical research dashboard and four-mode comparison over dated local inputs. Restore the merged TejHQ baseline and verify the intelligence routes with synthetic evidence.
+
 ## TejHQ historical market data pilot
 
 - Import authorized local dated NSE snapshots into an isolated pre-holdout store using historical ISINs and EQ series. Apply supported corporate actions using their observed availability date and report missing symbol-sessions.

@@ -11,6 +11,7 @@ import { LiveExecutionTest } from './features/live-trading/LiveExecutionTest';
 import { PaperSessionControls } from './features/paper-trading/PaperSessionControls';
 import { PaperSessionSetup } from './features/paper-trading/PaperSessionSetup';
 import { StrategyIntelligence } from './features/strategy-intelligence/StrategyIntelligence';
+import { MarketIntelligence } from './features/market-sector-intelligence/MarketIntelligence';
 import { StrategyResearch } from './features/strategy-research/StrategyResearch';
 import { DynamicSelection } from './features/dynamic-selection/DynamicSelection';
 import { NewsIntelligence } from './features/news-intelligence/NewsIntelligence';
@@ -74,7 +75,7 @@ function App() {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [side, setSide] = useState('all');
-  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'dynamic-selection' | 'strategy-research' | 'news-intelligence' | 'market-data'>('report');
+  const [view, setView] = useState<'report' | 'setup' | 'live' | 'intelligence' | 'dynamic-selection' | 'strategy-research' | 'news-intelligence' | 'market-data' | 'market-intelligence'>('report');
 
   useEffect(() => {
     const lifetime = new AbortController();
@@ -141,6 +142,7 @@ function App() {
         <Button type="button" aria-pressed={view === 'setup'} onClick={() => setView('setup')}>Paper Session Setup</Button>
         <Button aria-pressed={view === 'live'} onClick={() => setView('live')}>Live Execution Test</Button>
         <Button aria-pressed={view === 'intelligence'} onClick={() => setView('intelligence')}>Strategy Intelligence</Button>
+        <Button aria-pressed={view === 'market-intelligence'} onClick={() => setView('market-intelligence')}>Market Intelligence</Button>
         <Button aria-pressed={view === 'dynamic-selection'} onClick={() => setView('dynamic-selection')}>Dynamic Selection</Button>
         <Button aria-pressed={view === 'market-data'} onClick={() => setView('market-data')}>Market Data</Button>
         <Button type="button" aria-pressed={view === 'strategy-research'} onClick={() => setView('strategy-research')}>Strategy Research</Button>
@@ -149,6 +151,7 @@ function App() {
       <div hidden={view !== 'setup'}><PaperSessionSetup showControls={view === 'setup'} /></div>
       {view === 'live' && <LiveExecutionTest />}
       {view === 'intelligence' && <><HistoricalData /><StrategyIntelligence /></>}
+      {view === 'market-intelligence' && <MarketIntelligence />}
       {view === 'dynamic-selection' && <DynamicSelection />}
       {view === 'market-data' && <MarketDataHealth />}
       {view === 'strategy-research' && <StrategyResearch />}

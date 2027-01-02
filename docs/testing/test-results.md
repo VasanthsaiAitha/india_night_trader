@@ -1,5 +1,22 @@
 # Test results
 
+## Market and Sector Intelligence acceptance
+
+The old branch started at `6c7f877`, before the completed TejHQ integration. The 35 provider tests returned with the fast-forward to `b389349`. The backend inventory includes the 843-test restored baseline, 52 original market intelligence tests and one additional mounted-route regression.
+
+| Check | Result |
+| --- | --- |
+| `python -B -m unittest discover -s tests -q` | Final disposable working-tree copy: 896 passed in 481.383 s. Earlier working-branch run: 896 passed in 609.059 s |
+| `python -B -m unittest tests.test_provider_integration -q` | 35 passed in 3.897 s |
+| Targeted intelligence modules and mounted routes | 53 passed in 0.653 s |
+| `python -B -m unittest discover -s tests/architecture -q` | 6 passed in 5.546 s |
+| `node ./node_modules/typescript/bin/tsc --noEmit` from dashboard | Passed in 16.311 s |
+| `npm.cmd run build` from dashboard | 76 modules, 14.768 s wall time |
+| Headless Edge, `node ./node_modules/@playwright/test/cli.js test --workers=1 --output test-results/sector-full-final` from dashboard | 40 passed in 2.7 minutes |
+| `git diff --check` | Passed |
+
+The first browser run had 37 passes and three failures caused by an omitted list on the disabled status response crashing the view. The focused rerun passed four cases, and the final browser run passed all 40. Browser response fixtures verify bullish, bearish, missing index and membership, high volatility, empty comparisons, strategy abstention and API failure. A mounted FastAPI fixture independently verifies route protection, explicit confirmation, holdout rejection and all four scan modes with dated observations. See the [acceptance evidence and data gates](../architecture/market-sector-intelligence.md#acceptance-audit).
+
 ## TejHQ market data integration audit
 
 The original staged file contained 34 test methods. Running `python -B -m unittest <qualified-test-method> -q` separately for each method against an isolated copy of the original index produced 26 passes, 2 assertion failures, 5 errors and 1 timeout in 21.265 seconds. The errors came from four missing circuit-breaker imports and an invalid action-test horizon. The end-to-end assertion used a Sunday, and the action-factor assertion exposed adjustment behavior inconsistent with the horizon. Budget status acquisition deadlocked by reacquiring a non-reentrant lock. The stopping timeout was 8 seconds per case.

@@ -1,5 +1,11 @@
 # Last session
 
+## Market and Sector Intelligence acceptance audit
+
+The feature branch started at PR #3 (`6c7f877`). Fetched `origin/main` at PR #4 (`b389349`), backed up the original uncommitted work in stash `83c567dc`, fast-forwarded the feature branch and reapplied the stash. Both dashboard pages are mounted. Local `main` remains at its inspected original commit. The 35 TejHQ tests were absent because of the starting commit. The final offline suite passed 896 tests in 481.383 seconds (843 prior tests plus 53 intelligence tests, including the new route regression). All 40 headless Edge tests, six architecture checks, TypeScript and the production build passed.
+
+The mounted routes accept only explicit offline research requests at completed pre-holdout dates. Four-mode comparisons run with shared underlying candles. Ranked admission remains separate and needs timestamped signal cycles. Local index prices, dated membership, and an eligible dated master are still missing. The audit used no broker connection or external price data. [Architecture and data gates](../architecture/market-sector-intelligence.md)
+
 ## TejHQ market data integration audit
 
 Replaced the staged provider wrappers and placeholder routes with a bounded local pilot using the existing daily pipeline and staged scanner. The final isolated backend run passed 843 tests, including 35 integration tests, and all 36 Edge tests passed with a synthetic dated-snapshot fixture. The operator's remaining gate is the evidence for NSE access and retention rights. [Commands and results](../testing/test-results.md#tejhq-market-data-integration-audit) · [Pilot guide](../guides/market-data-pilot.md)

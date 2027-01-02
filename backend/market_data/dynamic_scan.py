@@ -1227,6 +1227,8 @@ class DynamicScanner:
         }
         available = [f for f in factors.values() if f.available and f.score is not None]
         weight_sum = sum(f.weight for f in available)
+        if self.cfg.get("reserve_missing_sector_weight") and not factors["sector_strength"].available:
+            weight_sum += factors["sector_strength"].weight
         if available and weight_sum > 0:
             score = sum(f.score * f.weight for f in available) / weight_sum
             _tally("scored")

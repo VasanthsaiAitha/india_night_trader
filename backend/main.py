@@ -24,6 +24,7 @@ from backend.api.routes import live
 from backend.api.routes import market_data
 from backend.api.routes import research
 from backend.api.routes import dynamic_selection
+from backend.api.routes import market_sector_intelligence
 from backend.api.routes import strategy_research
 from backend.api.routes.research import _opening_range_inr
 from backend.market_data.providers.tejhq_provider import TejhqProvider
@@ -117,6 +118,7 @@ app.include_router(paper.router)
 app.include_router(live.router)
 app.include_router(research.router)
 app.include_router(dynamic_selection.router)
+app.include_router(market_sector_intelligence.router)
 app.include_router(strategy_research.router)
 app.include_router(news.router)
 app.include_router(market_data.router)
